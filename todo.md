@@ -1,3 +1,4 @@
+# inital list
 - [x] mouse move window size
 - [x] mouse drag selection
 - [x] edit settings
@@ -10,9 +11,9 @@
 - [x] figure out how to edit connections table from a wizard while having a settigns.lua with connections table
 - [x] connection from uri (:Squeal connect <uri>, unsaved until :Squeal connection save; clipboard row in the chooser)
 - [x] connection over ssh (system ssh: postgres tunnel, sqlite3 on the remote host; form row)
-- [ ] one password function (squeal.op('name'))
+- [x] one password function (squeal.op('name'))
     - [ ] a "save to 1Password" option in the form
-    - [ ] 1password… picker in the form, instead of typing op:// references
+    - [x] 1password… picker in the form, instead of typing op:// references
 - [ ] keychain secrets (squeal.keychain('name'))
     - [ ] a "save to Keychain" option in the form
 - [x] scratch pad per connection
@@ -24,17 +25,31 @@
 - [x] follow macOS light/dark (background = 'system', colorscheme = { dark, light })
 - [x] cmd + e for opening connection scratch pad
 
-- [ ] Scripts on one connection, so a begin … commit block run with ⇧⌘↵ is a single transaction 
+# Ops
+- [ ] scripts on one connection, so a begin … commit block run with ⇧⌘↵ is a single transaction 
 - [ ] editing postgres join results
-- [ ] tabs (one per script or table), and a row inspector panel.
 - [ ] postgres arrays, interval and inet shown properly
-- [ ] put status in title bar or in a new bottom most bar 
 - [ ] when connection is marked as "production" have lots of checks before changes are made.
-- [ ] lsp support (configuring the connection info into existing or new lsp plugin)
+    - [ ] maybe refuse runs that update until confirm dialog is passed
+- [ ] lsp support (configuring the connection info into existing or new lsp plugin, sqls?)
+- [ ] allow other fields to be pulled from 1pass (username, host, port, etc)
 
-  Smaller rough edges (the README's known gaps)
-  - No IME or dead keys.
-  - No right-click menu.
-  - Pane sizes aren't remembered between launches.
-  - Font ligatures are turned off.
-  - Long cmdlines are clipped rather than scrolled.
+# UI
+- [ ] put status in title bar or in a new bottom most bar 
+- [ ] tabs (one per script or table)
+- [ ] a row inspector panel
+- [ ] organize connections into folders
+- [ ] checkbox to toggle between uri and connection by parts (username, database, host, port, etc)
+- [ ] instead of starting on neovim with connection as a sidebar. fuzzy search connections with conn info aside from the name in the results. hitting `:` would start how we currently start (the user is likely trying to edit a file or the settings)
+- [ ] maybe allow panels to be their own windows
+- [ ] allow temp hiding of panels that aren't useful all the time like schema panel
+
+# bugs
+- [ ] when the results table is saved, it scrolls to the bottom right instead of staying where it is
+
+# etc, smaller rough edges (from the README)
+- [ ] no ime or dead keys
+- [ ] no right-click menu
+- [ ] pane sizes aren't remembered between launches
+- [ ] font ligatures are turned off
+- [ ] long cmdlines are clipped rather than scrolled

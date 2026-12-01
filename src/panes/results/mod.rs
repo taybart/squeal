@@ -121,6 +121,10 @@ impl ResultsView {
     /// (same query re-run, e.g. after saving).
     pub fn carry_position(&mut self, old: &ResultsView) {
         self.carry_widths(old);
+        // Not laid out yet: without the old pane size, scroll_into_view
+        // treats the pane as 1×1 and pins the cursor cell to the top-left.
+        self.body_rows = old.body_rows;
+        self.body_cols = old.body_cols;
         self.top = old.top;
         self.left = old.left;
         self.move_to(old.cursor.0, old.cursor.1);

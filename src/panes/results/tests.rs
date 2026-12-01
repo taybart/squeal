@@ -93,6 +93,21 @@ fn horizontal_scroll_keeps_cursor_column_visible() {
 }
 
 #[test]
+fn rerun_keeps_scroll_position() {
+    let mut v = view(100, 20);
+    v.scroll(20);
+    v.scroll_cols(3);
+    keys(&mut v, &["j", "j", "l"]);
+    let (top, left, cursor) = (v.top, v.left, v.cursor);
+    assert!(cursor.0 > top && cursor.1 > left, "cursor away from the top-left corner");
+    let mut next = ResultsView::new(v.set.clone(), 8);
+    next.carry_position(&v);
+    assert_eq!((next.top, next.left, next.cursor), (top, left, cursor));
+    next.layout(30, 12);
+    assert_eq!((next.top, next.left, next.cursor), (top, left, cursor));
+}
+
+#[test]
 fn window_keys_yank_close() {
     let mut v = view(3, 3);
     assert_eq!(keys(&mut v, &["<C-w>", "k"]), Outcome::Focus(Focus::Editor));
