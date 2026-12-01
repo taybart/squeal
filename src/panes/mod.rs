@@ -1,0 +1,215 @@
+//! Native panes next to the nvim grid: the table explorer and the results
+//! grid. They paint on the same cell grid as nvim (same font and metrics)
+//! with colors from the colorscheme, so they read as nvim windows. Keys
+//! arrive in nvim notation (`j`, `<C-d>`, `<C-w>`) from `keys::to_nvim`.
+
+pub mod explorer;
+pub mod results;
+
+use crate::db::{Edit, TableRef};
+use crate::render::{hsla, CellMetrics, ResolvedFont};
+use crate::theme::Theme;
+use gpui::{fill, point, px, size, App, Bounds, Pixels, Point, TextRun, Window};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    Editor,
+    Results,
+    Explorer,
+}
+
+/// What a key in a pane asks the app to do.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Handled,
+    /// Not a pane key; ignore it.
+    Ignored,
+    Focus(Focus),
+    /// Copy to the clipboard and nvim's unnamed register.
+    Yank(String),
+    Select(TableRef),
+    Describe(TableRef),
+    /// Load a table's columns and indexes for the explorer tree.
+    Expand(TableRef),
+    /// Hide the pane.
+    Close,
+    /// Wants the clipboard's text (`p`).
+    Paste,
+    /// Show a message in nvim's message area.
+    Notify(String),
+    /// Open a cell's value in an nvim buffer; `:w` sends it back by `id`
+    /// (empty id: read-only view).
+    EditInNvim { id: String, text: String, filetype: String },
+    Save { table: TableRef, edits: Vec<Edit> },
+    /// Make this connection active (explorer, menu).
+    Connect(String),
+    /// Add a connection.
+    NewConnection,
+    /// Edit a connection (the form, or settings.lua for those).
+    EditConnection(String),
+    /// Remove a connection from connections.lua (already confirmed).
+    DeleteConnection(String),
+    /// Edit in a one-line nvim field drawn over the cell; it comes back
+    /// through `ResultsView::field_done` with the same `id`.
+    OpenField { id: String, text: String, width: usize, start: &'static str },
+}
+
+/// `<C-w>` window motions shared by every pane: where they go from `from`.
+pub fn window_motion(key: &str, from: Focus) -> Option<Focus> {
+    use Focus::*;
+    Some(match (key, from) {
+        ("h" | "<C-h>" | "<Left>", Results) => Explorer,
+        ("l" | "<C-l>" | "<Right>", Explorer) => Editor,
+        ("k" | "<C-k>" | "<Up>", Results) => Editor,
+        ("j" | "<C-j>" | "<Down>", Explorer) => Results,
+        ("w" | "<C-w>" | "p", Results) => Editor,
+        ("w" | "<C-w>" | "p", Explorer) => Editor,
+        _ => return None,
+    })
+}
+
+/// Paints text and fills on a cell grid starting at `origin`.
+pub struct Painter<'a> {
+    pub font: &'a ResolvedFont,
+    pub m: CellMetrics,
+    pub origin: Point<Pixels>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct TextStyle {
+    pub fg: u32,
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+}
+
+impl TextStyle {
+    pub fn fg(fg: u32) -> Self {
+        Self { fg, ..Default::default() }
+    }
+}
+
+impl Painter<'_> {
+    pub fn at(&self, row: usize, col: usize) -> Point<Pixels> {
+        point(self.origin.x + self.m.cell_w * col as f32, self.origin.y + self.m.cell_h * row as f32)
+    }
+
+    pub fn fill(&self, window: &mut Window, row: usize, col: usize, cols: usize, color: u32) {
+        if cols == 0 {
+            return;
+        }
+        let b = Bounds::new(self.at(row, col), size(self.m.cell_w * cols as f32, self.m.cell_h));
+        window.paint_quad(fill(b, hsla(color)));
+    }
+
+    /// One line of text, snapped to cells.
+    pub fn text(&self, window: &mut Window, cx: &mut App, row: usize, col: usize, s: &str, st: TextStyle) {
+        if s.trim().is_empty() {
+            return;
+        }
+        let run = TextRun {
+            len: s.len(),
+            font: self.font.font(st.bold, st.italic),
+            color: hsla(st.fg),
+            background_color: None,
+            underline: None,
+            strikethrough: st.strike.then(|| gpui::StrikethroughStyle { thickness: px(1.0), color: Some(hsla(st.fg)) }),
+        };
+        let line = window.text_system().shape_line(s.to_string().into(), self.m.font_size, &[run], Some(self.m.cell_w));
+        line.paint(self.at(row, col), self.m.cell_h, window, cx).ok();
+    }
+
+    /// A 1px vertical rule through the middle of cell `col`'s left edge.
+    pub fn vrule(&self, window: &mut Window, col: usize, row: usize, rows: usize, color: u32) {
+        let p = self.at(row, col);
+        let b = Bounds::new(point(p.x - px(0.5), p.y), size(px(1.0), self.m.cell_h * rows as f32));
+        window.paint_quad(fill(b, hsla(color)));
+    }
+
+    /// An nvim-style statusline across `cols` cells: `prefix` (a mode), then the connection `badge` (label,
+    /// color) drawn as a colored block, then `left`; `right` on the right.
+    #[allow(clippy::too_many_arguments)]
+    pub fn status(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+        row: usize,
+        cols: usize,
+        prefix: &str,
+        badge: Option<&Badge>,
+        left: &str,
+        right: &str,
+        focused: bool,
+        t: &Theme,
+    ) {
+        let (fg, bg) = if focused { t.status } else { t.status_nc };
+        self.fill(window, row, 0, cols, bg);
+        let style = TextStyle { fg, bold: focused, ..Default::default() };
+        let mut x = 1;
+        let prefix = clip(prefix, cols.saturating_sub(x + 1));
+        self.text(window, cx, row, x, &prefix, style);
+        x += prefix.chars().count();
+        if let Some(b) = badge {
+            let label = format!(" {} ", clip(&b.label, 12));
+            let w = label.chars().count();
+            if x + w + 1 < cols {
+                self.fill(window, row, x, w, b.color);
+                self.text(window, cx, row, x, &label, TextStyle { fg: t.bg, bold: true, ..Default::default() });
+                x += w + 1;
+            }
+        }
+        let left = clip(left, cols.saturating_sub(x + 1));
+        self.text(window, cx, row, x, &left, style);
+        x += left.chars().count();
+        let rw = right.chars().count();
+        if rw + x + 2 < cols {
+            self.text(window, cx, row, cols - rw - 1, right, TextStyle::fg(fg));
+        }
+    }
+}
+
+/// A connection's badge (`label = 'PROD'` in settings.lua), color resolved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Badge {
+    pub label: String,
+    pub color: u32,
+}
+
+/// Fit to `w` cells, ending in `…` when cut. Newlines and tabs become one cell.
+pub fn clip(s: &str, w: usize) -> String {
+    let s: String = s.chars().map(|c| match c {
+        '\n' => '↵',
+        '\t' | '\r' => ' ',
+        c => c,
+    }).collect();
+    if s.chars().count() <= w {
+        return s;
+    }
+    if w == 0 {
+        return String::new();
+    }
+    let mut out: String = s.chars().take(w - 1).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipping() {
+        assert_eq!(clip("hello", 10), "hello");
+        assert_eq!(clip("hello", 4), "hel…");
+        assert_eq!(clip("a\nb\tc", 10), "a↵b c");
+        assert_eq!(clip("x", 0), "");
+    }
+
+    #[test]
+    fn window_motions() {
+        assert_eq!(window_motion("k", Focus::Results), Some(Focus::Editor));
+        assert_eq!(window_motion("h", Focus::Results), Some(Focus::Explorer));
+        assert_eq!(window_motion("l", Focus::Explorer), Some(Focus::Editor));
+        assert_eq!(window_motion("k", Focus::Explorer), None);
+    }
+}

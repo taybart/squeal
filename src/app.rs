@@ -1,0 +1,358 @@
+//! App state that `:Squeal` commands act on: settings, the active
+//! connection, its tables, and the db worker.
+
+mod commands;
+mod connections;
+mod look;
+mod onepassword;
+mod results;
+mod scratch;
+
+use crate::log;
+use crate::commands::{bootstrap, descriptions, set_completion, AppCommand, Scripts};
+use crate::db::worker::{DescribeFor, Job, Worker};
+use crate::db::{self, Edit, TableRef};
+use crate::overlay::CmdlinePos;
+use crate::panes::results::{Format, ResultSet};
+use crate::panes::Focus;
+use crate::rpc::Nvim;
+use crate::settings::{self, Connection, Loaded, Settings};
+use rmpv::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// App state that commands act on. The db layer plugs in here.
+pub struct App {
+    pub nvim: Nvim,
+    scripts: Scripts,
+    script_list: Vec<String>,
+    pub settings: Settings,
+    pub active: Option<String>,
+    tables: Vec<TableRef>,
+    /// Bumped whenever `tables` or `active` changes, so the explorer can sync.
+    pub tables_seq: u64,
+    /// Bumped on every settings load, so the explorer and menu rebuild.
+    pub settings_seq: u64,
+    /// Latest query result for the grid, bumped `results_seq` on each.
+    pub results: Option<Arc<ResultSet>>,
+    pub results_seq: u64,
+    /// A pane the last command asked to focus (`:Squeal explorer`).
+    pub focus_request: Option<Focus>,
+    /// `:Squeal save` from the editor; the grid builds the edits.
+    pub save_request: Option<SaveRequest>,
+    /// `:Squeal copy <format>`; the grid builds the text.
+    pub copy_request: Option<Format>,
+    /// Bumped when a save fails, so the grid takes edits again.
+    pub save_failed_seq: u64,
+    /// Columns/indexes loaded for the explorer tree, for the workspace to hand over.
+    pub tree_infos: Vec<(TableRef, Result<db::TableInfo, String>)>,
+    /// Cell values written from nvim (`:w` in a cell buffer): (id, text).
+    pub cell_writes: Vec<(String, String)>,
+    /// The open field's nvim window: (field id, window handle), from field.lua.
+    pub field_win: Option<(String, i64)>,
+    /// Connection tests finished (the form's `token`, summary or error).
+    pub tests: Vec<(u64, Result<String, String>)>,
+    /// Connect to this once settings reload with it (a connection just saved).
+    pending_connect: Option<String>,
+    /// `:Squeal connect <uri>` connections, kept across settings reloads.
+    temp_conns: Vec<Connection>,
+    /// The 1Password picker's answer for the form: a reference, None if
+    /// cancelled, or an error.
+    pub op_picked: Option<Result<Option<String>, String>>,
+    op_items: Vec<crate::secrets::picker::OpItem>,
+    op_fields: Vec<crate::secrets::picker::OpField>,
+    /// `:Squeal connection save`: open the form for this connection.
+    pub form_request: Option<String>,
+    /// Fields closed in nvim: (id, action, text; None when cancelled).
+    pub field_events: Vec<(String, String, Option<String>)>,
+    /// What produced the grid's result, to refresh it after a save.
+    last_query: Option<(String, String, Option<TableRef>)>,
+    worker: Worker,
+    /// Palette descriptions for `:Squeal` subcommands and their arguments.
+    pub descriptions: Arc<HashMap<String, String>>,
+    settings_loaded: bool,
+    /// macOS is in dark mode (the view keeps this current); for `background = 'system'`.
+    pub system_dark: bool,
+    /// settings.lua (connections.lua sits next to it). Tests point it at a temp dir.
+    pub settings_path: std::path::PathBuf,
+    /// Where the query log goes; set by `start`, so tests don't write one.
+    log_path: Option<std::path::PathBuf>,
+}
+
+impl App {
+    pub fn new(nvim: Nvim, worker: Worker) -> Self {
+        Self {
+            tables: Vec::new(),
+            tables_seq: 0,
+            settings_seq: 0,
+            results: None,
+            results_seq: 0,
+            focus_request: None,
+            save_request: None,
+            copy_request: None,
+            save_failed_seq: 0,
+            cell_writes: Vec::new(),
+            field_events: Vec::new(),
+            tests: Vec::new(),
+            field_win: None,
+            pending_connect: None,
+            temp_conns: Vec::new(),
+            form_request: None,
+            op_picked: None,
+            op_items: Vec::new(),
+            op_fields: Vec::new(),
+            tree_infos: Vec::new(),
+            last_query: None,
+            worker,
+            nvim,
+            scripts: Scripts::from_env(),
+            script_list: Vec::new(),
+            settings: Settings::default(),
+            active: None,
+            descriptions: Arc::new(HashMap::new()),
+            settings_loaded: false,
+            system_dark: true,
+            log_path: None,
+            // Tests never touch your real config dir, even if one forgets to set this.
+            settings_path: if cfg!(test) {
+                std::env::temp_dir().join(format!("squeal-test-{}", std::process::id())).join("settings.lua")
+            } else {
+                settings::path()
+            },
+        }
+    }
+
+    /// Call once after `ui_attach`.
+    pub fn start(&mut self) {
+        self.log_path = Some(log::path());
+        bootstrap(&self.nvim);
+        let formats: Vec<String> = Format::NAMES.iter().map(|s| s.to_string()).collect();
+        set_completion(&self.nvim, "formats", &formats);
+        set_completion(&self.nvim, "connection_subs", &["save".to_string()]);
+        settings::load_from(&self.nvim, &self.settings_path);
+        self.refresh_scripts();
+    }
+
+    pub fn cmdline_pos(&self) -> Option<CmdlinePos> {
+        self.settings.cmdline
+    }
+
+    fn refresh_descriptions(&mut self) {
+        self.descriptions = Arc::new(descriptions(&self.script_list, &self.settings, &self.tables));
+    }
+
+    fn refresh_scripts(&mut self) {
+        self.script_list = self.scripts.list();
+        set_completion(&self.nvim, "scripts", &self.script_list);
+        self.refresh_descriptions();
+    }
+
+    pub fn on_settings(&mut self, loaded: Loaded) {
+        match loaded {
+            Loaded::Ok(mut s) => {
+                self.merge_temps(&mut s);
+                for w in &s.warnings {
+                    self.nvim.echo(&format!("settings.lua: {w}"), "WarningMsg");
+                }
+                let names: Vec<String> = s.connections.iter().map(|c| c.name.clone()).collect();
+                set_completion(&self.nvim, "connections", &names);
+                if self.settings_loaded {
+                    self.nvim.echo(&format!("settings reloaded ({} connections)", names.len()), "Normal");
+                }
+                // Keep the active connection if it still exists. squeal never
+                // connects on its own: at startup the explorer shows the
+                // connections with `default_connection` under the cursor.
+                let keep = self.active.as_ref().is_some_and(|a| s.connection(a).is_some());
+                let first = !self.settings_loaded;
+                self.settings = s;
+                self.settings_loaded = true;
+                self.settings_seq += 1;
+                self.setup_scratch();
+                self.apply_look();
+                if first {
+                    self.focus_request = Some(Focus::Explorer);
+                }
+                if !keep && self.active.is_some() {
+                    self.active = None;
+                    self.set_tables(Vec::new());
+                }
+                if let Some(name) = self.pending_connect.take_if(|n| self.settings.connection(n).is_some()) {
+                    self.connect(&name);
+                }
+            }
+            Loaded::Missing(path) => {
+                if self.settings_loaded {
+                    self.nvim.echo(&format!("settings.lua not found: {path}"), "WarningMsg");
+                } else {
+                    self.focus_request = Some(Focus::Explorer);
+                }
+                let mut s = Settings::default();
+                self.merge_temps(&mut s);
+                self.settings = s;
+                self.settings_loaded = true;
+                self.settings_seq += 1;
+            }
+            Loaded::Error(e) => self.nvim.echo(&format!("settings.lua: {e}"), "ErrorMsg"),
+        }
+    }
+
+    /// Make `name` the active connection and fetch its tables for completion.
+    fn activate(&mut self, name: &str) {
+        self.active = Some(name.to_string());
+        self.set_tables(Vec::new());
+        if let Some(conn) = self.settings.connection(name) {
+            self.worker.submit(Job::Tables { conn: conn.clone() });
+        }
+    }
+
+    fn set_tables(&mut self, tables: Vec<TableRef>) {
+        let labels: Vec<String> = tables.iter().map(TableRef::label).collect();
+        set_completion(&self.nvim, "tables", &labels);
+        self.tables = tables;
+        self.tables_seq += 1;
+        self.refresh_descriptions();
+    }
+
+    pub fn tables(&self) -> &[TableRef] {
+        &self.tables
+    }
+
+    pub fn select(&self, t: &TableRef) {
+        if let Some(conn) = self.active_conn() {
+            let limit = self.settings.row_cap().unwrap_or(crate::settings::DEFAULT_MAX_ROWS);
+            self.run_on(conn, format!("select * from {} limit {limit}", t.quoted()), Some(t.clone()));
+        }
+    }
+
+    /// Describe a table into the grid.
+    pub fn describe(&self, t: &TableRef) {
+        if let Some(conn) = self.active_conn() {
+            self.worker.submit(Job::Describe { conn: conn.clone(), table: t.clone(), to: DescribeFor::Grid });
+        }
+    }
+
+    /// Load a table's columns and indexes for the explorer tree.
+    pub fn expand(&self, t: &TableRef) {
+        if let Some(conn) = self.active_conn() {
+            self.worker.submit(Job::Describe { conn: conn.clone(), table: t.clone(), to: DescribeFor::Tree });
+        }
+    }
+
+    fn active_conn(&self) -> Option<&settings::Connection> {
+        let c = self.active.as_deref().and_then(|a| self.settings.connection(a));
+        if c.is_none() {
+            self.nvim.echo("squeal: no active connection (:Squeal connect <name>)", "ErrorMsg");
+        }
+        c
+    }
+
+    /// The connection a run uses: the buffer's `-- squeal: <name>` header
+    /// (a scratch pad's), else the active one.
+    fn run_conn(&self, cmd: &AppCommand) -> Option<Connection> {
+        match &cmd.conn {
+            Some(name) => {
+                let c = self.settings.connection(name).cloned();
+                if c.is_none() {
+                    self.nvim.echo(&format!("squeal: this buffer's header says '{name}', which isn't a connection"), "ErrorMsg");
+                }
+                c
+            }
+            None => self.active_conn().cloned(),
+        }
+    }
+
+    fn execute(&self, conn: &Connection, sql: String) {
+        // Editability needs the table list, which is the active connection's.
+        let source = if self.active.as_deref() == Some(conn.name.as_str()) { self.source_table(&sql) } else { None };
+        self.run_on(conn, sql, source);
+    }
+
+    /// Several statements, in order; the grid ends on the last result.
+    fn run_script(&self, conn: &Connection, statements: Vec<String>) {
+        let max_rows = self.settings.row_cap();
+        self.worker.submit(Job::Script { conn: conn.clone(), statements, max_rows });
+    }
+
+    fn run_on(&self, conn: &Connection, sql: String, source: Option<TableRef>) {
+        let max_rows = self.settings.row_cap();
+        self.worker.submit(Job::Execute { conn: conn.clone(), sql, source, max_rows });
+    }
+
+    /// The known table a simple single-table select reads from.
+    fn source_table(&self, sql: &str) -> Option<TableRef> {
+        let (schema, name) = crate::sql::simple_select(sql)?;
+        let mut hits = self.tables.iter().filter(|t| {
+            name.matches(&t.name)
+                && match (&schema, t.schema.as_deref()) {
+                    (Some(s), Some(ts)) => s.matches(ts),
+                    (Some(_), None) => false,
+                    // Unqualified: the default schema (postgres search_path is usually public).
+                    (None, ts) => matches!(ts, None | Some("public") | Some("main")),
+                }
+        });
+        hits.next().cloned()
+    }
+
+    /// Write grid edits to the connection the result came from.
+    pub fn apply(&self, conn: &str, table: TableRef, edits: Vec<Edit>) {
+        match self.settings.connection(conn) {
+            Some(c) => self.worker.submit(Job::Apply { conn: c.clone(), table, edits }),
+            None => self.nvim.echo(&format!("squeal: connection '{conn}' is gone"), "ErrorMsg"),
+        }
+    }
+
+    /// Open a cell's value in a floating nvim buffer; `:w` sends it back
+    /// to the grid. An empty `id` opens it read-only.
+    pub fn edit_cell_in_nvim(&self, id: &str, text: &str, filetype: &str, title: &str) {
+        self.nvim.exec_lua(
+            "require('squeal.cell').open(...)",
+            vec![Value::from(id), Value::from(text), Value::from(filetype), Value::from(title)],
+        );
+    }
+
+    /// Edit a value in a one-line nvim field that squeal draws over the cell
+    /// (see nvim/lua/squeal/field.lua). `start`: "i", "a" or "n".
+    pub fn open_field(&self, id: &str, text: &str, width: usize, start: &str) {
+        self.nvim.exec_lua(
+            "require('squeal.field').open(...)",
+            vec![Value::from(id), Value::from(text), Value::from(width as u64), Value::from(start)],
+        );
+    }
+
+    /// Close the open field, keeping its value (a click elsewhere, focus moving).
+    pub fn commit_field(&self) {
+        self.commit_field_as("stay");
+    }
+
+    /// Close the open field, keeping its value, then do `action` ("test", "save", …).
+    pub fn commit_field_as(&self, action: &str) {
+        self.nvim.exec_lua("require('squeal.field').commit(...)", vec![Value::from(action)]);
+    }
+}
+
+/// How a save was asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SaveRequest {
+    /// `:Squeal save` / ⌘s: deletes ask y/n in the grid.
+    Plain,
+    /// `:w` in the grid: ask with a confirm dialog first.
+    Confirm,
+    /// The dialog's answer.
+    Confirmed,
+    Cancelled,
+}
+
+impl App {
+    /// `:w`'s dialog (nvim's `confirm()`, drawn by the overlay); the answer
+    /// comes back as `:Squeal save confirmed|cancelled`.
+    pub fn confirm_save(&self, summary: &str) {
+        self.nvim.exec_lua(
+            "local msg = ...
+             vim.schedule(function()
+               local c = vim.fn.confirm(msg, '&Save\\n&Cancel', 2)
+               require('squeal').notify({ sub = 'save', args = { c == 1 and 'confirmed' or 'cancelled' } })
+             end)",
+            vec![Value::from(summary)],
+        );
+    }
+}

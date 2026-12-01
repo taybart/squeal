@@ -1,0 +1,188 @@
+-- squeal's side of nvim. The app ships these files inside its binary, writes
+-- them to a cache dir at startup, puts that on 'runtimepath' and calls
+-- `setup` (see src/plugin.rs). Edit them in the repo's nvim/ dir, not the
+-- cache: the cache is rewritten on every launch.
+--
+-- `_G.squeal` is this module, so settings.lua can say `squeal.op(...)`.
+
+local M = _G.squeal or {}
+_G.squeal = M
+M.complete = M.complete or {}
+
+--- The app's RPC channel (the attached UI), or nil before it's listed.
+function M.chan()
+  for _, ui in ipairs(vim.api.nvim_list_uis()) do
+    if ui.chan and ui.chan > 0 then return ui.chan end
+  end
+end
+
+--- Tell the app something (`squeal_cmd`); false if it isn't attached yet.
+function M.notify(payload)
+  local chan = M.chan()
+  if not chan then return false end
+  vim.rpcnotify(chan, 'squeal_cmd', payload)
+  return true
+end
+
+--- 1Password: a marker the app resolves with `op read` on first connect.
+function M.op(ref) return { __op = ref } end
+
+local function find(name)
+  for _, s in ipairs(M.subs or {}) do
+    if s.name == name then return s end
+  end
+end
+
+local function command(o)
+  local sub = o.fargs[1] or ''
+  local p = { sub = sub, args = vim.list_slice(o.fargs, 2), file = vim.api.nvim_buf_get_name(0) }
+  local def = find(sub)
+  if def and def.buffer then
+    p.lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+    local c = vim.api.nvim_win_get_cursor(0)
+    p.cursor = { c[1] - 1, c[2] }
+    if o.range > 0 then p.range = { o.line1, o.line2 } end
+    -- `-- squeal: <name>` on the first line runs against that connection.
+    p.conn = require('squeal.scratch').connection(0)
+  end
+  if not M.notify(p) then vim.notify('squeal: no UI channel', vim.log.levels.ERROR) end
+end
+
+local function complete(lead, line, pos)
+  local words = vim.split(line:sub(1, pos), '%s+')
+  local items = {}
+  if #words <= 2 then
+    for _, s in ipairs(M.subs or {}) do table.insert(items, s.name) end
+  else
+    local def = find(words[2])
+    if def and def.arg then items = M.complete[def.arg] or {} end
+  end
+  if lead == '' then return items end
+  return vim.fn.matchfuzzy(items, lead)
+end
+
+-- ⌘↵ runs the statement under the cursor (or the selected ones), ⇧⌘↵ the
+-- whole buffer. A mapping from the user's config wins.
+local function map(modes, lhs, rhs, desc)
+  for _, m in ipairs(modes) do
+    -- The full mapping: a Lua-function mapping has an empty rhs string.
+    local e = vim.fn.maparg(lhs, m, false, true)
+    local ours = (e.rhs and e.rhs:find('Squeal')) or (e.desc and e.desc:find('^squeal'))
+    if vim.tbl_isempty(e) or ours then
+      vim.keymap.set(m, lhs, rhs, { silent = true, desc = desc })
+    end
+  end
+end
+
+-- <C-w>h/j/k/l: the next nvim window that way, or past the last one,
+-- squeal's pane on that side (explorer left, results below).
+local function wincmd_or_pane(dir)
+  return function()
+    if vim.fn.winnr(dir) ~= vim.fn.winnr() then
+      vim.cmd(vim.v.count1 .. 'wincmd ' .. dir)
+    else
+      M.notify({ sub = 'focus', args = { dir } })
+    end
+  end
+end
+
+local function feed(keys)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), 'n', false)
+end
+
+--- ⌘K: the cmdline with `:Squeal ` typed (history's <Up> then filters by
+--- it). From insert mode it comes back after; a selection keeps its range.
+function M.cmdline()
+  local mode = vim.api.nvim_get_mode().mode
+  if mode:find('^i') then
+    feed('<C-o>:Squeal ')
+  elseif mode:find('^[vV\22]') then
+    feed(':Squeal ')
+  else
+    feed('<C-\\><C-n>:Squeal ')
+  end
+end
+
+-- Subcommands whose argument is typed rather than picked.
+local typed = { new = true }
+
+--- ⇧⌘K: pick a subcommand with vim.ui.select (your picker, if it replaces
+--- it), then its argument from the same list `:Squeal <sub> <Tab>` offers.
+function M.pick()
+  local subs = vim.tbl_filter(function(s) return s.name ~= '' end, M.subs or {})
+  local width = 0
+  for _, s in ipairs(subs) do width = math.max(width, #s.name) end
+  vim.ui.select(subs, {
+    prompt = 'Squeal',
+    format_item = function(s) return s.name .. string.rep(' ', width - #s.name + 2) .. s.desc end,
+  }, function(sub)
+    if not sub then return end
+    local items = sub.arg and M.complete[sub.arg] or {}
+    if typed[sub.name] or (sub.arg and #items == 0) then
+      return vim.schedule(function() feed('<C-\\><C-n>:Squeal ' .. sub.name .. ' ') end)
+    end
+    if not sub.arg then
+      return vim.schedule(function() vim.cmd('Squeal ' .. sub.name) end)
+    end
+    vim.schedule(function()
+      vim.ui.select(items, { prompt = 'Squeal ' .. sub.name }, function(arg)
+        if arg then vim.schedule(function() vim.cmd('Squeal ' .. sub.name .. ' ' .. arg) end) end
+      end)
+    end)
+  end)
+end
+
+-- `:w` typed from the results grid (its `:` sets g:squeal_cmdline_from)
+-- saves the grid's edits, after a confirm dialog, instead of the buffer.
+local write_cmds = { w = true, ['w!'] = true, write = true, ['write!'] = true, up = true, update = true }
+
+local function grid_write(ev)
+  local from = vim.g.squeal_cmdline_from
+  vim.g.squeal_cmdline_from = nil
+  if from ~= 'results' or vim.v.event.cmdtype ~= ':' or vim.v.event.abort then return end
+  if not write_cmds[(vim.fn.getcmdline():gsub('%s', ''))] then return end
+  -- vim.v.event is a copy in Lua; only :let reaches the real one.
+  vim.cmd('let v:event.abort = v:true')
+  vim.schedule(function() M.notify({ sub = 'save', args = { 'confirm' } }) end)
+end
+
+--- Called by the app once nvim is up. `subs`: the `:Squeal` subcommands
+--- ({ name, desc, buffer, arg? }). Safe to call again.
+function M.setup(subs)
+  M.subs = subs
+  vim.api.nvim_create_user_command('Squeal', command, {
+    nargs = '*',
+    range = true,
+    desc = 'squeal app commands',
+    complete = complete,
+  })
+  map({ 'n', 'i' }, '<D-CR>', '<Cmd>Squeal run<CR>', 'squeal: run statement')
+  map({ 'x' }, '<D-CR>', ':Squeal run<CR>', 'squeal: run selection')
+  map({ 'n', 'i', 'x' }, '<D-S-CR>', '<Cmd>%Squeal run<CR>', 'squeal: run buffer')
+  map({ 'n', 'i' }, '<D-e>', '<Cmd>Squeal scratch<CR>', 'squeal: scratch pad')
+  map({ 'n', 'i', 'x' }, '<D-k>', M.cmdline, 'squeal: :Squeal cmdline')
+  map({ 'n', 'i', 'x' }, '<D-S-k>', M.pick, 'squeal: pick a :Squeal command')
+  -- ⌘V / ⌘C like any Mac app: paste the system clipboard (+) in every
+  -- mode (nvim_paste knows what to do in each), copy a selection to it.
+  map({ 'n', 'i', 'c', 'x', 't' }, '<D-v>', function()
+    vim.api.nvim_paste(vim.fn.getreg('+'), true, -1)
+  end, 'squeal: paste the clipboard')
+  map({ 'x' }, '<D-c>', '"+y', 'squeal: copy to the clipboard')
+  for _, d in ipairs({ 'h', 'j', 'k', 'l' }) do
+    local desc = 'squeal: window or pane ' .. d
+    map({ 'n' }, '<C-w>' .. d, wincmd_or_pane(d), desc)
+    map({ 'n' }, '<C-w><C-' .. d .. '>', wincmd_or_pane(d), desc)
+  end
+  vim.api.nvim_create_autocmd('CmdlineLeave', {
+    group = vim.api.nvim_create_augroup('squeal_grid_write', { clear = true }),
+    callback = grid_write,
+  })
+  require('squeal.cmdline').setup()
+  require('squeal.colors').setup()
+  require('squeal.compat').apply()
+end
+
+--- Replace a completion source (`:Squeal <sub> <Tab>`).
+function M.set_complete(name, items) M.complete[name] = items end
+
+return M

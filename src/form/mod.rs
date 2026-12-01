@@ -1,0 +1,491 @@
+//! The connection form (new / edit), painted on the cell grid over the
+//! dimmed editor (`paint.rs`). Text fields are nvim fields
+//! (nvim/lua/squeal/field.lua) drawn over the field boxes, so your own vim
+//! setup edits them; the form itself is driven like a normal-mode buffer:
+//! `j`/`k` rows, `i`/`a`/`<CR>` edit, `h`/`l` toggles and swatches, `⌘t`
+//! test, `⌘↵` save (tests first), `<Esc>`/`q` cancel.
+//!
+//! Saved connections go to connections.lua. Plain passwords are refused: use
+//! an `op://` reference, or leave it empty for ~/.pgpass / PGPASSWORD.
+
+mod onepassword;
+mod url;
+pub use url::split_url;
+#[cfg(test)]
+use url::UrlParts;
+mod paint;
+
+pub use paint::{HEIGHT, MAX_WIDTH};
+#[cfg(test)]
+pub use paint::{row_y, FIELD_X};
+#[cfg(test)]
+mod tests;
+
+use crate::secrets::SecretRef;
+use crate::settings::{self, Connection, DbKind, Source};
+
+/// Badge colors offered as swatches (theme Diagnostic groups).
+pub const COLORS: [&str; 5] = ["error", "warn", "ok", "info", "hint"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    Type,
+    Name,
+    /// url (postgres) or path (sqlite).
+    Target,
+    /// Over ssh: a host from ~/.ssh/config, or user@host:port.
+    Ssh,
+    Password,
+    Badge,
+    Color,
+}
+
+impl Row {
+    fn key(self) -> &'static str {
+        match self {
+            Row::Type => "type",
+            Row::Name => "name",
+            Row::Target => "target",
+            Row::Ssh => "ssh",
+            Row::Password => "password",
+            Row::Badge => "badge",
+            Row::Color => "color",
+        }
+    }
+
+    fn from_key(k: &str) -> Option<Row> {
+        [Row::Type, Row::Name, Row::Target, Row::Ssh, Row::Password, Row::Badge, Row::Color].into_iter().find(|r| r.key() == k)
+    }
+
+    fn is_text(self) -> bool {
+        matches!(self, Row::Name | Row::Target | Row::Ssh | Row::Password | Row::Badge)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TestState {
+    Idle,
+    Running,
+    Ok(String),
+    Failed(String),
+}
+
+/// What the form asks the workspace to do.
+#[derive(Debug, PartialEq)]
+pub enum FormOutcome {
+    None,
+    OpenField { id: String, text: String, width: usize, start: &'static str },
+    /// Try this connection; the result comes back to `tested` with `token`.
+    Test { conn: Connection, token: u64 },
+    /// Tested fine while saving: write it (replacing `replacing`).
+    Write { conn: Connection, replacing: Option<String> },
+    Cancel,
+    Notify(String),
+    /// ⌘O: pick an `op://` reference for the password (`picked` gets it).
+    PickSecret,
+}
+
+/// One problem with the form: which row, and whether it blocks saving.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    pub row: Row,
+    pub error: bool,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ConnForm {
+    /// The name of the connection being edited (None: a new one).
+    pub editing: Option<String>,
+    pub kind: DbKind,
+    pub name: String,
+    pub url: String,
+    pub path: String,
+    pub password: String,
+    /// `host`, `user@host` or `user@host:port`; empty connects directly.
+    pub ssh: String,
+    /// An `ssh.key` from the file being edited (the form has no row for it).
+    ssh_key: Option<String>,
+    pub label: String,
+    /// Index into `COLORS`.
+    pub color: usize,
+    /// The row under the cursor.
+    pub row: Row,
+    /// The row open in an nvim field.
+    pub field: Option<Row>,
+    pub test: TestState,
+    /// ⌘↵ pressed: test, then write if it worked.
+    pub saving: bool,
+    /// The 1Password picker is open in nvim (⌘O): the form hides, keys go to nvim.
+    pub picking: bool,
+    /// Other connections' names and where they live, for clashes.
+    taken: Vec<(String, Source)>,
+    token: u64,
+    /// Where the form sits, in window cells: (col, row, cols, rows).
+    pub rect: (usize, usize, usize, usize),
+}
+
+impl ConnForm {
+    pub fn new(taken: Vec<(String, Source)>) -> Self {
+        Self {
+            editing: None,
+            kind: DbKind::Postgres,
+            name: String::new(),
+            url: String::new(),
+            path: String::new(),
+            password: String::new(),
+            ssh: String::new(),
+            ssh_key: None,
+            label: String::new(),
+            color: 3,
+            row: Row::Name,
+            field: None,
+            test: TestState::Idle,
+            saving: false,
+            picking: false,
+            taken,
+            token: 0,
+            rect: (0, 0, 0, 0),
+        }
+    }
+
+    /// The form filled in from a saved connection.
+    pub fn edit(c: &Connection, taken: Vec<(String, Source)>) -> Self {
+        let mut f = Self::new(taken.into_iter().filter(|(n, _)| *n != c.name).collect());
+        f.editing = Some(c.name.clone());
+        f.kind = c.kind.clone();
+        f.name = c.name.clone();
+        let secret = |field: &str| c.secrets.iter().find(|s| s.field == field).map(|s| s.reference.clone());
+        f.path = c.path.clone().or_else(|| secret("path")).unwrap_or_default();
+        f.url = c.url.clone().or_else(|| secret("url")).unwrap_or_else(|| {
+            // Host/port/user/database entries become one URL.
+            let Some(host) = &c.host else { return String::new() };
+            let user = c.user.as_ref().map(|u| format!("{u}@")).unwrap_or_default();
+            let port = c.port.map(|p| format!(":{p}")).unwrap_or_default();
+            let db = c.database.as_ref().map(|d| format!("/{d}")).unwrap_or_default();
+            format!("postgres://{user}{host}{port}{db}")
+        });
+        f.password = secret("password").or_else(|| c.password.clone()).unwrap_or_default();
+        f.label = c.label.clone().unwrap_or_default();
+        f.ssh = c.ssh.as_ref().map(settings::uri::ssh_target).unwrap_or_default();
+        f.ssh_key = c.ssh.as_ref().and_then(|s| s.key.clone());
+        f.color = c.color.as_deref().and_then(|col| COLORS.iter().position(|x| *x == col)).unwrap_or(3);
+        f
+    }
+
+    /// Saving a temporary (`:Squeal connect <uri>`) connection: a new one,
+    /// pre-filled. A password in the url moves to the password row, where
+    /// the form asks for an op:// reference instead (Test still uses it).
+    pub fn save_temp(c: &Connection, taken: Vec<(String, Source)>) -> Self {
+        let mut f = Self::edit(c, taken);
+        f.editing = None;
+        let (url, pw) = settings::uri::split_password(&f.url);
+        f.url = url;
+        if let Some(pw) = pw.filter(|_| f.password.is_empty()) {
+            f.password = pw;
+        }
+        f
+    }
+
+    pub fn title(&self) -> &'static str {
+        if self.editing.is_some() { "edit connection" } else { "new connection" }
+    }
+
+    /// Rows in order; sqlite has no password.
+    pub fn rows(&self) -> Vec<Row> {
+        let mut v = vec![Row::Type, Row::Name, Row::Target, Row::Ssh];
+        if self.kind == DbKind::Postgres {
+            v.push(Row::Password);
+        }
+        v.extend([Row::Badge, Row::Color]);
+        v
+    }
+
+    fn text(&self, r: Row) -> &str {
+        match r {
+            Row::Name => &self.name,
+            Row::Target if self.kind == DbKind::Sqlite => &self.path,
+            Row::Target => &self.url,
+            Row::Ssh => &self.ssh,
+            Row::Password => &self.password,
+            Row::Badge => &self.label,
+            _ => "",
+        }
+    }
+
+    fn set_text(&mut self, r: Row, v: String) {
+        let v = v.trim().to_string();
+        match r {
+            Row::Name => self.name = v,
+            Row::Target => {
+                // A pasted URL of the other kind switches the type.
+                if let Some(p) = v.strip_prefix("sqlite://").or_else(|| v.strip_prefix("sqlite:")) {
+                    self.kind = DbKind::Sqlite;
+                    self.path = p.to_string();
+                } else if split_url(&v).is_some() {
+                    self.kind = DbKind::Postgres;
+                    self.url = v;
+                } else if self.kind == DbKind::Sqlite {
+                    self.path = v;
+                } else {
+                    self.url = v;
+                }
+            }
+            Row::Ssh => self.ssh = v,
+            Row::Password => self.password = v,
+            Row::Badge => self.label = v,
+            _ => {}
+        }
+        // Edits make an old test result stale.
+        self.test = TestState::Idle;
+    }
+
+    /// Width of a row's text field, in cells.
+    pub fn field_width(&self, r: Row) -> usize {
+        let inner = self.rect.2.saturating_sub(paint::FIELD_X + 4).max(8);
+        match r {
+            Row::Name => inner.min(28),
+            Row::Badge => 12.min(inner),
+            _ => inner,
+        }
+    }
+
+    /// Where the open field's text goes, in window cells: (col, row, width).
+    pub fn field_rect(&self) -> Option<(usize, usize, usize)> {
+        let r = self.field?;
+        let (x, y, _, _) = self.rect;
+        Some((x + paint::FIELD_X + 1, y + paint::row_y(r), self.field_width(r)))
+    }
+
+    fn is_op(s: &str) -> bool {
+        s.starts_with("op://")
+    }
+
+    pub fn problems(&self) -> Vec<Problem> {
+        let mut out = Vec::new();
+        let mut err = |row, text: String| out.push(Problem { row, error: true, text });
+        if self.name.is_empty() {
+            err(Row::Name, "a name is required".into());
+        } else if let Some((_, src)) = self.taken.iter().find(|(n, _)| *n == self.name) {
+            let file = if *src == Source::Settings { "settings.lua" } else { "connections.lua" };
+            err(Row::Name, format!("{file} already has \"{}\"; pick another name", self.name));
+        }
+        match self.kind {
+            DbKind::Sqlite if self.path.is_empty() => err(Row::Target, "a path to the database file is required".into()),
+            DbKind::Postgres if self.url.is_empty() => err(Row::Target, "a url is required: postgres://user@host:5432/db".into()),
+            DbKind::Postgres => match split_url(&self.url) {
+                None => err(Row::Target, "expected postgres://user@host:5432/db".into()),
+                Some(p) if p.password => {
+                    err(Row::Target, "the url has a password: put an op:// reference in password instead".into())
+                }
+                Some(_) => {}
+            },
+            DbKind::Sqlite => {}
+        }
+        if !self.ssh.is_empty() && settings::uri::parse_ssh(&self.ssh).is_none() {
+            err(Row::Ssh, "expected a host from ~/.ssh/config, or user@host:port".into());
+        }
+        if self.kind == DbKind::Postgres && !self.password.is_empty() && !Self::is_op(&self.password) {
+            err(Row::Password, "plain passwords aren't saved: use an op:// reference, or leave it empty for ~/.pgpass".into());
+        }
+        out
+    }
+
+    /// The connection as typed. `for_test` keeps a plain password (or one in
+    /// the url) for this session's test; saving never writes one.
+    pub fn connection(&self, for_test: bool) -> Connection {
+        let mut secrets = Vec::new();
+        let mut password = None;
+        if self.kind == DbKind::Postgres && !self.password.is_empty() {
+            if Self::is_op(&self.password) {
+                secrets.push(SecretRef { field: "password", reference: self.password.clone() });
+            } else if for_test {
+                password = Some(self.password.clone());
+            }
+        }
+        let label = Some(self.label.clone()).filter(|l| !l.is_empty());
+        Connection {
+            // A test runs under its own name so it never reuses a cached pool.
+            name: if for_test { format!("{} (test)", self.name) } else { self.name.clone() },
+            source: Source::Squeal,
+            kind: self.kind.clone(),
+            // Over ssh the path is on the other machine: `~` is its home.
+            path: (self.kind == DbKind::Sqlite).then(|| {
+                if for_test && self.ssh.is_empty() { settings::expand(&self.path) } else { self.path.clone() }
+            }),
+            url: (self.kind == DbKind::Postgres).then(|| self.url.clone()),
+            host: None,
+            port: None,
+            user: None,
+            password,
+            database: None,
+            ssh: settings::uri::parse_ssh(&self.ssh).map(|s| settings::Ssh { key: self.ssh_key.clone(), ..s }),
+            color: label.as_ref().map(|_| COLORS[self.color].to_string()),
+            label,
+            secrets,
+        }
+    }
+
+    fn can_test(&self) -> bool {
+        match self.kind {
+            DbKind::Sqlite => !self.path.is_empty(),
+            DbKind::Postgres => split_url(&self.url).is_some(),
+        }
+    }
+
+    fn start_test(&mut self) -> FormOutcome {
+        if !self.can_test() {
+            self.saving = false;
+            let what = if self.kind == DbKind::Sqlite { "a path" } else { "a postgres:// url" };
+            return FormOutcome::Notify(format!("{what} first, then test"));
+        }
+        self.token += 1;
+        self.test = TestState::Running;
+        FormOutcome::Test { conn: self.connection(true), token: self.token }
+    }
+
+    pub fn save(&mut self) -> FormOutcome {
+        let n = self.problems().len();
+        if n > 0 {
+            self.row = self.problems()[0].row;
+            return FormOutcome::Notify(format!("{n} problem{} to fix before saving", if n == 1 { "" } else { "s" }));
+        }
+        self.saving = true;
+        self.start_test()
+    }
+
+    /// A test came back. While saving, a good test writes the connection.
+    pub fn tested(&mut self, token: u64, result: Result<String, String>) -> FormOutcome {
+        if token != self.token {
+            return FormOutcome::None;
+        }
+        let ok = result.is_ok();
+        self.test = match result {
+            Ok(s) => TestState::Ok(s),
+            Err(e) => TestState::Failed(e),
+        };
+        if std::mem::take(&mut self.saving) && ok {
+            return FormOutcome::Write { conn: self.connection(false), replacing: self.editing.clone() };
+        }
+        FormOutcome::None
+    }
+
+    fn step(&mut self, by: isize) {
+        let rows = self.rows();
+        let i = rows.iter().position(|r| *r == self.row).unwrap_or(0) as isize;
+        self.row = rows[(i + by).clamp(0, rows.len() as isize - 1) as usize];
+    }
+
+    fn open_field(&mut self, start: &'static str) -> FormOutcome {
+        let r = self.row;
+        self.field = Some(r);
+        FormOutcome::OpenField { id: format!("form:{}", r.key()), text: self.text(r).to_string(), width: self.field_width(r), start }
+    }
+
+    /// h/l on the type toggle or the swatches.
+    fn shift(&mut self, by: isize) {
+        match self.row {
+            Row::Type => {
+                self.kind = if self.kind == DbKind::Postgres { DbKind::Sqlite } else { DbKind::Postgres };
+                self.test = TestState::Idle;
+            }
+            Row::Color => self.color = (self.color as isize + by).rem_euclid(COLORS.len() as isize) as usize,
+            _ => {}
+        }
+    }
+
+    pub fn key(&mut self, key: &str) -> FormOutcome {
+        if self.field.is_some() {
+            return FormOutcome::None; // nvim has the keys
+        }
+        match key {
+            "j" | "<Down>" | "<Tab>" | "<C-n>" => self.step(1),
+            "k" | "<Up>" | "<S-Tab>" | "<C-p>" => self.step(-1),
+            "g" => self.row = Row::Type,
+            "G" => self.row = Row::Color,
+            "i" | "I" if self.row.is_text() => return self.open_field("i"),
+            "a" | "A" | "<CR>" if self.row.is_text() => return self.open_field("a"),
+            "c" | "s" | "S" if self.row.is_text() => {
+                self.set_text(self.row, String::new());
+                return self.open_field("a");
+            }
+            "h" | "<Left>" => self.shift(-1),
+            "l" | "<Right>" | "<CR>" | "<Space>" => self.shift(1),
+            "<D-t>" => return self.start_test(),
+            "<D-CR>" => return self.save(),
+            "<D-o>" => return self.start_pick(),
+            "<Esc>" | "q" => return FormOutcome::Cancel,
+            _ => {}
+        }
+        FormOutcome::None
+    }
+
+    /// A field closed in nvim (`id` is `form:<row>`).
+    pub fn field_done(&mut self, id: &str, action: &str, text: Option<String>) -> FormOutcome {
+        let Some(r) = id.strip_prefix("form:").and_then(Row::from_key) else { return FormOutcome::None };
+        // A click can open the next field before this one's answer arrives.
+        if self.field == Some(r) {
+            self.field = None;
+        }
+        if let Some(t) = text {
+            self.set_text(r, t);
+        }
+        self.row = r;
+        match action {
+            "down" | "right" => self.step(1),
+            "up" | "left" => self.step(-1),
+            "save" => return self.save(),
+            "test" => return self.start_test(),
+            "pick" => return self.start_pick(),
+            _ => {}
+        }
+        FormOutcome::None
+    }
+
+    /// The open field's id (`form:<row>`), to match its nvim window.
+    pub fn field_id(&self) -> Option<String> {
+        self.field.map(|r| format!("form:{}", r.key()))
+    }
+
+    /// A click at window cell (col, row).
+    pub fn click(&mut self, col: usize, row: usize) -> FormOutcome {
+        let (x0, y0, w, h) = self.rect;
+        if col < x0 || row < y0 || col >= x0 + w || row >= y0 + h {
+            return FormOutcome::None;
+        }
+        let (x, y) = (col - x0, row - y0);
+        if y == paint::BUTTONS_Y {
+            for (bx, bw, action) in paint::buttons(w) {
+                if (bx..bx + bw).contains(&x) {
+                    return match action {
+                        "test" => self.start_test(),
+                        "cancel" => FormOutcome::Cancel,
+                        _ => self.save(),
+                    };
+                }
+            }
+            return FormOutcome::None;
+        }
+        let Some(r) = self.rows().into_iter().find(|r| paint::row_y(*r) == y) else { return FormOutcome::None };
+        self.row = r;
+        match r {
+            Row::Type => {
+                let want = if x < paint::FIELD_X + paint::TYPE_PG_W { DbKind::Postgres } else { DbKind::Sqlite };
+                if x >= paint::FIELD_X && want != self.kind {
+                    self.shift(1);
+                }
+            }
+            Row::Color => {
+                if x >= paint::FIELD_X {
+                    let i = (x - paint::FIELD_X) / paint::SWATCH_W;
+                    if i < COLORS.len() {
+                        self.color = i;
+                    }
+                }
+            }
+            r if r.is_text() && x >= paint::FIELD_X => return self.open_field("a"),
+            _ => {}
+        }
+        FormOutcome::None
+    }
+}

@@ -1,0 +1,435 @@
+//! `settings.lua`: evaluated by the embedded nvim (`dofile`), so it can use
+//! anything nvim's Lua can: `os.getenv`, `vim.fn.system('op read …')`,
+//! `require` your own modules. Function values are called at load time.
+//! Saving the file reloads it (BufWritePost); `:Squeal reload` does too.
+//! `connections.lua` beside it holds connections squeal saves; it's merged
+//! in, and settings.lua wins on a name clash (each `Connection` has a `source`).
+//!
+//! ```lua
+//! return {
+//!   default_connection = 'harmony local',
+//!   ui = { cmdline = 'center' },          -- or 'bottom'
+//!   colorscheme = 'gruvbox',              -- :colorscheme in squeal (your nvim config's otherwise)
+//!                                         -- or { dark = 'gruvbox', light = 'catppuccin-latte' }
+//!   background = 'system',                -- or 'dark'/'light'; see settings/look.rs
+//!   font = { name = 'JetBrainsMono', size = 16 }, -- name may be a list of fallbacks
+//!   max_rows = 1000,                      -- rows kept per result; 0 = no cap
+//!   scratch = { autosave = false },       -- write scratch pads on leave/focus loss/quit
+//!   connections = {
+//!     ['harmony local'] = { type = 'sqlite', path = '~/dev/harmony/api/harmony.db' },
+//!     ['pg dev'] = { type = 'postgres', url = 'postgres://me@localhost/dev' },
+//!     ['pg prod'] = {
+//!       type = 'postgres', host = 'db.internal', user = 'me', database = 'app',
+//!       label = 'PROD', color = 'error',     -- badge by the name; error/warn/ok/info/hint or '#hex'
+//!       password = squeal.op('op://prod/db/pw'), -- read with 1Password's `op` on first connect
+//!     },
+//!   },
+//! }
+//! ```
+
+pub mod look;
+pub mod uri;
+pub mod write;
+
+use crate::overlay::CmdlinePos;
+use crate::render::FontSpec;
+use crate::rpc::Nvim;
+use crate::secrets::{self, SecretRef};
+use rmpv::Value;
+use std::path::PathBuf;
+
+pub const DEFAULT_MAX_ROWS: usize = 1000;
+
+pub const TEMPLATE: &str = r#"-- squeal settings: evaluated by neovim, saved = reloaded
+return {
+  -- default_connection = 'local',
+  ui = { cmdline = 'center' }, -- or 'bottom'
+  -- colorscheme = 'gruvbox', -- squeal's colorscheme (else your nvim config's)
+  -- colorscheme = { dark = 'gruvbox', light = 'catppuccin-latte' }, -- follows macOS light/dark
+  -- background = 'system', -- or 'dark' / 'light' (default: 'system' with a dark/light colorscheme)
+  -- font = { name = 'JetBrainsMono', size = 16 }, -- name can be a list: { 'Iosevka', 'Menlo' }
+  -- max_rows = 1000, -- rows kept per result (0 = no cap)
+  connections = {
+    -- ['local'] = { type = 'sqlite', path = '~/data/app.db' },
+    -- ['pg dev'] = { type = 'postgres', url = 'postgres://me@localhost/dev', label = 'DEV', color = 'ok' },
+  },
+}
+"#;
+
+pub fn path() -> PathBuf {
+    if let Ok(p) = std::env::var("SQUEAL_SETTINGS") {
+        return PathBuf::from(expand(&p));
+    }
+    crate::commands::squeal_dir().join("settings.lua")
+}
+
+/// connections.lua: connections squeal saves, next to settings.lua.
+pub fn connections_path_for(settings: &std::path::Path) -> PathBuf {
+    settings.parent().unwrap_or(std::path::Path::new(".")).join("connections.lua")
+}
+
+pub fn load_from(nvim: &Nvim, path: &std::path::Path) {
+    let conns = connections_path_for(path);
+    nvim.exec_lua(
+        "require('squeal.settings').start(...)",
+        vec![Value::from(path.to_string_lossy().as_ref()), Value::from(conns.to_string_lossy().as_ref())],
+    );
+}
+
+pub fn reload(nvim: &Nvim) {
+    nvim.exec_lua("require('squeal.settings').load()", vec![]);
+}
+
+pub fn expand(p: &str) -> String {
+    match p.strip_prefix("~/") {
+        Some(rest) => format!("{}/{rest}", std::env::var("HOME").unwrap_or_default()),
+        None => p.to_string(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DbKind {
+    Sqlite,
+    Postgres,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Ssh {
+    pub host: String,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+    pub key: Option<String>,
+}
+
+/// Which file a connection is defined in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Source {
+    /// settings.lua: yours, edited by hand.
+    #[default]
+    Settings,
+    /// connections.lua: squeal writes it (the new-connection form).
+    Squeal,
+    /// `:Squeal connect <uri>`: this session only, until `:Squeal connection save`.
+    Temp,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Connection {
+    pub name: String,
+    pub source: Source,
+    pub kind: DbKind,
+    /// sqlite: file path (tilde-expanded locally; as-is when over ssh).
+    pub path: Option<String>,
+    /// postgres: full url, or built from the parts below.
+    pub url: Option<String>,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub user: Option<String>,
+    pub password: Option<String>,
+    pub database: Option<String>,
+    pub ssh: Option<Ssh>,
+    /// A badge shown next to the connection's name (`'PROD'`), and its
+    /// color: `error`/`warn`/`ok`/`info`/`hint` (the colorscheme's
+    /// Diagnostic groups) or `#rrggbb`.
+    pub label: Option<String>,
+    pub color: Option<String>,
+    /// Fields left empty here, filled from 1Password when opened (`secrets.rs`).
+    pub secrets: Vec<SecretRef>,
+}
+
+impl Connection {
+    /// One-line summary for the palette (never includes the password).
+    pub fn summary(&self) -> String {
+        // Secret fields show their op:// reference (not secret itself).
+        let shown = |field: &str, v: &Option<String>| {
+            v.clone().or_else(|| self.secrets.iter().find(|s| s.field == field).map(|s| s.reference.clone()))
+        };
+        let target = match self.kind {
+            DbKind::Sqlite => shown("path", &self.path).unwrap_or_default(),
+            DbKind::Postgres => match (shown("url", &self.url), shown("host", &self.host)) {
+                (Some(u), _) => redact_url(&u),
+                (None, Some(h)) => format!(
+                    "{}{h}/{}",
+                    shown("user", &self.user).map(|u| format!("{u}@")).unwrap_or_default(),
+                    shown("database", &self.database).unwrap_or_default()
+                ),
+                _ => String::new(),
+            },
+        };
+        let kind = match self.kind {
+            DbKind::Sqlite => "sqlite",
+            DbKind::Postgres => "postgres",
+        };
+        match &self.ssh {
+            Some(s) => format!("{kind} · {target} via ssh {}", s.host),
+            None => format!("{kind} · {target}"),
+        }
+    }
+}
+
+pub fn redact_url(u: &str) -> String {
+    // postgres://user:secret@host → postgres://user:***@host
+    if let (Some(scheme), Some(at)) = (u.find("://"), u.rfind('@')) {
+        let creds = &u[scheme + 3..at];
+        if let Some(colon) = creds.find(':') {
+            return format!("{}{}:***{}", &u[..scheme + 3], &creds[..colon], &u[at..]);
+        }
+    }
+    u.to_string()
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    pub connections: Vec<Connection>,
+    pub default_connection: Option<String>,
+    pub cmdline: Option<CmdlinePos>,
+    /// Overrides 'guifont' (SQUEAL_FONT still wins).
+    pub font: Option<FontSetting>,
+    /// Rows kept per result; `Some(0)` means no cap. See `row_cap`.
+    pub max_rows: Option<usize>,
+    /// Problems with individual entries; the rest still loads.
+    pub warnings: Vec<String>,
+    /// connections.lua exists but didn't load, so squeal mustn't rewrite it.
+    pub connections_broken: bool,
+    /// `scratch = { autosave = true }`: write scratch pads on leave/focus loss/quit.
+    pub scratch_autosave: bool,
+    /// `colorscheme` and `background`: what squeal sets in its nvim.
+    pub look: look::Look,
+}
+
+impl Settings {
+    /// The row cap for results (default 1000, `max_rows = 0` turns it off).
+    pub fn row_cap(&self) -> Option<usize> {
+        match self.max_rows {
+            Some(0) => None,
+            Some(n) => Some(n),
+            None => Some(DEFAULT_MAX_ROWS),
+        }
+    }
+
+    pub fn connection(&self, name: &str) -> Option<&Connection> {
+        self.connections.iter().find(|c| c.name == name)
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Loaded {
+    Ok(Settings),
+    Missing(String),
+    Error(String),
+}
+
+fn get<'a>(m: &'a [(Value, Value)], key: &str) -> Option<&'a Value> {
+    m.iter().find(|(k, _)| k.as_str() == Some(key)).map(|(_, v)| v)
+}
+
+fn get_str(m: &[(Value, Value)], key: &str) -> Option<String> {
+    get(m, key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn get_port(m: &[(Value, Value)], key: &str) -> Option<u16> {
+    get(m, key).and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok())
+}
+
+fn as_map(v: &Value) -> &[(Value, Value)] {
+    match v {
+        Value::Map(m) => m,
+        _ => &[], // Lua's {} arrives as an empty array
+    }
+}
+
+#[cfg(test)]
+pub fn parse_connection_for_test(name: &str, v: &Value) -> Result<Connection, String> {
+    parse_connection(name, as_map(v))
+}
+
+fn parse_connection(name: &str, m: &[(Value, Value)]) -> Result<Connection, String> {
+    let kind = match get_str(m, "type").as_deref() {
+        Some("sqlite") => DbKind::Sqlite,
+        Some("postgres") | Some("postgresql") | Some("pg") => DbKind::Postgres,
+        Some(other) => return Err(format!("'{name}': unknown type '{other}'")),
+        None => return Err(format!("'{name}': missing type")),
+    };
+    let ssh = match get(m, "ssh") {
+        Some(Value::String(h)) => Some(Ssh { host: h.as_str().unwrap_or_default().to_string(), ..Default::default() }),
+        Some(v @ Value::Map(_)) => {
+            let s = as_map(v);
+            Some(Ssh {
+                host: get_str(s, "host").ok_or_else(|| format!("'{name}': ssh.host is required"))?,
+                user: get_str(s, "user"),
+                port: get_port(s, "port"),
+                key: get_str(s, "key").map(|k| expand(&k)),
+            })
+        }
+        _ => None,
+    };
+    // String fields, or `squeal.op(…)` markers resolved when connecting.
+    let mut secrets = Vec::new();
+    let mut field = |key: &'static str| -> Option<String> {
+        let v = get(m, key)?;
+        match secrets::marker(v) {
+            Some(reference) => {
+                secrets.push(SecretRef { field: key, reference });
+                None
+            }
+            None => v.as_str().map(str::to_string),
+        }
+    };
+    let path = field("path").map(|p| if ssh.is_some() { p } else { expand(&p) });
+    let (url, host, user, password) = (field("url"), field("host"), field("user"), field("password"));
+    let database = field("database").or_else(|| get_str(m, "dbname"));
+    let c = Connection {
+        name: name.to_string(),
+        source: Source::Settings,
+        kind,
+        path,
+        url,
+        host,
+        port: get_port(m, "port"),
+        user,
+        password,
+        database,
+        ssh,
+        label: get_str(m, "label"),
+        color: get_str(m, "color"),
+        secrets,
+    };
+    let has = |f: &str, v: &Option<String>| v.is_some() || c.secrets.iter().any(|s| s.field == f);
+    match c.kind {
+        DbKind::Sqlite if !has("path", &c.path) => Err(format!("'{name}': sqlite needs a path")),
+        DbKind::Postgres if !has("url", &c.url) && !has("host", &c.host) => {
+            Err(format!("'{name}': postgres needs a url or host"))
+        }
+        _ => Ok(c),
+    }
+}
+
+/// `font` from settings.lua. Either part may be missing; the rest comes
+/// from 'guifont'.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FontSetting {
+    pub families: Vec<String>,
+    pub size: Option<f32>,
+}
+
+impl FontSetting {
+    /// Fill the gaps from 'guifont'.
+    pub fn over(&self, base: FontSpec) -> FontSpec {
+        FontSpec {
+            families: if self.families.is_empty() { base.families } else { self.families.clone() },
+            size: self.size.unwrap_or(base.size),
+        }
+    }
+}
+
+/// `font = { name = 'X' | { 'X', 'Y' }, size = 16 }`, or a guifont string `'X:h16'`.
+fn parse_font(v: &Value) -> Result<FontSetting, String> {
+    if let Some(s) = v.as_str() {
+        let f = FontSpec::parse(s);
+        return Ok(FontSetting { families: f.families, size: s.contains(":h").then_some(f.size) });
+    }
+    let m = as_map(v);
+    let families: Vec<String> = match get(m, "name") {
+        Some(Value::String(s)) => vec![s.as_str().unwrap_or_default().to_string()],
+        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        _ => vec![],
+    };
+    let size = match get(m, "size") {
+        None => None,
+        Some(v) => match v.as_f64().or_else(|| v.as_u64().map(|n| n as f64)) {
+            Some(n) if n > 0.0 && n < 200.0 => Some(n as f32),
+            _ => return Err(format!("font.size: expected a number, got {v}")),
+        },
+    };
+    if families.is_empty() && size.is_none() {
+        return Err("font: expected { name = '…', size = 14 }".into());
+    }
+    Ok(FontSetting { families, size })
+}
+
+/// Parse the `squeal_settings` notification.
+pub fn parse(params: &[Value]) -> Loaded {
+    let Some(Value::Map(m)) = params.first() else {
+        return Loaded::Error("bad settings payload".into());
+    };
+    let path = get_str(m, "path").unwrap_or_default();
+    if let Some(e) = get_str(m, "error") {
+        return Loaded::Error(e);
+    }
+    let missing = get(m, "missing").and_then(Value::as_bool) == Some(true);
+    let squeal_conns = get(m, "connections");
+    if missing && squeal_conns.is_none() {
+        return Loaded::Missing(path);
+    }
+    // No settings.lua but a connections.lua: defaults plus those connections.
+    let root = match get(m, "settings") {
+        Some(r) => as_map(r),
+        None if missing => &[],
+        None => return Loaded::Error("no settings in payload".into()),
+    };
+    let mut s = Settings {
+        default_connection: get_str(root, "default_connection"),
+        ..Default::default()
+    };
+    s.look = look::parse(root, &mut s.warnings);
+    if let Some(ui) = get(root, "ui") {
+        s.cmdline = match get_str(as_map(ui), "cmdline").as_deref() {
+            Some("bottom") => Some(CmdlinePos::Bottom),
+            Some("center") => Some(CmdlinePos::Center),
+            Some(other) => {
+                s.warnings.push(format!("ui.cmdline: expected 'center' or 'bottom', got '{other}'"));
+                None
+            }
+            None => None,
+        };
+    }
+    if let Some(f) = get(root, "font") {
+        match parse_font(f) {
+            Ok(f) => s.font = Some(f),
+            Err(e) => s.warnings.push(e),
+        }
+    }
+    if let Some(sc) = get(root, "scratch") {
+        s.scratch_autosave = get(as_map(sc), "autosave").and_then(Value::as_bool).unwrap_or(false);
+    }
+    if let Some(v) = get(root, "max_rows") {
+        match v.as_u64() {
+            Some(n) => s.max_rows = Some(n as usize),
+            None => s.warnings.push(format!("max_rows: expected a whole number, got {v}")),
+        }
+    }
+    if let Some(conns) = get(root, "connections") {
+        for (k, v) in as_map(conns) {
+            let Some(name) = k.as_str() else { continue };
+            match parse_connection(name, as_map(v)) {
+                Ok(c) => s.connections.push(c),
+                Err(e) => s.warnings.push(e),
+            }
+        }
+    }
+    if let Some(e) = get_str(m, "connections_error") {
+        s.warnings.push(format!("connections.lua: {e}"));
+        s.connections_broken = true;
+    }
+    for (k, v) in squeal_conns.map(as_map).unwrap_or(&[]) {
+        let Some(name) = k.as_str() else { continue };
+        if s.connection(name).is_some() {
+            s.warnings.push(format!("'{name}' is in both settings.lua and connections.lua; using settings.lua"));
+            continue;
+        }
+        match parse_connection(name, as_map(v)) {
+            Ok(c) => s.connections.push(Connection { source: Source::Squeal, ..c }),
+            Err(e) => s.warnings.push(format!("connections.lua: {e}")),
+        }
+    }
+    s.connections.sort_by(|a, b| a.name.cmp(&b.name));
+    if let Some(d) = &s.default_connection {
+        if s.connection(d).is_none() {
+            s.warnings.push(format!("default_connection '{d}' is not defined"));
+        }
+    }
+    Loaded::Ok(s)
+}
+
+#[cfg(test)]
+mod tests;

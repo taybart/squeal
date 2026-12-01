@@ -1,0 +1,64 @@
+//! Things drawn over the panes: the connection form (with the window
+//! dimmed behind it) and an open nvim field's window.
+
+use super::{NvimView, PAD};
+use crate::render::{CellMetrics, ResolvedFont};
+use crate::{panes, render, theme};
+use gpui::{canvas, div, prelude::*, px, AnyElement};
+
+impl NvimView {
+    /// (the form, the open field), each if there is one. The field goes on top.
+    pub(super) fn floats(&self, font: &ResolvedFont, metrics: CellMetrics) -> (Option<AnyElement>, Option<AnyElement>) {
+        // The connection form: the window dimmed, the form over the editor.
+        let form = match (&self.ws.form, &self.frame) {
+            // Out of the way of the 1Password picker in nvim.
+            (Some(f), Some(fr)) if !f.picking => {
+                let (f, font, t) = (f.clone(), font.clone(), theme::Theme::from_frame(fr));
+                Some(
+                    div().absolute().left(px(0.0)).top(px(0.0)).size_full().child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, cx| {
+                                window.paint_quad(gpui::fill(bounds, gpui::black().opacity(0.45)));
+                                let (x, y, _, _) = f.rect;
+                                let origin = bounds.origin
+                                    + gpui::point(px(PAD) + metrics.cell_w * x as f32, px(PAD) + metrics.cell_h * y as f32);
+                                f.paint(&panes::Painter { font: &font, m: metrics, origin }, window, cx, &t);
+                            },
+                        )
+                        .size_full(),
+                    ),
+                )
+            }
+            _ => None,
+        };
+
+        // A grid cell open in an nvim field: nvim's window, drawn over the cell.
+        let field = match (self.frame.clone(), self.ws.field_rect()) {
+            (Some(f), Some((col, row, w))) if self.field_grid().is_some() => {
+                let font = font.clone();
+                Some(
+                    div()
+                        .absolute()
+                        .left(px(PAD) + metrics.cell_w * col as f32)
+                        .top(px(PAD) + metrics.cell_h * row as f32)
+                        .w(metrics.cell_w * w as f32)
+                        .h(metrics.cell_h)
+                        .overflow_hidden()
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, (), window, cx| {
+                                    let Some(g) = &f.field else { return };
+                                    render::paint_rows(&f, &g.rows, g.cursor, &font, &metrics, bounds.origin, window, cx);
+                                },
+                            )
+                            .size_full(),
+                        ),
+                )
+            }
+            _ => None,
+        };
+        (form.map(|e| e.into_any_element()), field.map(|e| e.into_any_element()))
+    }
+}

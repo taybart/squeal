@@ -1,5 +1,40 @@
-production flag
-settings tabs
-    - appearence
-        - theme
-        - light/dark/system
+- [x] mouse move window size
+- [x] mouse drag selection
+- [x] edit settings
+- [x] live reload settings (saving in squeal or another editor reloads settings.lua and connections.lua)
+- [x] shortcut for running :Squeal commands (⌘K: `:Squeal ` cmdline, ⇧⌘K: picker; ⌘h/j/k/l focus removed, <C-w> moves)
+- [x] table schemas
+- [x] mouse side scroll for results table
+- [x] cmd + enter to :Squeal run (statement under cursor)
+- [x] window menu for getting to connection settings
+- [x] figure out how to edit connections table from a wizard while having a settigns.lua with connections table
+- [x] connection from uri (:Squeal connect <uri>, unsaved until :Squeal connection save; clipboard row in the chooser)
+- [x] connection over ssh (system ssh: postgres tunnel, sqlite3 on the remote host; form row)
+- [ ] one password function (squeal.op('name'))
+    - [ ] a "save to 1Password" option in the form
+    - [ ] 1password… picker in the form, instead of typing op:// references
+- [ ] keychain secrets (squeal.keychain('name'))
+    - [ ] a "save to Keychain" option in the form
+- [x] scratch pad per connection
+- [x] start app in connection chooser (with + for new) when not connected
+- [x] connection form (new / edit / delete, test before save, saves to connections.lua)
+- [x] jk -> escape in other windows
+- [x] normal mode edit a cell in results table (after using 
+- [x] support settings.lua.colorscheme
+- [x] follow macOS light/dark (background = 'system', colorscheme = { dark, light })
+- [x] cmd + e for opening connection scratch pad
+
+- [ ] Scripts on one connection, so a begin … commit block run with ⇧⌘↵ is a single transaction 
+- [ ] editing postgres join results
+- [ ] tabs (one per script or table), and a row inspector panel.
+- [ ] postgres arrays, interval and inet shown properly
+- [ ] put status in title bar or in a new bottom most bar 
+- [ ] when connection is marked as "production" have lots of checks before changes are made.
+- [ ] lsp support (configuring the connection info into existing or new lsp plugin)
+
+  Smaller rough edges (the README's known gaps)
+  - No IME or dead keys.
+  - No right-click menu.
+  - Pane sizes aren't remembered between launches.
+  - Font ligatures are turned off.
+  - Long cmdlines are clipped rather than scrolled.

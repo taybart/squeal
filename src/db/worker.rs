@@ -1,0 +1,226 @@
+//! Runs db jobs on a tokio runtime in its own thread. Drivers are opened on
+//! first use and cached per connection; a changed config (settings.lua edit)
+//! reopens it.
+
+use super::{open, ColumnInfo, Driver, Edit, QueryResult, TableInfo, TableRef};
+use crate::secrets::picker::{self, OpField, OpItem};
+use crate::settings::Connection;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::{mpsc, Mutex};
+
+/// Where a describe goes: the grid (`K`, `:Squeal describe`) or the
+/// explorer tree (expanding a table).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DescribeFor {
+    Grid,
+    Tree,
+}
+
+pub enum Job {
+    /// `source`: the table a simple select reads from; its columns come back
+    /// too, so the grid can decide whether the result is editable.
+    /// `max_rows`: keep only the first rows of a big result.
+    Execute { conn: Connection, sql: String, source: Option<TableRef>, max_rows: Option<usize> },
+    /// Several statements run in order, each reported as `Executed`; stops at
+    /// the first error.
+    Script { conn: Connection, statements: Vec<String>, max_rows: Option<usize> },
+    Tables { conn: Connection },
+    Describe { conn: Connection, table: TableRef, to: DescribeFor },
+    /// Grid edits, applied in one transaction.
+    Apply { conn: Connection, table: TableRef, edits: Vec<Edit> },
+    /// Try a connection (the connection form): open it fresh, uncached, and
+    /// report the server version and table count. `token` comes back as is.
+    Test { conn: Connection, token: u64 },
+    /// The form's 1Password picker: item titles, then one item's field labels.
+    OpItems,
+    OpFields { id: String, title: String },
+}
+
+#[derive(Debug)]
+pub enum JobResult {
+    Executed {
+        conn: String,
+        sql: String,
+        result: Result<QueryResult, String>,
+        source: Option<(TableRef, Result<Vec<ColumnInfo>, String>)>,
+    },
+    Tables { conn: String, result: Result<Vec<TableRef>, String> },
+    Described { conn: String, table: TableRef, to: DescribeFor, result: Result<TableInfo, String> },
+    Applied { conn: String, table: TableRef, result: Result<u64, String> },
+    /// "PostgreSQL 16.4 · 38 ms · 23 tables", or why it failed.
+    Tested { token: u64, result: Result<String, String> },
+    OpItems(Result<Vec<OpItem>, String>),
+    OpFields { title: String, result: Result<Vec<OpField>, String> },
+}
+
+/// Open drivers by connection name, with the (unresolved) config they were
+/// opened from, plus 1Password values read this session (by reference).
+type Drivers = HashMap<String, (Connection, Arc<dyn Driver>)>;
+
+#[derive(Clone, Default)]
+struct Cache {
+    drivers: Arc<Mutex<Drivers>>,
+    secrets: Arc<Mutex<HashMap<String, String>>>,
+}
+
+#[derive(Clone)]
+pub struct Worker {
+    tx: mpsc::UnboundedSender<Job>,
+}
+
+impl Worker {
+    pub fn spawn(on_result: impl Fn(JobResult) + Send + Sync + 'static) -> Self {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Job>();
+        let on_result = Arc::new(on_result);
+        std::thread::Builder::new()
+            .name("db-worker".into())
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .expect("tokio runtime");
+                let cache = Cache::default();
+                rt.block_on(async move {
+                    while let Some(job) = rx.recv().await {
+                        let (cache, on_result) = (cache.clone(), on_result.clone());
+                        tokio::spawn(async move { run(job, &cache, &*on_result).await });
+                    }
+                });
+            })
+            .expect("spawn db worker");
+        Self { tx }
+    }
+
+    pub fn submit(&self, job: Job) {
+        let _ = self.tx.send(job);
+    }
+}
+
+async fn driver(conn: &Connection, cache: &Cache) -> Result<Arc<dyn Driver>, String> {
+    // Hold the lock while opening so two jobs don't open the same pool twice.
+    let mut c = cache.drivers.lock().await;
+    if let Some((cfg, d)) = c.get(&conn.name) {
+        if cfg == conn && d.healthy() {
+            return Ok(d.clone());
+        }
+    }
+    let resolved = crate::secrets::resolve(conn, &cache.secrets).await.map_err(|e| format!("'{}': {e}", conn.name))?;
+    let d = open(&resolved).await?;
+    c.insert(conn.name.clone(), (conn.clone(), d.clone()));
+    Ok(d)
+}
+
+/// Open `conn` without the cache (it may not be saved yet), and summarise.
+async fn test(conn: &Connection, cache: &Cache) -> Result<String, String> {
+    let start = std::time::Instant::now();
+    let resolved = crate::secrets::resolve(conn, &cache.secrets).await?;
+    let work = async {
+        if conn.kind == crate::settings::DbKind::Postgres {
+            super::postgres::PgDriver::probe(&resolved).await?;
+        }
+        let d = open(&resolved).await?;
+        let sql = match conn.kind {
+            crate::settings::DbKind::Postgres => "select version()",
+            crate::settings::DbKind::Sqlite => "select 'SQLite ' || sqlite_version()",
+        };
+        let version = d.query(sql, Some(1)).await?;
+        let tables = d.tables().await?.len();
+        Ok::<_, String>((version, tables))
+    };
+    let (version, tables) = tokio::time::timeout(std::time::Duration::from_secs(10), work)
+        .await
+        .map_err(|_| "no answer after 10 s".to_string())??;
+    let ms = start.elapsed().as_millis();
+    // "PostgreSQL 16.4 on aarch64-apple-darwin…" → "PostgreSQL 16.4".
+    let v = version.rows.first().and_then(|r| r.first()).map(|c| c.display()).unwrap_or_default();
+    let v: String = v.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    Ok(format!("{v} · {ms} ms · {tables} table{}", if tables == 1 { "" } else { "s" }))
+}
+
+async fn run(job: Job, cache: &Cache, emit: &(dyn Fn(JobResult) + Send + Sync)) {
+    if let Job::Script { conn, statements, max_rows } = job {
+        return script(conn, statements, max_rows, cache, emit).await;
+    }
+    emit(run_one(job, cache).await);
+}
+
+async fn script(
+    conn: Connection,
+    statements: Vec<String>,
+    max_rows: Option<usize>,
+    cache: &Cache,
+    emit: &(dyn Fn(JobResult) + Send + Sync),
+) {
+    let d = match driver(&conn, cache).await {
+        Ok(d) => d,
+        Err(e) => {
+            let sql = statements.into_iter().next().unwrap_or_default();
+            return emit(JobResult::Executed { conn: conn.name, sql, result: Err(e), source: None });
+        }
+    };
+    for sql in statements {
+        let result = d.query(&sql, max_rows).await;
+        let failed = result.is_err();
+        emit(JobResult::Executed { conn: conn.name.clone(), sql, result, source: None });
+        if failed {
+            break;
+        }
+    }
+}
+
+async fn run_one(job: Job, cache: &Cache) -> JobResult {
+    match job {
+        Job::Script { .. } => unreachable!("handled by run"),
+        Job::Execute { conn, sql, source, max_rows } => {
+            let d = match driver(&conn, cache).await {
+                Ok(d) => d,
+                Err(e) => return JobResult::Executed { conn: conn.name, sql, result: Err(e), source: None },
+            };
+            let result = d.query(&sql, max_rows).await;
+            let source = match (&result, source) {
+                (Ok(r), Some(t)) if !r.columns.is_empty() => {
+                    let cols = d.columns(&t).await;
+                    Some((t, cols))
+                }
+                _ => None,
+            };
+            JobResult::Executed { conn: conn.name, sql, result, source }
+        }
+        Job::Tables { conn } => {
+            let result = match driver(&conn, cache).await {
+                Ok(d) => d.tables().await,
+                Err(e) => Err(e),
+            };
+            JobResult::Tables { conn: conn.name, result }
+        }
+        Job::Describe { conn, table, to } => {
+            let result = match driver(&conn, cache).await {
+                Ok(d) => d.describe(&table).await,
+                Err(e) => Err(e),
+            };
+            JobResult::Described { conn: conn.name, table, to, result }
+        }
+        Job::Test { conn, token } => JobResult::Tested { token, result: test(&conn, cache).await },
+        // `op` may wait on Touch ID: off the runtime's threads.
+        Job::OpItems => JobResult::OpItems(
+            tokio::task::spawn_blocking(|| picker::items(&crate::secrets::op_program()))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string())),
+        ),
+        Job::OpFields { id, title } => JobResult::OpFields {
+            title,
+            result: tokio::task::spawn_blocking(move || picker::fields(&crate::secrets::op_program(), &id))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string())),
+        },
+        Job::Apply { conn, table, edits } => {
+            let result = match driver(&conn, cache).await {
+                Ok(d) => d.apply(&table, &edits).await,
+                Err(e) => Err(e),
+            };
+            JobResult::Applied { conn: conn.name, table, result }
+        }
+    }
+}

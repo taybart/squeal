@@ -1,0 +1,527 @@
+//! The window's root view: lays out the nvim grid and the panes, routes
+//! keys/mouse by focus, and drains messages from the reader thread.
+
+use crate::grid::Frame;
+use crate::{app, commands, db, ext, keys, latency, menu, overlay, panes, render, rpc, settings, theme, workspace};
+mod floats;
+mod mouse;
+
+use gpui::{
+    canvas, div, prelude::*, px, rgb, size, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton, Task, Window,
+};
+use panes::Focus;
+use workspace::{Action, Workspace};
+use keys::KeyOpts;
+use latency::Latency;
+use render::{CellMetrics, FontSpec, ResolvedFont};
+use rpc::Nvim;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Cells of sideways scrolling per grid column / nvim wheel event.
+const SIDE_STEP: f32 = 4.0;
+const PAD: f32 = 4.0;
+
+/// Reader thread → UI thread.
+pub enum UiMsg {
+    Frame(Box<Frame>),
+    Command(commands::AppCommand),
+    Settings(settings::Loaded),
+    Db(db::worker::JobResult),
+    Exit,
+}
+
+pub struct NvimView {
+    nvim: Nvim,
+    frame: Option<Arc<Frame>>,
+    pub focus: FocusHandle,
+    key_opts: KeyOpts,
+    /// What was asked for (env or 'guifont') and what it resolved to.
+    font_req: Option<FontSpec>,
+    font: Option<ResolvedFont>,
+    font_env: Option<String>,
+    metrics: Option<CellMetrics>,
+    attached: bool,
+    grid_size: (u64, u64),
+    scroll_acc: f32,
+    /// Sideways wheel, in cells.
+    scroll_acc_x: f32,
+    title: Option<String>,
+    lat: Rc<RefCell<Latency>>,
+    hud: bool,
+    ext: bool,
+    cmdline_env: Option<overlay::CmdlinePos>,
+    /// First time each message seq was shown, for fading.
+    msg_seen: HashMap<u64, Instant>,
+    history_dismissed: u64,
+    _msg_timer: Option<Task<()>>,
+    app: app::App,
+    /// Explorer + results panes, layout and focus.
+    ws: Workspace,
+    /// nvim cell of a left press in the editor, so the release goes there too.
+    editor_press: Option<(u64, u64)>,
+    /// A pane border being dragged.
+    border_drag: Option<crate::layout::Border>,
+    /// What the menu bar was last built from: (settings_seq, active connection).
+    menu_for: (u64, Option<String>),
+    /// Follows macOS light/dark for settings.lua's `background = 'system'`.
+    _appearance: Option<gpui::Subscription>,
+    /// The connections list was open last render (the clipboard is read as it opens).
+    chooser_open: bool,
+    _frames: Task<()>,
+}
+
+impl NvimView {
+    pub fn new(
+        nvim: Nvim,
+        worker: db::worker::Worker,
+        rx: async_channel::Receiver<UiMsg>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let lat = Rc::new(RefCell::new(Latency::default()));
+        let frames = cx.spawn({
+            let lat = lat.clone();
+            async move |this, cx| {
+                while let Ok(first) = rx.recv().await {
+                    // Drain what's queued: keep only the newest frame, but every command.
+                    let mut frame = None;
+                    let mut cmds = Vec::new();
+                    let mut loaded = Vec::new();
+                    let mut db_results = Vec::new();
+                    let mut exit = false;
+                    let mut next = Some(first);
+                    while let Some(msg) = next {
+                        match msg {
+                            UiMsg::Frame(f) => frame = Some(f),
+                            UiMsg::Command(c) => cmds.push(c),
+                            UiMsg::Settings(s) => loaded.push(s),
+                            UiMsg::Db(r) => db_results.push(r),
+                            UiMsg::Exit => exit = true,
+                        }
+                        next = rx.try_recv().ok();
+                    }
+                    if let Some(f) = &frame {
+                        lat.borrow_mut().on_frame(f.flushed_at);
+                    }
+                    let ok = this.update(cx, |view, cx| {
+                        for s in loaded {
+                            view.app.on_settings(s);
+                        }
+                        for c in cmds {
+                            view.app.handle(&c);
+                        }
+                        for r in db_results {
+                            view.app.on_db(r);
+                        }
+                        view.ws.sync(&mut view.app);
+                        let menu_for = (view.app.settings_seq, view.app.active.clone());
+                        if menu_for != view.menu_for {
+                            menu::set(cx, &view.app.settings, view.app.active.as_deref());
+                            view.menu_for = menu_for;
+                        }
+                        if let Some(text) = view.ws.take_yank() {
+                            view.yank(text, cx);
+                        }
+                        view.report_focus();
+                        if let Some(f) = frame {
+                            view.frame = Some(Arc::new(*f));
+                        }
+                        cx.notify();
+                    });
+                    if ok.is_err() || exit {
+                        break;
+                    }
+                }
+                // nvim exited
+                lat.borrow().report("final");
+                let _ = cx.update(|cx| cx.quit());
+            }
+        });
+
+        Self {
+            nvim: nvim.clone(),
+            frame: None,
+            focus: cx.focus_handle(),
+            key_opts: KeyOpts {
+                option_as_meta: env_flag("SQUEAL_OPTION_AS_META"),
+            },
+            font_req: None,
+            font: None,
+            font_env: std::env::var("SQUEAL_FONT").ok().filter(|s| !s.is_empty()),
+            metrics: None,
+            attached: false,
+            grid_size: (0, 0),
+            scroll_acc: 0.0,
+            scroll_acc_x: 0.0,
+            title: None,
+            lat,
+            hud: env_flag("SQUEAL_HUD"),
+            ext: std::env::var("SQUEAL_EXT").as_deref() != Ok("0"),
+            cmdline_env: overlay::CmdlinePos::from_env(),
+            msg_seen: HashMap::new(),
+            history_dismissed: 0,
+            _msg_timer: None,
+            app: app::App::new(nvim.clone(), worker),
+            ws: Workspace::new(),
+            editor_press: None,
+            border_drag: None,
+            menu_for: (0, None),
+            _appearance: None,
+            chooser_open: false,
+            _frames: frames,
+        }
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &ev.keystroke;
+        if ks.modifiers.platform && ks.key == "q" {
+            self.lat.borrow().report("final");
+            cx.quit();
+            return;
+        }
+        // Any key dismisses the :messages panel (and is not sent to nvim).
+        let history_seq = self.frame.as_ref().map_or(0, |f| f.ext.history_seq);
+        if history_seq > self.history_dismissed {
+            self.history_dismissed = history_seq;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        let Some(input) = keys::to_nvim(ks, &self.key_opts) else { return };
+        cx.stop_propagation();
+        // The connection form is modal; its open field is nvim's, and so is
+        // everything while its 1Password picker is up.
+        if self.ws.form.as_ref().is_some_and(|f| f.picking) {
+            self.nvim.input(&input);
+            return;
+        }
+        if self.ws.form.is_some() {
+            if self.ws.field_open() {
+                self.field_key(&input, cx);
+            } else {
+                self.ws.form_key(&input, &mut self.app);
+            }
+            self.report_focus();
+            cx.notify();
+            return;
+        }
+        // A grid cell open in an nvim field: it's nvim's key (⌘v pastes there).
+        if self.ws.focus == Focus::Results && self.ws.field_open() {
+            self.field_key(&input, cx);
+            return;
+        }
+        // ⌘↵ / ⇧⌘↵ run from nvim's buffer whichever pane has focus; ⌘E opens the scratch pad.
+        if self.ws.focus != Focus::Editor && matches!(input.as_str(), "<D-CR>" | "<D-S-CR>" | "<D-e>") {
+            self.nvim.input(&input);
+            return;
+        }
+        // ⌘K (`:Squeal ` cmdline) / ⇧⌘K (picker) happen in nvim, so it takes focus.
+        if self.ws.focus != Focus::Editor && matches!(input.as_str(), "<D-k>" | "<D-S-k>") {
+            self.ws.set_focus(Focus::Editor);
+            self.report_focus();
+            self.nvim.input(&input);
+            cx.notify();
+            return;
+        }
+        if self.ws.focus != Focus::Editor {
+            match self.ws.pane_key(&input, &mut self.app) {
+                Action::None => {}
+                Action::Yank(text) => self.yank(text, cx),
+                Action::Feed(keys) => self.nvim.input(&keys),
+                Action::Paste => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                        self.ws.paste(&text);
+                    }
+                }
+            }
+            self.report_focus();
+            cx.notify();
+            return;
+        }
+        self.lat.borrow_mut().on_key(Instant::now());
+        self.nvim.input(&input);
+    }
+
+    /// A key for an open nvim field (⌘v pastes into it, as one line).
+    /// ⌘ keys are squeal's, never text: ⌘v pastes (as one line), ⌘t / ⌘↵ /
+    /// ⌘o in the form and ⌘s keep the value and test / save / pick from
+    /// 1Password, others do nothing.
+    fn field_key(&mut self, input: &str, cx: &mut Context<Self>) {
+        let form = self.ws.form.is_some();
+        match input {
+            "<D-v>" => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    self.nvim.paste(&text.trim_end_matches('\n').replace('\n', " "));
+                }
+            }
+            "<D-t>" if form => self.app.commit_field_as("test"),
+            "<D-CR>" if form => self.app.commit_field_as("save"),
+            "<D-o>" if form => self.app.commit_field_as("pick"),
+            "<D-s>" => self.app.commit_field_as("save"),
+            k if k.starts_with("<D-") => {}
+            _ => {
+                self.lat.borrow_mut().on_key(Instant::now());
+                self.nvim.input(input);
+            }
+        }
+    }
+
+    /// The open field's nvim window, only once it's really that field's
+    /// (right after moving to another field, the frame still has the old one).
+    fn field_grid(&self) -> Option<&crate::grid::FieldGrid> {
+        let g = self.frame.as_ref()?.field.as_ref()?;
+        let (id, win) = self.app.field_win.as_ref()?;
+        (Some(id.as_str()) == self.ws.field_id().as_deref() && g.win == Some(*win)).then_some(g)
+    }
+
+    /// Run a menu action, then optionally move focus, and redraw.
+    fn menu_then(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self), focus: Option<Focus>) {
+        f(self);
+        if let Some(to) = focus {
+            self.ws.set_focus(to);
+        }
+        self.ws.sync(&mut self.app);
+        self.report_focus();
+        cx.notify();
+    }
+
+    /// Put text on the system clipboard and in nvim's unnamed register.
+    fn yank(&self, text: String, cx: &mut Context<Self>) {
+        self.nvim.set_unnamed(&text);
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+
+    /// Tell nvim when the editor gains or loses focus to a pane.
+    fn report_focus(&mut self) {
+        if self.ws.take_field_commit() {
+            self.app.commit_field();
+        }
+        if let Some(gained) = self.ws.take_editor_focus_change() {
+            self.nvim.ui_set_focus(gained);
+        }
+    }
+
+}
+
+/// How long a message stays up; None = until nvim clears it.
+fn msg_timeout(kind: &str) -> Option<Duration> {
+    match kind {
+        k if k.starts_with("confirm") => None,
+        k if overlay::is_error(k) => Some(Duration::from_secs(8)),
+        "search_count" => Some(Duration::from_millis(1500)),
+        _ => Some(Duration::from_secs(4)),
+    }
+}
+
+impl NvimView {
+    fn overlays(
+        &mut self,
+        font: &ResolvedFont,
+        m: CellMetrics,
+        vp: gpui::Size<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let Some(frame) = self.frame.clone() else { return Vec::new() };
+        let cmdline_pos = self
+            .cmdline_env
+            .or(self.app.cmdline_pos())
+            .unwrap_or(overlay::CmdlinePos::Center);
+        let ov = overlay::Overlay { cmdline_pos, descriptions: &self.app.descriptions, frame: &frame, font, m, vp, pad: PAD };
+        let mut out = Vec::new();
+
+        // Messages: fade on a timer the UI owns.
+        let now = Instant::now();
+        let seqs: Vec<u64> = frame.ext.messages.iter().map(|m| m.seq).collect();
+        self.msg_seen.retain(|seq, _| seqs.contains(seq));
+        let mut next_expiry: Option<Duration> = None;
+        let visible: Vec<&ext::Message> = frame
+            .ext
+            .messages
+            .iter()
+            .filter(|msg| {
+                let seen = *self.msg_seen.entry(msg.seq).or_insert(now);
+                match msg_timeout(&msg.kind) {
+                    None => true,
+                    Some(t) => {
+                        let age = now - seen;
+                        if age < t {
+                            let left = t - age;
+                            next_expiry = Some(next_expiry.map_or(left, |n| n.min(left)));
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+            })
+            .collect();
+        self._msg_timer = next_expiry.map(|d| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(d + Duration::from_millis(10)).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+        });
+
+        if let Some(el) = ov.status() {
+            out.push(el);
+        }
+        if let Some(el) = ov.messages(&visible) {
+            out.push(el);
+        }
+        if frame.ext.history_seq > self.history_dismissed {
+            out.push(ov.history());
+        }
+        let cmd = ov.cmdline().map(|(el, geom)| {
+            out.push(el);
+            geom
+        });
+        if let Some(el) = ov.popupmenu(cmd) {
+            out.push(el);
+        }
+        out
+    }
+}
+
+impl Render for NvimView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let chooser = self.ws.chooser_open();
+        if chooser && !self.chooser_open {
+            let text = cx.read_from_clipboard().and_then(|c| c.text());
+            self.ws.offer_clipboard(text, &self.app);
+        }
+        self.chooser_open = chooser;
+        // Font: SQUEAL_FONT > settings.lua `font` > 'guifont' > Menlo.
+        // nvim 0.12 ships a default guifont, so ours has to win over it.
+        let req = match &self.font_env {
+            Some(env) => FontSpec::parse(env),
+            None => {
+                let guifont = self.frame.as_ref().and_then(|f| f.guifont.clone());
+                let base = FontSpec::parse(guifont.as_deref().unwrap_or("Menlo:h13"));
+                match &self.app.settings.font {
+                    Some(f) => f.over(base),
+                    None => base,
+                }
+            }
+        };
+        if self.font.is_none() || self.font_req.as_ref() != Some(&req) {
+            let resolved = req.resolve(&window.text_system().all_font_names());
+            eprintln!(
+                "font: {} {}pt (fallbacks: {:?}) from {:?}",
+                resolved.family, resolved.size, resolved.fallbacks.0, req.families
+            );
+            self.font = Some(resolved);
+            self.font_req = Some(req);
+            self.metrics = None;
+        }
+        let font = self.font.clone().expect("resolved above");
+        let linespace = self.frame.as_ref().map_or(0, |f| f.linespace);
+        let metrics = *self
+            .metrics
+            .get_or_insert_with(|| CellMetrics::measure(&font, linespace, window));
+
+        // Lay out panes on the window's cell grid; nvim gets the editor pane.
+        let win = window.viewport_size();
+        let total_cols = ((f32::from(win.width) - 2.0 * PAD) / f32::from(metrics.cell_w)).floor().max(1.0) as usize;
+        let total_rows = ((f32::from(win.height) - 2.0 * PAD) / f32::from(metrics.cell_h)).floor().max(1.0) as usize;
+        let layout = self.ws.compute(total_cols, total_rows);
+        self.report_focus();
+        let (cols, rows) = (layout.editor.cols.max(1) as u64, layout.editor.rows.max(1) as u64);
+        // The editor box: nvim's grid plus PAD on each side, like the whole window used to be.
+        let ed_left = metrics.cell_w * layout.editor.col as f32;
+        let vp = size(metrics.cell_w * cols as f32 + px(2.0 * PAD), metrics.cell_h * rows as f32 + px(2.0 * PAD));
+        if !self.attached {
+            self.nvim.ui_attach(cols, rows, self.ext, std::env::var("SQUEAL_MULTIGRID").as_deref() != Ok("0"));
+            self.app.system_dark = is_dark(window.appearance());
+            self._appearance = Some(cx.observe_window_appearance(window, |view, window, cx| {
+                view.app.set_system_dark(is_dark(window.appearance()));
+                cx.notify();
+            }));
+            self.app.start();
+            self.attached = true;
+            self.grid_size = (cols, rows);
+        } else if self.grid_size != (cols, rows) {
+            self.nvim.ui_try_resize(cols, rows);
+            self.grid_size = (cols, rows);
+        }
+
+        if let Some(t) = self.frame.as_ref().and_then(|f| f.title.clone()) {
+            if self.title.as_ref() != Some(&t) {
+                window.set_window_title(&t);
+                self.title = Some(t);
+            }
+        }
+
+        let overlays = self.overlays(&font, metrics, vp, cx);
+        let show_cursor = self.ws.focus == Focus::Editor
+            && self.ws.form.is_none()
+            && !self.frame.as_ref().is_some_and(|f| overlay::cmdline_active(f));
+        let panes = match &self.frame {
+            Some(f) => self.ws.elements(&font, metrics, PAD, theme::Theme::from_frame(f)),
+            None => Vec::new(),
+        };
+        let (form, field) = self.floats(&font, metrics);
+
+        let bg = self.frame.as_ref().map_or(0x1c1c1c, |f| f.default_bg);
+        let frame = self.frame.clone();
+        let lat = self.lat.clone();
+        let hud = self.hud;
+
+        div()
+            .size_full()
+            .relative()
+            .bg(rgb(bg))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .on_action(cx.listener(|v, _: &menu::OpenSettings, _, cx| v.menu_then(cx, |v| v.app.open_settings(), Some(Focus::Editor))))
+            .on_action(cx.listener(|v, _: &menu::NewConnection, _, cx| v.menu_then(cx, |v| v.ws.open_new_form(&v.app), None)))
+            .on_action(cx.listener(|v, _: &menu::EditConnection, _, cx| {
+                v.menu_then(cx, |v| if let Some(a) = v.app.active.clone() { v.ws.open_edit_form(&v.app, &a) }, None)
+            }))
+            .on_action(cx.listener(|v, _: &menu::ReloadSettings, _, cx| v.menu_then(cx, |v| settings::reload(&v.nvim), None)))
+            .on_action(cx.listener(|v, _: &menu::ShowConnections, _, cx| v.menu_then(cx, |v| v.ws.show_connections(), None)))
+            .on_action(cx.listener(|v, a: &menu::Connect, _, cx| v.menu_then(cx, |v| v.app.connect(&a.name), None)))
+            .on_action(cx.listener(|v, _: &menu::Quit, _, cx| {
+                v.lat.borrow().report("final");
+                cx.quit();
+            }))
+            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .children(panes)
+            .child(
+                div().absolute().left(ed_left).top(px(0.0)).w(vp.width).h(vp.height).child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, cx| {
+                        let Some(frame) = frame else { return };
+                        let start = Instant::now();
+                        let origin = bounds.origin + gpui::point(px(PAD), px(PAD));
+                        render::paint_grid(&frame, &font, &metrics, origin, show_cursor, window, cx);
+                        let mut l = lat.borrow_mut();
+                        l.on_paint(start, Instant::now());
+                        if hud {
+                            render::paint_hud(&l.hud_line(), &font, &metrics, bounds, window, cx);
+                        }
+                    },
+                )
+                .size_full(),
+            ),
+            )
+            .children(form)
+            .children(field)
+            .child(div().absolute().left(ed_left).top(px(0.0)).w(vp.width).h(vp.height).children(overlays))
+    }
+}
+
+pub fn env_flag(name: &str) -> bool {
+    matches!(std::env::var(name).as_deref(), Ok("1") | Ok("true") | Ok("yes"))
+}
+
+fn is_dark(a: gpui::WindowAppearance) -> bool {
+    matches!(a, gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark)
+}

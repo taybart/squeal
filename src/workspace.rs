@@ -1,0 +1,497 @@
+//! Panes and focus: explorer on the left, nvim on the right with the
+//! results grid under it (geometry in `layout`). Everything sits on one cell
+//! grid, so pane edges line up with nvim's cells.
+//!
+//! Focus moves with `<C-w>` motions inside panes (and past nvim's last
+//! window), clicks, and `:Squeal explorer` / `:Squeal results`. `:` in a pane jumps to
+//! nvim's cmdline.
+
+mod form;
+
+use crate::app::{App, SaveRequest};
+use crate::layout::{Border, Layout, Rect, Splits};
+use crate::panes::explorer::{ConnEntry, ExplorerView};
+use crate::panes::results::ResultsView;
+use crate::panes::{Badge, Focus, Outcome, Painter};
+use std::collections::HashMap;
+use crate::render::{hsla, CellMetrics, ResolvedFont};
+use crate::settings::DbKind;
+use crate::theme::Theme;
+use gpui::{canvas, div, fill, point, prelude::*, px, size, AnyElement, Bounds, CursorStyle};
+
+/// What the view should do after a pane key.
+pub enum Action {
+    None,
+    Yank(String),
+    /// Read the clipboard and hand it to `Workspace::paste`.
+    Paste,
+    /// Hand keys to nvim (focus already moved to the editor).
+    Feed(String),
+}
+
+pub struct Workspace {
+    pub focus: Focus,
+    pub explorer: ExplorerView,
+    pub explorer_open: bool,
+    pub results: Option<ResultsView>,
+    pub results_open: bool,
+    pub layout: Layout,
+    /// Pane sizes set by dragging a border.
+    splits: Splits,
+    tables_seq: u64,
+    settings_seq: u64,
+    results_seq: u64,
+    save_failed_seq: u64,
+    reported_editor_focus: bool,
+    /// Text for the clipboard from `:Squeal copy`; the view takes it.
+    yanked: Option<String>,
+    /// Connection name → (badge label, color spec) from settings.lua.
+    badges: HashMap<String, (String, Option<String>)>,
+    /// The open nvim field should close and keep its value; the view tells nvim.
+    field_commit: bool,
+    /// The connection form, when open (modal: it gets the keys).
+    pub form: Option<crate::form::ConnForm>,
+}
+
+impl Workspace {
+    pub fn new() -> Self {
+        Self {
+            focus: Focus::Editor,
+            explorer: ExplorerView::default(),
+            explorer_open: true,
+            results: None,
+            results_open: false,
+            layout: Layout::default(),
+            splits: Splits::default(),
+            tables_seq: 0,
+            settings_seq: 0,
+            results_seq: 0,
+            save_failed_seq: 0,
+            reported_editor_focus: true,
+            yanked: None,
+            badges: HashMap::new(),
+            field_commit: false,
+            form: None,
+        }
+    }
+
+    /// Pick up new tables/results and focus requests from the app.
+    pub fn sync(&mut self, app: &mut App) {
+        self.badges = app
+            .settings
+            .connections
+            .iter()
+            .filter_map(|c| Some((c.name.clone(), (c.label.clone()?, c.color.clone()))))
+            .collect();
+        if app.settings_seq != self.settings_seq {
+            self.settings_seq = app.settings_seq;
+            let conns = app.settings.connections.iter().map(ConnEntry::from).collect();
+            self.explorer.set_connections(conns, app.settings.default_connection.as_deref());
+        }
+        if let Some(name) = app.form_request.take() {
+            self.open_edit_form(app, &name);
+        }
+        if app.tables_seq != self.tables_seq {
+            self.tables_seq = app.tables_seq;
+            for t in self.explorer.set_tables(app.active.clone(), app.tables().to_vec()) {
+                app.expand(&t);
+            }
+        }
+        for (t, info) in std::mem::take(&mut app.tree_infos) {
+            self.explorer.set_info(t, info);
+        }
+        if app.results_seq != self.results_seq {
+            self.results_seq = app.results_seq;
+            if let Some(set) = &app.results {
+                let mut next = ResultsView::new(set.clone(), app.results_seq);
+                if let Some(old) = &self.results {
+                    if old.dirty() > 0 && !old.saving {
+                        let n = old.dirty();
+                        app.nvim.echo(&format!("squeal: discarded {n} unsaved change{}", if n == 1 { "" } else { "s" }), "WarningMsg");
+                    }
+                    // Same query again (e.g. the refresh after saving): stay put.
+                    if old.set.sql == set.sql && old.set.conn == set.conn {
+                        next.carry_position(old);
+                    }
+                }
+                self.results = Some(next);
+                self.results_open = true;
+            }
+        }
+        if app.save_failed_seq != self.save_failed_seq {
+            self.save_failed_seq = app.save_failed_seq;
+            if let Some(r) = self.results.as_mut() {
+                r.save_failed();
+            }
+        }
+        for (id, text) in std::mem::take(&mut app.cell_writes) {
+            let applied = self.results.as_mut().is_some_and(|r| r.set_from_nvim(&id, &text));
+            if !applied {
+                app.nvim.echo("squeal: that cell's result is gone; edit not applied", "WarningMsg");
+            }
+        }
+        self.sync_form(app);
+        for (id, action, text) in std::mem::take(&mut app.field_events) {
+            if id.starts_with("form:") {
+                if let Some(f) = self.form.as_mut() {
+                    let out = f.field_done(&id, &action, text);
+                    self.apply_form(out, app);
+                }
+                continue;
+            }
+            if let Some(r) = self.results.as_mut() {
+                let out = r.field_done(&id, &action, text);
+                self.apply(out, "", app);
+            }
+        }
+        if let Some(req) = app.save_request.take() {
+            match self.results.as_mut() {
+                Some(r) => {
+                    let out = match req {
+                        SaveRequest::Plain => r.save(),
+                        SaveRequest::Confirm => match r.save_summary() {
+                            Ok(summary) => {
+                                app.confirm_save(&summary);
+                                Outcome::Handled
+                            }
+                            Err(o) => o,
+                        },
+                        SaveRequest::Confirmed => r.save_confirmed(),
+                        SaveRequest::Cancelled => Outcome::Notify("not saved".into()),
+                    };
+                    // `:w` came from the grid: back to it once answered.
+                    if matches!(req, SaveRequest::Confirmed | SaveRequest::Cancelled) {
+                        self.set_focus(Focus::Results);
+                    }
+                    self.apply(out, "", app);
+                }
+                None => app.nvim.echo("squeal: no results to save", "WarningMsg"),
+            }
+        }
+        if let Some(fmt) = app.copy_request.take() {
+            if let Some(r) = self.results.as_mut() {
+                let kind = app.settings.connection(&r.set.conn).map_or(DbKind::Sqlite, |c| c.kind.clone());
+                match r.export(fmt, kind) {
+                    Ok((text, n)) => {
+                        let what = format!("{fmt:?}").to_lowercase();
+                        app.nvim.echo(&format!("copied {n} row{} as {what}", if n == 1 { "" } else { "s" }), "Normal");
+                        self.yanked = Some(text);
+                    }
+                    Err(e) => app.nvim.echo(&format!("squeal: {e}"), "ErrorMsg"),
+                }
+            }
+        }
+        if let Some(f) = app.focus_request.take() {
+            self.set_focus(f);
+        }
+    }
+
+    /// Clipboard text a command produced (`:Squeal copy`).
+    pub fn take_yank(&mut self) -> Option<String> {
+        self.yanked.take()
+    }
+
+    /// Clipboard text for a `p` in the grid.
+    pub fn paste(&mut self, text: &str) {
+        if let Some(r) = self.results.as_mut() {
+            r.paste(text);
+        }
+    }
+
+    pub fn set_focus(&mut self, f: Focus) {
+        if f != Focus::Results && self.field_open() {
+            self.field_commit = true;
+        }
+        match f {
+            Focus::Explorer => self.explorer_open = true,
+            Focus::Results if self.results.is_none() => return,
+            Focus::Results => self.results_open = true,
+            Focus::Editor => {}
+        }
+        self.focus = f;
+    }
+
+    /// A grid cell is open in an nvim field: keys go to nvim.
+    pub fn field_open(&self) -> bool {
+        self.form.as_ref().is_some_and(|f| f.field.is_some()) || self.results.as_ref().is_some_and(|r| r.field_open())
+    }
+
+    /// The open field's id (the form's, else the grid's).
+    pub fn field_id(&self) -> Option<String> {
+        match &self.form {
+            Some(f) => f.field_id(),
+            None => self.results.as_ref().and_then(|r| r.field_id().map(str::to_string)),
+        }
+    }
+
+    /// The open field should be closed (keeping its value) by asking nvim.
+    pub fn take_field_commit(&mut self) -> bool {
+        std::mem::take(&mut self.field_commit)
+    }
+
+    /// Where to draw the open field, in window cells: (col, row, width).
+    pub fn field_rect(&self) -> Option<(usize, usize, usize)> {
+        if let Some(f) = &self.form {
+            return f.field_rect();
+        }
+        let rect = self.layout.results?;
+        let (y, x, w) = self.results.as_ref()?.field_at()?;
+        Some((rect.col + x, rect.row + y, w.min(rect.cols.saturating_sub(x))))
+    }
+
+    /// The explorer's connections level, focused (menu: Show Connections).
+    pub fn show_connections(&mut self) {
+        self.explorer.show_connections();
+        self.set_focus(Focus::Explorer);
+    }
+
+    /// `Some(gained)` when the editor's focus changed since last asked.
+    pub fn take_editor_focus_change(&mut self) -> Option<bool> {
+        let now = self.focus == Focus::Editor;
+        (now != self.reported_editor_focus).then(|| {
+            self.reported_editor_focus = now;
+            now
+        })
+    }
+
+    /// Split `cols × rows` cells into panes and size the pane views.
+    pub fn compute(&mut self, cols: usize, rows: usize) -> Layout {
+        let l = self.splits.layout(cols, rows, self.explorer_open, self.results_open && self.results.is_some());
+        if let Some(r) = l.explorer {
+            self.explorer.layout(r.rows);
+        }
+        if let (Some(r), Some(v)) = (l.results, self.results.as_mut()) {
+            v.layout(r.cols, r.rows);
+        }
+        // A hidden pane can't keep focus.
+        if (self.focus == Focus::Explorer && l.explorer.is_none()) || (self.focus == Focus::Results && l.results.is_none()) {
+            self.focus = Focus::Editor;
+        }
+        self.layout = l;
+        self.place_form();
+        l
+    }
+
+    /// A key while a pane has focus.
+    pub fn pane_key(&mut self, key: &str, app: &mut App) -> Action {
+        let out = match self.focus {
+            Focus::Editor => return Action::Feed(key.into()),
+            Focus::Explorer => self.explorer.key(key),
+            Focus::Results => match self.results.as_mut() {
+                Some(r) => r.key(key),
+                None => Outcome::Focus(Focus::Editor),
+            },
+        };
+        self.apply(out, key, app)
+    }
+
+    fn apply(&mut self, out: Outcome, key: &str, app: &mut App) -> Action {
+        match out {
+            Outcome::Handled => {}
+            Outcome::Ignored if key == ":" => {
+                // From the grid, `:w` saves its edits (init.lua's CmdlineLeave).
+                let from = if self.focus == Focus::Results { "results" } else { "" };
+                self.focus = Focus::Editor;
+                return Action::Feed(format!("<Cmd>let g:squeal_cmdline_from = '{from}'<CR>:"));
+            }
+            Outcome::Ignored => {}
+            Outcome::Focus(f) => self.set_focus(f),
+            Outcome::Yank(s) => return Action::Yank(s),
+            Outcome::Select(t) => {
+                app.select(&t);
+                self.focus = Focus::Results;
+            }
+            Outcome::Describe(t) => app.describe(&t),
+            Outcome::Expand(t) => app.expand(&t),
+            Outcome::Paste => return Action::Paste,
+            Outcome::Notify(msg) => app.nvim.echo(&format!("squeal: {msg}"), "WarningMsg"),
+            Outcome::EditInNvim { id, text, filetype } => {
+                let title = self.results.as_ref().map(|r| r.cursor_label()).unwrap_or_default();
+                let title = if id.is_empty() { format!("{title} (read-only)") } else { title };
+                app.edit_cell_in_nvim(&id, &text, &filetype, &title);
+                self.set_focus(Focus::Editor);
+            }
+            Outcome::Connect(name) => app.connect(&name),
+            Outcome::NewConnection => self.open_new_form(app),
+            Outcome::EditConnection(name) => self.open_edit_form(app, &name),
+            Outcome::DeleteConnection(name) => {
+                if let Err(e) = app.delete_connection(&name) {
+                    app.nvim.echo(&format!("squeal: {e}"), "ErrorMsg");
+                }
+            }
+            Outcome::OpenField { id, text, width, start } => app.open_field(&id, &text, width, start),
+            Outcome::Save { table, edits } => {
+                if let Some(r) = &self.results {
+                    app.apply(&r.set.conn, table, edits);
+                }
+            }
+            Outcome::Close => {
+                match self.focus {
+                    Focus::Explorer => self.explorer_open = false,
+                    _ => self.results_open = false,
+                }
+                self.focus = Focus::Editor;
+            }
+        }
+        Action::None
+    }
+
+    /// Which pane holds grid cell (col, row), and the cell relative to it.
+    pub fn hit(&self, col: usize, row: usize) -> Option<(Focus, usize, usize)> {
+        let l = &self.layout;
+        let local = |r: &Rect| (col - r.col, row - r.row);
+        if let Some(r) = l.explorer.filter(|r| r.contains(col, row)) {
+            let (c, rw) = local(&r);
+            return Some((Focus::Explorer, c, rw));
+        }
+        if let Some(r) = l.results.filter(|r| r.contains(col, row)) {
+            let (c, rw) = local(&r);
+            return Some((Focus::Results, c, rw));
+        }
+        l.editor.contains(col, row).then(|| {
+            let (c, rw) = local(&l.editor);
+            (Focus::Editor, c, rw)
+        })
+    }
+
+    /// Click in a pane (editor clicks are forwarded to nvim by the view).
+    pub fn click(&mut self, pane: Focus, col: usize, row: usize, count: usize, app: &mut App) {
+        // A missed mouse-up mustn't leave a column resize armed.
+        self.end_drag();
+        self.set_focus(pane);
+        match pane {
+            Focus::Explorer => {
+                if let Some(out) = self.explorer.click(row, col) {
+                    self.apply(out, "", app);
+                }
+            }
+            Focus::Results => {
+                if let Some(r) = self.results.as_mut() {
+                    let out = r.click(row, col, count);
+                    self.apply(out, "", app);
+                }
+            }
+            Focus::Editor => {}
+        }
+    }
+
+    /// The mouse moved to grid cell (col, row) with the button down: resize
+    /// a grid column if a header edge was grabbed, else extend a row
+    /// selection started in the grid. True if anything changed.
+    pub fn drag(&mut self, col: usize, row: usize) -> bool {
+        let (Some(r), Some(rect)) = (self.results.as_mut(), self.layout.results) else { return false };
+        r.drag_to(col.saturating_sub(rect.col)) || r.drag_rows_to(row as isize - rect.row as isize)
+    }
+
+    pub fn end_drag(&mut self) {
+        if let Some(r) = self.results.as_mut() {
+            r.end_drag();
+        }
+    }
+
+    pub fn scroll(&mut self, pane: Focus, lines: isize) {
+        match pane {
+            Focus::Explorer => self.explorer.scroll(lines),
+            Focus::Results => {
+                if let Some(r) = self.results.as_mut() {
+                    r.scroll(lines);
+                }
+            }
+            Focus::Editor => {}
+        }
+    }
+
+    /// Sideways wheel over a pane, in columns (the grid only).
+    pub fn scroll_cols(&mut self, pane: Focus, n: isize) {
+        if let (Focus::Results, Some(r)) = (pane, self.results.as_mut()) {
+            r.scroll_cols(n);
+        }
+    }
+
+    /// The pane border under a window point (in fractional cells).
+    pub fn border_at(&self, col: f32, row: f32) -> Option<Border> {
+        self.layout.border_at(col, row)
+    }
+
+    /// Dragging a border to grid cell (col, row); the next layout applies it.
+    pub fn drag_border(&mut self, b: Border, col: usize, row: usize) {
+        self.splits.drag(b, &self.layout, col, row);
+    }
+
+    /// Back to the size that follows the window (double-click a border).
+    pub fn reset_border(&mut self, b: Border) {
+        self.splits.reset(b);
+    }
+
+    /// Canvas elements for the explorer and results panes.
+    pub fn elements(&self, font: &ResolvedFont, m: CellMetrics, pad: f32, t: Theme) -> Vec<AnyElement> {
+        let place = |r: Rect| {
+            div()
+                .absolute()
+                .left(px(pad) + m.cell_w * r.col as f32)
+                .top(px(pad) + m.cell_h * r.row as f32)
+                .w(m.cell_w * r.cols as f32)
+                .h(m.cell_h * r.rows as f32)
+        };
+        let badge = |conn: Option<&str>| {
+            let (label, color) = self.badges.get(conn?)?;
+            Some(Badge { label: label.clone(), color: t.badge_color(color.as_deref()) })
+        };
+        let mut out = Vec::new();
+        if let Some(r) = self.layout.explorer {
+            let (view, font, focused) = (self.explorer.clone(), font.clone(), self.focus == Focus::Explorer);
+            let badge = badge(view.conn.as_deref());
+            let total_h = m.cell_h * r.rows as f32 + px(2.0 * pad);
+            out.push(
+                place(r)
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |b, (), window, cx| {
+                                let p = Painter { font: &font, m, origin: b.origin };
+                                view.paint(&p, window, cx, r.cols, r.rows, focused, &t, badge.as_ref());
+                                // Separator down the middle of the gap column, edge to edge.
+                                let x = b.origin.x + m.cell_w * (r.cols as f32 + 0.5);
+                                let rule = Bounds::new(point(x, b.origin.y - px(pad)), size(px(1.0), total_h));
+                                window.paint_quad(fill(rule, hsla(t.separator)));
+                            },
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element(),
+            );
+        }
+        // Invisible handles over the borders, just for the resize cursor; the
+        // view does the dragging (`border_at`).
+        if let Some(r) = self.layout.explorer {
+            let gap = Rect { col: r.cols, row: 0, cols: 1, rows: r.rows };
+            out.push(place(gap).cursor(CursorStyle::ResizeLeftRight).into_any_element());
+        }
+        if let Some(r) = self.layout.results {
+            let line = place(r).top(px(pad) + m.cell_h * (r.row as f32 - 0.35)).h(m.cell_h * 0.7);
+            out.push(line.cursor(CursorStyle::ResizeUpDown).into_any_element());
+        }
+        if let (Some(r), Some(v)) = (self.layout.results, self.results.as_ref()) {
+            let (view, font, focused) = (v.clone(), font.clone(), self.focus == Focus::Results);
+            let badge = badge(Some(&view.set.conn));
+            out.push(
+                place(r)
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |b, (), window, cx| {
+                                let p = Painter { font: &font, m, origin: b.origin };
+                                view.paint(&p, window, cx, r.cols, r.rows, focused, &t, badge.as_ref());
+                            },
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests;

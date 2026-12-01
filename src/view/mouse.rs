@@ -1,0 +1,158 @@
+//! Mouse input: clicks and drags routed by pane (nvim gets editor clicks
+//! and drags as `nvim_input_mouse`), pane border resizing, and the wheel.
+
+use super::{NvimView, PAD, SIDE_STEP};
+use crate::panes::Focus;
+use gpui::{Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Window};
+use std::time::Instant;
+
+impl NvimView {
+    /// Grid cell under a window position.
+    fn cell_at(&self, pos: Point<Pixels>) -> Option<(usize, usize)> {
+        let m = self.metrics?;
+        let col = (f32::from(pos.x) - PAD) / f32::from(m.cell_w);
+        let row = (f32::from(pos.y) - PAD) / f32::from(m.cell_h);
+        (col >= 0.0 && row >= 0.0).then_some((col as usize, row as usize))
+    }
+
+    pub(super) fn on_mouse_down(&mut self, ev: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.ws.form.is_some() {
+            // Modal: clicks go to the form (or its open field).
+            if let Some((col, row)) = self.cell_at(ev.position) {
+                if !self.field_click(col, row) {
+                    self.ws.form_click(col, row, &mut self.app);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(m) = self.metrics {
+            let col = (f32::from(ev.position.x) - PAD) / f32::from(m.cell_w);
+            let row = (f32::from(ev.position.y) - PAD) / f32::from(m.cell_h);
+            if let Some(b) = self.ws.border_at(col, row) {
+                if ev.click_count >= 2 {
+                    self.ws.reset_border(b);
+                } else {
+                    self.border_drag = Some(b);
+                }
+                cx.notify();
+                return;
+            }
+        }
+        let Some((col, row)) = self.cell_at(ev.position) else { return };
+        if self.field_click(col, row) {
+            return;
+        }
+        let Some((pane, c, r)) = self.ws.hit(col, row) else { return };
+        self.ws.click(pane, c, r, ev.click_count, &mut self.app);
+        if pane == Focus::Editor {
+            self.nvim.input_mouse("left", "press", "", r as u64, c as u64);
+            self.editor_press = Some((r as u64, c as u64));
+        }
+        self.report_focus();
+        cx.notify();
+    }
+
+    /// With a field open: a click on it goes to nvim's field window (true);
+    /// anywhere else keeps its value and the click carries on (false).
+    fn field_click(&mut self, col: usize, row: usize) -> bool {
+        if !self.ws.field_open() {
+            return false;
+        }
+        let grid = self.field_grid().map(|g| g.grid);
+        match (self.ws.field_rect(), grid) {
+            (Some((fc, fr, w)), Some(grid)) if row == fr && (fc..fc + w).contains(&col) => {
+                let c = (col - fc) as u64;
+                self.nvim.input_mouse_on(grid, "left", "press", "", 0, c);
+                self.nvim.input_mouse_on(grid, "left", "release", "", 0, c);
+                true
+            }
+            _ => {
+                self.app.commit_field();
+                false
+            }
+        }
+    }
+
+    pub(super) fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let Some(m) = self.metrics else { return };
+        // Off the window's top/left edge counts as the first cell.
+        let col = ((f32::from(ev.position.x) - PAD) / f32::from(m.cell_w)).max(0.0) as usize;
+        let row = ((f32::from(ev.position.y) - PAD) / f32::from(m.cell_h)).max(0.0) as usize;
+        if let Some(b) = self.border_drag {
+            self.ws.drag_border(b, col, row);
+            cx.notify();
+            return;
+        }
+        if let Some(last) = self.editor_press {
+            // A drag that began in the editor stays in it (visual selection in nvim).
+            let e = self.ws.layout.editor;
+            let c = (col.clamp(e.col, e.col + e.cols.max(1) - 1) - e.col) as u64;
+            let r = (row.clamp(e.row, e.row + e.rows.max(1) - 1) - e.row) as u64;
+            if (r, c) != last {
+                self.nvim.input_mouse("left", "drag", "", r, c);
+                self.editor_press = Some((r, c));
+            }
+            return;
+        }
+        if self.ws.drag(col, row) {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn on_mouse_up(&mut self, _ev: &MouseUpEvent, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.border_drag = None;
+        self.ws.end_drag();
+        if let Some((r, c)) = self.editor_press.take() {
+            self.nvim.input_mouse("left", "release", "", r, c);
+        }
+    }
+
+    pub(super) fn on_scroll(&mut self, ev: &ScrollWheelEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(m) = self.metrics else { return };
+        if self.ws.form.is_some() {
+            return;
+        }
+        // Positive is wheel up / left: show earlier rows / columns.
+        let (lines, cells) = match ev.delta {
+            ScrollDelta::Pixels(p) => (f32::from(p.y) / f32::from(m.cell_h), f32::from(p.x) / f32::from(m.cell_w)),
+            ScrollDelta::Lines(l) => (l.y, l.x * SIDE_STEP),
+        };
+        let Some((gcol, grow)) = self.cell_at(ev.position) else { return };
+        let Some((pane, col, row)) = self.ws.hit(gcol, grow) else { return };
+        self.scroll_acc += lines;
+        self.scroll_acc_x += cells;
+        let side = (self.scroll_acc_x / SIDE_STEP).trunc();
+        self.scroll_acc_x -= side * SIDE_STEP;
+        if pane != Focus::Editor {
+            let whole = self.scroll_acc.trunc();
+            self.scroll_acc -= whole;
+            self.ws.scroll(pane, -(whole as isize));
+            self.ws.scroll_cols(pane, -(side as isize));
+            cx.notify();
+            return;
+        }
+        let (row, col) = (row as u64, col as u64);
+        let mut mods = String::new();
+        if ev.modifiers.control {
+            mods.push('C');
+        }
+        if ev.modifiers.shift {
+            mods.push('S');
+        }
+        let wheel = |dir: &str| {
+            self.lat.borrow_mut().on_key(Instant::now());
+            self.nvim.input_mouse("wheel", dir, &mods, row, col);
+        };
+        while self.scroll_acc.abs() >= 1.0 {
+            wheel(if self.scroll_acc > 0.0 { "up" } else { "down" });
+            self.scroll_acc -= self.scroll_acc.signum();
+        }
+        for _ in 0..side.abs() as usize {
+            wheel(if side > 0.0 { "left" } else { "right" });
+        }
+    }
+}
