@@ -16,6 +16,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 const CHANGES: &str = "--squeal-changes--";
+/// After each statement of a script, and before its closing check.
+const DONE: &str = "--squeal-done--";
+const PROBE: &str = "--squeal-probe--";
 
 pub struct RemoteSqliteDriver {
     ssh: Ssh,
@@ -33,6 +36,15 @@ impl RemoteSqliteDriver {
 
     /// Run `script` in sqlite3 on the remote host; its stdout, or the error.
     async fn run(&self, script: &str) -> DbResult<String> {
+        match self.run_raw(script).await? {
+            (out, None) => Ok(out),
+            (_, Some(e)) => Err(e),
+        }
+    }
+
+    /// Run `script`: its stdout, with sqlite3's error if it stopped on one
+    /// (-bail: the output so far is still there). Err only when ssh failed.
+    async fn run_raw(&self, script: &str) -> DbResult<(String, Option<String>)> {
         let p = ssh::shell_quote(&self.path);
         // A missing file would otherwise be created empty on the first write.
         let remote = format!(
@@ -55,14 +67,14 @@ impl RemoteSqliteDriver {
         }
         let out = child.wait_with_output().await.map_err(|e| format!("ssh {}: {e}", self.ssh.host))?;
         let stderr = String::from_utf8_lossy(&out.stderr);
-        if !out.status.success() {
-            return Err(match out.status.code() {
-                // ssh itself failed (auth, network, host key).
-                Some(255) => ssh::ssh_error(&stderr, &self.ssh.host),
-                _ => sqlite_error(&stderr, &self.ssh.host, &self.path),
-            });
-        }
-        String::from_utf8(out.stdout).map_err(|_| "sqlite3 output isn't utf-8".into())
+        let error = match out.status.code() {
+            _ if out.status.success() => None,
+            // ssh itself failed (auth, network, host key).
+            Some(255) => return Err(ssh::ssh_error(&stderr, &self.ssh.host)),
+            _ => Some(sqlite_error(&stderr, &self.ssh.host, &self.path)),
+        };
+        let stdout = String::from_utf8(out.stdout).map_err(|_| "sqlite3 output isn't utf-8".to_string())?;
+        Ok((stdout, error))
     }
 
     async fn rows(&self, sql: &str) -> DbResult<Vec<Vec<Cell>>> {
@@ -72,6 +84,40 @@ impl RemoteSqliteDriver {
         }
         Ok(rows)
     }
+}
+
+/// A statement's output: rows (header first), or after `CHANGES` its count.
+fn parse_result(out: &str, max_rows: Option<usize>, elapsed: std::time::Duration) -> DbResult<QueryResult> {
+    let (result, changes) = out.rsplit_once(&format!("{CHANGES}\n")).unwrap_or((out, ""));
+    let mut rows = quote::parse(result)?;
+    if rows.is_empty() {
+        let n = match quote::parse(changes)?.get(1).and_then(|r| r.first().cloned()) {
+            Some(Cell::Int(n)) => n as u64,
+            _ => 0,
+        };
+        return Ok(QueryResult { rows_affected: Some(n), elapsed, ..Default::default() });
+    }
+    let columns = rows.remove(0).iter().map(|c| ColumnMeta { name: text(c), type_name: String::new() }).collect();
+    let truncated = max_rows.is_some_and(|m| rows.len() > m);
+    if let Some(m) = max_rows {
+        rows.truncate(m);
+    }
+    Ok(QueryResult { columns, rows, rows_affected: None, elapsed, truncated })
+}
+
+/// Whether these statements, in order, leave a transaction open (by their
+/// first words: sqlite3 already stopped, so it can't be asked).
+fn left_open<'a>(statements: impl Iterator<Item = &'a String>) -> bool {
+    let mut open = false;
+    for s in statements {
+        let first = s.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+        if crate::sql::opens_transaction(s) {
+            open = true;
+        } else if matches!(first.trim_end_matches(';'), "commit" | "end" | "rollback") {
+            open = false;
+        }
+    }
+    open
 }
 
 /// "Parse error near line 1: no such column: x\n  select x…" → "no such column: x".
@@ -118,26 +164,45 @@ impl Driver for RemoteSqliteDriver {
     async fn query(&self, sql: &str, max_rows: Option<usize>) -> DbResult<QueryResult> {
         let start = Instant::now();
         let out = self.run(&format!("{sql}\n;\n.print {CHANGES}\nselect changes();\n")).await?;
-        let (result, changes) = out.rsplit_once(&format!("{CHANGES}\n")).unwrap_or((&out, ""));
-        let mut rows = quote::parse(result)?;
-        if rows.is_empty() {
-            let n = quote::parse(changes)?.get(1).and_then(|r| r.first().cloned());
-            let n = match n {
-                Some(Cell::Int(n)) => n as u64,
-                _ => 0,
-            };
-            return Ok(QueryResult { rows_affected: Some(n), elapsed: start.elapsed(), ..Default::default() });
+        parse_result(&out, max_rows, start.elapsed())
+    }
+
+    /// One sqlite3 run (one connection) for the whole script, a marker after
+    /// each statement to split the output, then a `begin` that fails if a
+    /// transaction is still open. sqlite3 exiting rolls that back. Times
+    /// are for the whole run.
+    async fn script(&self, statements: &[String], max_rows: Option<usize>, each: &super::Each<'_>) -> DbResult<bool> {
+        let start = Instant::now();
+        let mut text = String::new();
+        for sql in statements {
+            text.push_str(&format!("{sql}\n;\n.print {CHANGES}\nselect changes();\n.print {DONE}\n"));
         }
-        let columns = rows
-            .remove(0)
-            .iter()
-            .map(|c| ColumnMeta { name: text(c), type_name: String::new() })
-            .collect();
-        let truncated = max_rows.is_some_and(|m| rows.len() > m);
-        if let Some(m) = max_rows {
-            rows.truncate(m);
+        text.push_str(&format!(".print {PROBE}\nbegin;\nrollback;\n"));
+        let (out, error) = self.run_raw(&text).await?;
+        let elapsed = start.elapsed();
+        let (body, probed) = match out.split_once(&format!("{PROBE}\n")) {
+            Some((body, _)) => (body, true),
+            None => (out.as_str(), false),
+        };
+        let mut chunks: Vec<&str> = body.split(&format!("{DONE}\n")).collect();
+        chunks.pop(); // after the last marker: the failed statement's output, if any
+        for (sql, chunk) in statements.iter().zip(&chunks) {
+            each(sql, parse_result(chunk, max_rows, elapsed));
         }
-        Ok(QueryResult { columns, rows, rows_affected: None, elapsed: start.elapsed(), truncated })
+        let ran = &statements[..chunks.len()];
+        match error {
+            None => Ok(false),
+            // Every statement ran; the probe's `begin` failed: one was open.
+            Some(_) if probed => Ok(true),
+            Some(e) => {
+                if let Some(sql) = statements.get(chunks.len()) {
+                    each(sql, Err(e));
+                }
+                // sqlite3 stopped and rolled back whatever was open: say so
+                // if the statements that ran left a transaction open.
+                Ok(left_open(ran.iter().chain(statements.get(chunks.len()))))
+            }
+        }
     }
 
     async fn tables(&self) -> DbResult<Vec<TableRef>> {

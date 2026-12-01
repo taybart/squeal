@@ -25,7 +25,7 @@ impl App {
         if let JobResult::Applied { conn, table, result: Ok(n) } = &r {
             self.log(log::note(&log::now(), conn, &format!("saved {n} row{} in {}", if *n == 1 { "" } else { "s" }, table.label())));
         }
-        if matches!(r, JobResult::Executed { .. }) {
+        if matches!(r, JobResult::Executed { script: false, .. } | JobResult::ScriptDone { .. } | JobResult::RolledBack { .. }) {
             self.query_done();
         }
         match r {
@@ -33,7 +33,7 @@ impl App {
             JobResult::OpItems(result) => self.on_op_items(result),
             JobResult::OpFields { title, result } => self.on_op_fields(title, result),
             JobResult::Stored(result) => self.secret_stored = Some(result.map(Some)),
-            JobResult::Executed { conn, sql, result: Ok(result), source } => {
+            JobResult::Executed { conn, sql, result: Ok(result), source, .. } => {
                 let table = source.as_ref().map(|(t, _)| t.clone());
                 let edit = match source {
                     None => Err("not a single-table select of a known table".to_string()),
@@ -51,6 +51,18 @@ impl App {
             JobResult::Executed { conn, result: Err(e), .. } => {
                 self.nvim.echo(&format!("{conn}: {e}"), "ErrorMsg");
             }
+            JobResult::ScriptDone { conn, rolled_back: Ok(true) } => self.nvim.echo(
+                &format!("{conn}: the script left a transaction open; rolled it back (end it with commit to keep its changes)"),
+                "WarningMsg",
+            ),
+            JobResult::ScriptDone { conn, rolled_back: Err(e) } => {
+                self.nvim.echo(&format!("{conn}: couldn't roll back the script's open transaction ({e}); that connection was closed"), "ErrorMsg")
+            }
+            JobResult::ScriptDone { .. } => {}
+            JobResult::RolledBack { conn } => self.nvim.echo(
+                &format!("{conn}: a transaction can't stay open between runs, so it was rolled back; run begin … commit together (select it, or ⇧⌘↵)"),
+                "WarningMsg",
+            ),
             // Ignore late results for a connection that's no longer active.
             JobResult::Tables { conn, result } if self.active.as_deref() == Some(conn.as_str()) => match result {
                 Ok(t) => {

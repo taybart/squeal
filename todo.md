@@ -28,7 +28,7 @@
 - [x] cmd + e for opening connection scratch pad
 
 # Ops
-- [ ] scripts on one connection, so a begin … commit block run with ⇧⌘↵ is a single transaction 
+- [x] scripts on one connection, so a begin … commit block run with ⇧⌘↵ is a single transaction (left-open transactions roll back; a lone begin can't stay open)
 - [ ] editing postgres join results
 - [x] postgres arrays, interval and inet shown properly (also cidr, macaddr; editable via cast)
 - [x] when connection is marked as "production" have lots of checks before changes are made. (`production = true` / form toggle)

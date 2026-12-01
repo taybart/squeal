@@ -95,6 +95,36 @@ impl TableRef {
 
 pub type DbResult<T> = Result<T, String>;
 
+/// Called with each statement of a script and its result.
+pub type Each<'a> = dyn Fn(&str, DbResult<QueryResult>) + Send + Sync + 'a;
+
+/// Run `statements` with `run` until one fails; then, if any that ran may
+/// have opened a transaction, ask `still_open` and `rollback` if so. Shared
+/// by the drivers that hold one connection for a script.
+pub(crate) async fn run_script<C: Send>(
+    conn: &mut C,
+    statements: &[String],
+    each: &Each<'_>,
+    run: impl for<'a> Fn(&'a mut C, &'a str) -> futures_util::future::BoxFuture<'a, DbResult<QueryResult>>,
+    still_open: impl for<'a> Fn(&'a mut C) -> futures_util::future::BoxFuture<'a, bool>,
+    rollback: impl for<'a> Fn(&'a mut C) -> futures_util::future::BoxFuture<'a, DbResult<()>>,
+) -> DbResult<bool> {
+    let mut may_open = false;
+    for sql in statements {
+        may_open |= crate::sql::opens_transaction(sql);
+        let result = run(conn, sql).await;
+        let failed = result.is_err();
+        each(sql, result);
+        if failed {
+            break;
+        }
+    }
+    if !may_open || !still_open(conn).await {
+        return Ok(false);
+    }
+    rollback(conn).await.map(|()| true)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColumnInfo {
     pub name: String,
@@ -148,6 +178,12 @@ pub trait Driver: Send + Sync {
     /// Run a statement, keeping at most `max_rows` rows (streamed, so a huge
     /// result never sits in memory).
     async fn query(&self, sql: &str, max_rows: Option<usize>) -> DbResult<QueryResult>;
+    /// Run statements in order on one connection, so `begin … commit` is a
+    /// single transaction, calling `each` as each one finishes; stops at the
+    /// first error. A transaction still open at the end (the script failed
+    /// inside one, or never committed) is rolled back before the connection
+    /// is used again: `Ok(true)` says that happened.
+    async fn script(&self, statements: &[String], max_rows: Option<usize>, each: &Each<'_>) -> DbResult<bool>;
     async fn tables(&self) -> DbResult<Vec<TableRef>>;
     async fn columns(&self, table: &TableRef) -> DbResult<Vec<ColumnInfo>>;
     async fn indexes(&self, table: &TableRef) -> DbResult<Vec<IndexInfo>>;

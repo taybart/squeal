@@ -257,6 +257,63 @@ fn worker_round_trip_and_reopen_on_config_change() {
     let _ = std::fs::remove_file(c.path.unwrap());
 }
 
+/// `begin … commit` in a script is one transaction, and a script that
+/// leaves one open (never commits, or fails inside it) is rolled back, so
+/// the pooled connection is clean. `fresh` is a second connection to the
+/// same database: what it sees is what was really committed.
+pub(crate) async fn check_transactions(d: &dyn Driver, fresh: &dyn Driver, table: &str) {
+    let script = |stmts: &[&str]| stmts.iter().map(|s| s.replace("T", table)).collect::<Vec<_>>();
+    let got = std::sync::Mutex::new(Vec::new());
+    let each = |sql: &str, r: DbResult<QueryResult>| got.lock().unwrap().push((sql.to_string(), r));
+    let count = |id: i64| {
+        let q = format!("select count(*) from {table} where id = {id}");
+        async move {
+            match fresh.query(&q, None).await.unwrap().rows[0][0] {
+                Cell::Int(n) => n,
+                ref c => panic!("count: {c:?}"),
+            }
+        }
+    };
+
+    // Never committed: seen inside, rolled back after.
+    let rolled = d.script(&script(&["begin", "insert into T (id) values (100)", "select count(*) from T where id = 100"]), None, &each).await;
+    assert_eq!(rolled, Ok(true));
+    assert_eq!(got.lock().unwrap()[2].1.as_ref().unwrap().rows[0][0], Cell::Int(1), "visible inside the transaction");
+    assert_eq!(count(100).await, 0, "rolled back");
+
+    // Committed.
+    got.lock().unwrap().clear();
+    assert_eq!(d.script(&script(&["begin", "insert into T (id) values (101)", "commit"]), None, &each).await, Ok(false));
+    assert_eq!(count(101).await, 1);
+
+    // An error inside: stops there, and nothing before it in the transaction stays.
+    got.lock().unwrap().clear();
+    let r = d.script(&script(&["begin", "insert into T (id) values (102)", "selec 1", "insert into T (id) values (103)"]), None, &each).await;
+    assert_eq!(r, Ok(true));
+    let ran: Vec<bool> = got.lock().unwrap().iter().map(|(_, r)| r.is_ok()).collect();
+    assert_eq!(ran, [true, true, false], "stops at the error");
+    assert_eq!((count(102).await, count(103).await), (0, 0));
+
+    // No transaction: each statement commits on its own, even if a later one fails.
+    got.lock().unwrap().clear();
+    assert_eq!(d.script(&script(&["insert into T (id) values (104)", "selec 1"]), None, &each).await, Ok(false));
+    assert_eq!(count(104).await, 1);
+
+    // And the connection went back clean: a plain write commits.
+    d.query(&format!("insert into {table} (id) values (105)"), None).await.unwrap();
+    assert_eq!(count(105).await, 1, "a later query isn't stuck in an open transaction");
+}
+
+#[test]
+fn sqlite_scripts_are_transactions() {
+    let c = sqlite_fixture("tx");
+    rt().block_on(async {
+        let (d, fresh) = (open(&c).await.unwrap(), open(&c).await.unwrap());
+        check_transactions(&*d, &*fresh, "things").await;
+    });
+    let _ = std::fs::remove_file(c.path.unwrap());
+}
+
 #[test]
 fn worker_script_runs_in_order_and_stops_at_an_error() {
     let c = sqlite_fixture("script");
@@ -267,14 +324,26 @@ fn worker_script_runs_in_order_and_stops_at_an_error() {
     let statements = ["insert into things (id) values (3)", "select count(*) from things", "selec 1", "delete from things"];
     w.submit(Job::Script { conn: c.clone(), statements: statements.map(String::from).to_vec(), max_rows: None });
     let mut got = Vec::new();
-    while let Ok(JobResult::Executed { sql, result, .. }) = rx.recv_timeout(std::time::Duration::from_secs(10)) {
+    while let Ok(JobResult::Executed { sql, result, script: true, .. }) = rx.recv_timeout(std::time::Duration::from_secs(10)) {
         let failed = result.is_err();
         got.push((sql, result));
         if failed {
             break;
         }
     }
+    let done = rx.recv_timeout(std::time::Duration::from_secs(10));
+    assert!(matches!(done, Ok(JobResult::ScriptDone { rolled_back: Ok(false), .. })), "{done:?}");
     assert!(rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "nothing runs after the error");
+
+    // A lone `begin` (⌘↵ on it) can't stay open on a pooled connection.
+    w.submit(Job::Execute { conn: c.clone(), sql: "begin".into(), source: None, max_rows: None });
+    let r = rx.recv_timeout(std::time::Duration::from_secs(10));
+    assert!(matches!(r, Ok(JobResult::RolledBack { .. })), "{r:?}");
+    w.submit(Job::Execute { conn: c.clone(), sql: "insert into things (id) values (50)".into(), source: None, max_rows: None });
+    assert!(matches!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(JobResult::Executed { result: Ok(_), .. })));
+    let fresh = rt().block_on(open(&c)).unwrap();
+    let n = rt().block_on(fresh.query("select count(*) from things where id = 50", None)).unwrap();
+    assert_eq!(n.rows[0][0], Cell::Int(1), "committed: the begin didn't leave its connection in a transaction");
     let sqls: Vec<_> = got.iter().map(|(s, _)| s.as_str()).collect();
     assert_eq!(sqls, &statements[..3], "stops after the failing statement");
     assert_eq!(got[1].1.as_ref().unwrap().rows, vec![vec![Cell::Int(3)]]);
@@ -412,5 +481,12 @@ fn postgres_when_available() {
         let shown: Vec<String> = r.rows[0].iter().map(Cell::display).collect();
         assert_eq!(shown, ["{\"a b\",NULL,c}", "1 year 2 mons 3 days 04:05:06.5", "10.0.0.1", "10.0.0.0/8", "::1/64", "08:00:2b:01:02:03"]);
         d.execute("drop table squeal_t; drop table squeal_k").await.unwrap();
+
+        // Scripts on one connection: begin … commit is one transaction.
+        d.execute("drop table if exists squeal_tx").await.unwrap();
+        d.execute("create table squeal_tx (id int8 primary key)").await.unwrap();
+        let fresh = open(&c).await.unwrap();
+        check_transactions(&*d, &*fresh, "squeal_tx").await;
+        d.execute("drop table squeal_tx").await.unwrap();
     });
 }

@@ -2,10 +2,11 @@ use super::edit;
 use super::{Cell, ColumnInfo, ColumnMeta, DbResult, Driver, Edit, IndexInfo, QueryResult, TableRef};
 use crate::settings::Connection;
 use sqlx::postgres::types::PgInterval;
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgRow, PgTypeInfo, PgTypeKind, PgValueFormat};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgRow, PgTypeInfo, PgTypeKind, PgValueFormat};
 use sqlx::types::chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use sqlx::types::{Decimal, JsonValue, Uuid};
 use sqlx::{Column, Executor, Row, Statement, TypeInfo, ValueRef};
+use futures_util::future::BoxFuture;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
@@ -278,25 +279,40 @@ impl PgDriver {
     }
 }
 
-#[async_trait::async_trait]
-impl Driver for PgDriver {
-    fn healthy(&self) -> bool {
-        self.tunnel.as_ref().is_none_or(|t| t.alive())
-    }
+// Plain fns around sqlx's `Executor` calls on a `&mut PgConnection`: they fix
+// the lifetime, which the async blocks below can't prove `Send` across
+// otherwise (rustc's "implementation of `Executor` is not general enough").
+fn prepare<'c, 'q: 'c>(c: &'c mut PgConnection, sql: &'q str) -> BoxFuture<'c, Result<sqlx::postgres::PgStatement<'q>, sqlx::Error>> {
+    c.prepare(sql)
+}
 
-    async fn query(&self, sql: &str, max_rows: Option<usize>) -> DbResult<QueryResult> {
+fn execute<'c, 'q: 'c>(c: &'c mut PgConnection, q: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>) -> BoxFuture<'c, Result<sqlx::postgres::PgQueryResult, sqlx::Error>> {
+    c.execute(q)
+}
+
+fn execute_raw<'a>(c: &'a mut PgConnection, sql: &'a str) -> BoxFuture<'a, Result<sqlx::postgres::PgQueryResult, sqlx::Error>> {
+    c.execute(sqlx::raw_sql(sql))
+}
+
+fn fetch<'c, 'q: 'c>(c: &'c mut PgConnection, q: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>) -> futures_util::stream::BoxStream<'c, Result<PgRow, sqlx::Error>> {
+    c.fetch(q)
+}
+
+fn fetch_bool<'a>(c: &'a mut PgConnection, sql: &'a str) -> BoxFuture<'a, Result<PgRow, sqlx::Error>> {
+    c.fetch_one(sql)
+}
+
+/// One statement on one connection (a script holds it across statements).
+fn query_on<'a>(c: &'a mut PgConnection, sql: &'a str, max_rows: Option<usize>) -> BoxFuture<'a, DbResult<QueryResult>> {
+    Box::pin(async move {
         let start = Instant::now();
-        let stmt = match self.pool.prepare(sql).await {
+        let stmt = match prepare(c, sql).await {
             Ok(s) => s,
             Err(prep_err) => {
                 // Some statements can't be prepared (multi-statement, some utility
                 // commands). Run them as simple queries; keep the clearer error.
-                return match sqlx::raw_sql(sql).execute(&self.pool).await {
-                    Ok(done) => Ok(QueryResult {
-                        rows_affected: Some(done.rows_affected()),
-                        elapsed: start.elapsed(),
-                        ..Default::default()
-                    }),
+                return match execute_raw(c, sql).await {
+                    Ok(done) => Ok(QueryResult { rows_affected: Some(done.rows_affected()), elapsed: start.elapsed(), ..Default::default() }),
                     Err(_) => Err(prep_err.to_string()),
                 };
             }
@@ -307,20 +323,54 @@ impl Driver for PgDriver {
             .map(|c| ColumnMeta { name: c.name().to_string(), type_name: c.type_info().name().to_string() })
             .collect();
         if columns.is_empty() {
-            let done = stmt.query().execute(&self.pool).await.map_err(|e| e.to_string())?;
-            return Ok(QueryResult {
-                rows_affected: Some(done.rows_affected()),
-                elapsed: start.elapsed(),
-                ..Default::default()
-            });
+            let done = execute(c, stmt.query()).await.map_err(|e| e.to_string())?;
+            return Ok(QueryResult { rows_affected: Some(done.rows_affected()), elapsed: start.elapsed(), ..Default::default() });
         }
         let types: Vec<PgTypeInfo> = stmt.columns().iter().map(|c| c.type_info().clone()).collect();
-        let stream = stmt.query().fetch(&self.pool);
-        let (rows, truncated) = super::collect_rows(stream, max_rows, |r: &PgRow| {
-            types.iter().enumerate().map(|(i, t)| cell(r, i, t)).collect()
-        })
-        .await?;
+        let stream = fetch(c, stmt.query());
+        let (rows, truncated) =
+            super::collect_rows(stream, max_rows, |r: &PgRow| types.iter().enumerate().map(|(i, t)| cell(r, i, t)).collect()).await?;
         Ok(QueryResult { columns, rows, rows_affected: None, elapsed: start.elapsed(), truncated })
+    })
+}
+
+#[async_trait::async_trait]
+impl Driver for PgDriver {
+    fn healthy(&self) -> bool {
+        self.tunnel.as_ref().is_none_or(|t| t.alive())
+    }
+
+    async fn query(&self, sql: &str, max_rows: Option<usize>) -> DbResult<QueryResult> {
+        let mut c = self.pool.acquire().await.map_err(|e| e.to_string())?;
+        query_on(&mut c, sql, max_rows).await
+    }
+
+    async fn script(&self, statements: &[String], max_rows: Option<usize>, each: &super::Each<'_>) -> DbResult<bool> {
+        let mut c = self.pool.acquire().await.map_err(|e| e.to_string())?;
+        let r = super::run_script(
+            &mut *c,
+            statements,
+            each,
+            |c, sql| query_on(c, sql, max_rows),
+            // now() is when the transaction began, statement_timestamp() this
+            // statement: they differ only inside a `begin` block. In a
+            // failed transaction the check itself errors, which also says yes.
+            |c| {
+                Box::pin(async move {
+                    match fetch_bool(c, "select now() <> statement_timestamp()").await {
+                        Ok(row) => row.try_get::<bool, _>(0).unwrap_or(true),
+                        Err(_) => true,
+                    }
+                })
+            },
+            |c| Box::pin(async move { execute_raw(c, "rollback").await.map(|_| ()).map_err(|e| e.to_string()) }),
+        )
+        .await;
+        if r.is_err() {
+            // Couldn't roll back: never hand this connection out again.
+            drop(c.detach());
+        }
+        r
     }
 
     async fn tables(&self) -> DbResult<Vec<TableRef>> {

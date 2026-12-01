@@ -22,8 +22,9 @@ pub enum Job {
     /// too, so the grid can decide whether the result is editable.
     /// `max_rows`: keep only the first rows of a big result.
     Execute { conn: Connection, sql: String, source: Option<TableRef>, max_rows: Option<usize> },
-    /// Several statements run in order, each reported as `Executed`; stops at
-    /// the first error.
+    /// Several statements run in order on one connection (so `begin … commit`
+    /// is one transaction), each reported as `Executed`; stops at the first
+    /// error. `ScriptDone` comes last.
     Script { conn: Connection, statements: Vec<String>, max_rows: Option<usize> },
     Tables { conn: Connection },
     Describe { conn: Connection, table: TableRef, to: DescribeFor },
@@ -46,7 +47,16 @@ pub enum JobResult {
         sql: String,
         result: Result<QueryResult, String>,
         source: Option<(TableRef, Result<Vec<ColumnInfo>, String>)>,
+        /// Part of a script (`ScriptDone` ends it), not a single run.
+        script: bool,
     },
+    /// A script finished. `rolled_back`: it left a transaction open (failed
+    /// inside one, or never committed), which was rolled back; Err if even
+    /// that failed (the connection is dropped then).
+    ScriptDone { conn: String, rolled_back: Result<bool, String> },
+    /// A single statement that opened a transaction (`begin` on its own) was
+    /// rolled back: one can't stay open between runs.
+    RolledBack { conn: String },
     Tables { conn: String, result: Result<Vec<TableRef>, String> },
     Described { conn: String, table: TableRef, to: DescribeFor, result: Result<TableInfo, String> },
     Applied { conn: String, table: TableRef, result: Result<u64, String> },
@@ -161,17 +171,14 @@ async fn script(
         Ok(d) => d,
         Err(e) => {
             let sql = statements.into_iter().next().unwrap_or_default();
-            return emit(JobResult::Executed { conn: conn.name, sql, result: Err(e), source: None });
+            emit(JobResult::Executed { conn: conn.name.clone(), sql, result: Err(e), source: None, script: true });
+            return emit(JobResult::ScriptDone { conn: conn.name, rolled_back: Ok(false) });
         }
     };
-    for sql in statements {
-        let result = d.query(&sql, max_rows).await;
-        let failed = result.is_err();
-        emit(JobResult::Executed { conn: conn.name.clone(), sql, result, source: None });
-        if failed {
-            break;
-        }
-    }
+    let name = conn.name.clone();
+    let each = move |sql: &str, result| emit(JobResult::Executed { conn: name.clone(), sql: sql.to_string(), result, source: None, script: true });
+    let rolled_back = d.script(&statements, max_rows, &each).await;
+    emit(JobResult::ScriptDone { conn: conn.name, rolled_back });
 }
 
 async fn run_one(job: Job, cache: &Cache) -> JobResult {
@@ -180,8 +187,20 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
         Job::Execute { conn, sql, source, max_rows } => {
             let d = match driver(&conn, cache).await {
                 Ok(d) => d,
-                Err(e) => return JobResult::Executed { conn: conn.name, sql, result: Err(e), source: None },
+                Err(e) => return JobResult::Executed { conn: conn.name, sql, result: Err(e), source: None, script: false },
             };
+            // A lone `begin` would leave a pooled connection inside a
+            // transaction for whatever runs next on it: run it as a
+            // one-statement script, which rolls back what it leaves open.
+            if crate::sql::opens_transaction(&sql) {
+                let got = std::sync::Mutex::new(None);
+                let rolled_back = d.script(std::slice::from_ref(&sql), max_rows, &|_, r| *got.lock().unwrap() = Some(r)).await;
+                let result = got.into_inner().unwrap().unwrap_or_else(|| rolled_back.clone().map(|_| QueryResult::default()));
+                return match rolled_back {
+                    Ok(true) => JobResult::RolledBack { conn: conn.name },
+                    _ => JobResult::Executed { conn: conn.name, sql, result, source: None, script: false },
+                };
+            }
             let result = d.query(&sql, max_rows).await;
             let source = match (&result, source) {
                 (Ok(r), Some(t)) if !r.columns.is_empty() => {
@@ -190,7 +209,7 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
                 }
                 _ => None,
             };
-            JobResult::Executed { conn: conn.name, sql, result, source }
+            JobResult::Executed { conn: conn.name, sql, result, source, script: false }
         }
         Job::Tables { conn } => {
             let result = match driver(&conn, cache).await {

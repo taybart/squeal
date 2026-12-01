@@ -118,6 +118,8 @@ squeal can follow macOS light/dark, since nvim inside a GUI has no terminal to a
 
 Connections can carry a badge, drawn next to their name in the pane statuslines: `label = 'PROD', color = 'error'` (`error` `warn` `ok` `info` `hint` use your colorscheme's Diagnostic colors, or `'#rrggbb'`).
 
+**Transactions.** Running several statements (a selection, or the whole buffer with `⇧⌘↵`) holds one connection for all of them, so `begin; … commit;` is one transaction, and it stops at the first error. A transaction the script leaves open, because it failed inside one or never committed, is rolled back before that connection is used again, with a warning: nothing is half-applied, and nothing stays locked. A transaction can't stay open between runs, so `⌘↵` on a lone `begin` rolls it back and says to run the block together. SQLite over SSH runs the whole script in one `sqlite3`.
+
 `production = true` (or the form's `prod` toggle) makes a connection ask before changes: running anything that may change data or schema (update, insert, delete, DDL, grants, `select … into`, a `with` that writes, `explain analyze`, anything unrecognised) opens a confirm dialog naming the connection and the statements, with Cancel as the default. Reads, `show`, `set` and transaction control run straight away. Grid saves on it always get the `:w` dialog, `⌘s` included.
 
 Credentials can stay in 1Password or the macOS Keychain: `password = squeal.op('op://Private/db/password')` or `password = squeal.keychain('squeal: pg prod')` (a generic password, looked up by service name; any of url, host, port, user, password, database, path). With several 1Password accounts signed in, a second argument picks one: `squeal.op('op://Work/db/password', 'work.1password.com')` (anything `op --account` takes: sign-in address, email or account id); the form keeps it when you edit that connection. Loading settings only records the reference; squeal reads it (`op read`, or Security.framework for the Keychain) the first time the connection is opened and keeps the value in memory for the session. It's never written to disk or the log. Keychain items squeal stored itself read without a prompt; others ask once (Always Allow keeps it quiet).
@@ -168,7 +170,6 @@ squeal runs your normal nvim config. Its own nvim side is a small plugin (`nvim/
 ## Known gaps (on purpose)
 
 - No IME or dead keys. Mouse: left button only (no right-click menu).
-- Running several statements uses the connection pool, so they may land on different connections: a `begin; … commit;` block won't be one transaction.
 - The first frame uses `guifont` until settings.lua has loaded (a few ms), then switches to its `font`.
 - Ligatures are disabled, because they break the 1 glyph = 1 cell snapping.
 - Building needs the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`).

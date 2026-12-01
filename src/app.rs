@@ -280,6 +280,12 @@ impl App {
         self.in_flight.get().1
     }
 
+    /// A query or script went to the worker.
+    fn query_started(&self) {
+        let (n, since) = self.in_flight.get();
+        self.in_flight.set((n + 1, since.or_else(|| Some(std::time::Instant::now()))));
+    }
+
     /// A query came back (or failed).
     fn query_done(&self) {
         let (n, since) = self.in_flight.get();
@@ -384,13 +390,13 @@ impl App {
     /// Several statements, in order; the grid ends on the last result.
     fn run_script(&self, conn: &Connection, statements: Vec<String>) {
         let max_rows = self.settings.row_cap();
+        self.query_started();
         self.worker.submit(Job::Script { conn: conn.clone(), statements, max_rows });
     }
 
     fn run_on(&self, conn: &Connection, sql: String, source: Option<TableRef>) {
         let max_rows = self.settings.row_cap();
-        let (n, since) = self.in_flight.get();
-        self.in_flight.set((n + 1, since.or_else(|| Some(std::time::Instant::now()))));
+        self.query_started();
         self.worker.submit(Job::Execute { conn: conn.clone(), sql, source, max_rows });
     }
 

@@ -141,6 +141,11 @@ fn sqlite_over_ssh_matches_the_local_driver() {
         assert!(e.starts_with("delete 2 of 2: matched no row"), "{e}");
         assert_eq!(l.query("select count(*) from things where id = 9", None).await.unwrap().rows[0][0], Cell::Int(1), "rolled back");
     });
+    // Scripts run in one sqlite3, so begin … commit is one transaction.
+    rt().block_on(async {
+        let (r, l) = (open(&remote).await.unwrap(), open(&local).await.unwrap());
+        super::driver_tests::check_transactions(&*r, &*l, "things").await;
+    });
     // A missing file isn't created; an unreachable host says so.
     let gone = Connection { path: Some("/definitely/not/here.db".into()), ..remote.clone() };
     let e = rt().block_on(open(&gone)).err().unwrap();

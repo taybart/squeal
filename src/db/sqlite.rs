@@ -2,7 +2,9 @@ use super::edit;
 use super::{Cell, ColumnInfo, ColumnMeta, DbResult, Driver, Edit, IndexInfo, QueryResult, TableRef};
 use crate::settings::Connection;
 use sqlx::query::Query;
-use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRow};
+use futures_util::future::BoxFuture;
+use futures_util::stream::BoxStream;
+use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions, SqliteRow};
 use sqlx::Sqlite;
 use sqlx::{Column, Executor, Row, Statement, TypeInfo, ValueRef};
 use std::time::{Duration, Instant};
@@ -62,29 +64,80 @@ fn err(e: sqlx::Error) -> String {
     e.to_string()
 }
 
-#[async_trait::async_trait]
-impl Driver for SqliteDriver {
-    async fn query(&self, sql: &str, max_rows: Option<usize>) -> DbResult<QueryResult> {
+// Plain fns around sqlx's `Executor` calls on a `&mut SqliteConnection`, so
+// the async blocks can be proven `Send` (see postgres.rs).
+fn prepare<'c, 'q: 'c>(c: &'c mut SqliteConnection, sql: &'q str) -> BoxFuture<'c, Result<sqlx::sqlite::SqliteStatement<'q>, sqlx::Error>> {
+    c.prepare(sql)
+}
+
+fn execute<'c, 'q: 'c>(c: &'c mut SqliteConnection, q: Query<'q, Sqlite, SqliteArguments<'q>>) -> BoxFuture<'c, Result<sqlx::sqlite::SqliteQueryResult, sqlx::Error>> {
+    c.execute(q)
+}
+
+fn execute_raw<'c, 'q: 'c>(c: &'c mut SqliteConnection, sql: &'q str) -> BoxFuture<'c, Result<sqlx::sqlite::SqliteQueryResult, sqlx::Error>> {
+    c.execute(sqlx::raw_sql(sql))
+}
+
+fn fetch<'c, 'q: 'c>(c: &'c mut SqliteConnection, q: Query<'q, Sqlite, SqliteArguments<'q>>) -> BoxStream<'c, Result<SqliteRow, sqlx::Error>> {
+    c.fetch(q)
+}
+
+/// One statement on one connection (a script holds it across statements).
+fn query_on<'a>(c: &'a mut SqliteConnection, sql: &'a str, max_rows: Option<usize>) -> BoxFuture<'a, DbResult<QueryResult>> {
+    Box::pin(async move {
         let start = Instant::now();
-        let stmt = self.pool.prepare(sql).await.map_err(|e| e.to_string())?;
+        let stmt = prepare(c, sql).await.map_err(err)?;
         let columns: Vec<ColumnMeta> = stmt
             .columns()
             .iter()
             .map(|c| ColumnMeta { name: c.name().to_string(), type_name: c.type_info().name().to_string() })
             .collect();
         if columns.is_empty() {
-            let done = stmt.query().execute(&self.pool).await.map_err(|e| e.to_string())?;
-            return Ok(QueryResult {
-                rows_affected: Some(done.rows_affected()),
-                elapsed: start.elapsed(),
-                ..Default::default()
-            });
+            let done = execute(c, stmt.query()).await.map_err(err)?;
+            return Ok(QueryResult { rows_affected: Some(done.rows_affected()), elapsed: start.elapsed(), ..Default::default() });
         }
         let n = columns.len();
-        let stream = stmt.query().fetch(&self.pool);
+        let stream = fetch(c, stmt.query());
         let (rows, truncated) =
             super::collect_rows(stream, max_rows, |r: &SqliteRow| (0..n).map(|i| cell(r, i)).collect()).await?;
         Ok(QueryResult { columns, rows, rows_affected: None, elapsed: start.elapsed(), truncated })
+    })
+}
+
+#[async_trait::async_trait]
+impl Driver for SqliteDriver {
+    async fn query(&self, sql: &str, max_rows: Option<usize>) -> DbResult<QueryResult> {
+        let mut c = self.pool.acquire().await.map_err(err)?;
+        query_on(&mut c, sql, max_rows).await
+    }
+
+    async fn script(&self, statements: &[String], max_rows: Option<usize>, each: &super::Each<'_>) -> DbResult<bool> {
+        let mut c = self.pool.acquire().await.map_err(err)?;
+        let r = super::run_script(
+            &mut *c,
+            statements,
+            each,
+            |c, sql| query_on(c, sql, max_rows),
+            // `begin` fails only inside a transaction; otherwise undo it.
+            |c| {
+                Box::pin(async move {
+                    match execute_raw(c, "begin").await {
+                        Ok(_) => {
+                            let _ = execute_raw(c, "rollback").await;
+                            false
+                        }
+                        Err(_) => true,
+                    }
+                })
+            },
+            |c| Box::pin(async move { execute_raw(c, "rollback").await.map(|_| ()).map_err(err) }),
+        )
+        .await;
+        if r.is_err() {
+            // Couldn't roll back: never hand this connection out again.
+            drop(c.detach());
+        }
+        r
     }
 
     async fn tables(&self) -> DbResult<Vec<TableRef>> {

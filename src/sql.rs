@@ -247,6 +247,19 @@ pub fn changes_data(sql: &str) -> bool {
     }
 }
 
+/// Whether a statement may open a transaction that outlives it (`begin`,
+/// `start transaction`, and `savepoint`, which opens one in sqlite). When in
+/// doubt it says yes; the driver then asks the database.
+pub fn opens_transaction(sql: &str) -> bool {
+    let Some(toks) = tokens(sql) else { return true };
+    match toks.first() {
+        Some(Tok::Ident(first)) if !first.quoted => {
+            matches!(first.text.to_ascii_lowercase().as_str(), "begin" | "start" | "savepoint")
+        }
+        _ => false,
+    }
+}
+
 /// The table behind `select <* | col, col…> from [schema.]table [where/order/limit…]`,
 /// the only shape whose rows map 1:1 onto table rows with columns named as
 /// in the table. Anything else (joins, aliases, expressions, distinct,
@@ -408,6 +421,16 @@ mod tests {
     fn offset_of_rows() {
         let lines: Vec<String> = vec!["ab".into(), "cde".into()];
         assert_eq!(offset_of(&lines, 1, 2), 5);
+    }
+
+    #[test]
+    fn what_opens_a_transaction() {
+        for open in ["begin", "BEGIN ISOLATION LEVEL serializable;", "start transaction", " -- x\n savepoint a"] {
+            assert!(opens_transaction(open), "{open}");
+        }
+        for not in ["commit", "select 'begin'", "update t set x = 1", "\"begin\"", ""] {
+            assert!(!opens_transaction(not), "{not}");
+        }
     }
 
     #[test]
