@@ -27,6 +27,11 @@ mod tests;
 use crate::secrets::{self, SecretRef};
 use crate::settings::{self, Connection, DbKind, Source};
 
+/// `work / prod/` → `["work", "prod"]`.
+pub fn split_folder(s: &str) -> Vec<String> {
+    s.split('/').map(str::trim).filter(|p| !p.is_empty()).map(str::to_string).collect()
+}
+
 /// Badge colors offered as swatches (theme Diagnostic groups).
 pub const COLORS: [&str; 5] = ["error", "warn", "ok", "info", "hint"];
 
@@ -34,6 +39,8 @@ pub const COLORS: [&str; 5] = ["error", "warn", "ok", "info", "hint"];
 pub enum Row {
     Type,
     Name,
+    /// Nested folders, `work/prod`; empty is the top level.
+    Folder,
     /// url (postgres) or path (sqlite).
     Target,
     /// Over ssh: a host from ~/.ssh/config, or user@host:port.
@@ -50,6 +57,7 @@ impl Row {
         match self {
             Row::Type => "type",
             Row::Name => "name",
+            Row::Folder => "folder",
             Row::Target => "target",
             Row::Ssh => "ssh",
             Row::Password => "password",
@@ -60,13 +68,13 @@ impl Row {
     }
 
     fn from_key(k: &str) -> Option<Row> {
-        [Row::Type, Row::Name, Row::Target, Row::Ssh, Row::Password, Row::Badge, Row::Color, Row::Production]
+        [Row::Type, Row::Name, Row::Folder, Row::Target, Row::Ssh, Row::Password, Row::Badge, Row::Color, Row::Production]
             .into_iter()
             .find(|r| r.key() == k)
     }
 
     fn is_text(self) -> bool {
-        matches!(self, Row::Name | Row::Target | Row::Ssh | Row::Password | Row::Badge)
+        matches!(self, Row::Name | Row::Folder | Row::Target | Row::Ssh | Row::Password | Row::Badge)
     }
 }
 
@@ -110,6 +118,8 @@ pub struct ConnForm {
     pub editing: Option<String>,
     pub kind: DbKind,
     pub name: String,
+    /// `work/prod`.
+    pub folder: String,
     pub url: String,
     pub path: String,
     pub password: String,
@@ -147,6 +157,7 @@ impl ConnForm {
             editing: None,
             kind: DbKind::Postgres,
             name: String::new(),
+            folder: String::new(),
             url: String::new(),
             path: String::new(),
             password: String::new(),
@@ -173,6 +184,7 @@ impl ConnForm {
         f.editing = Some(c.name.clone());
         f.kind = c.kind.clone();
         f.name = c.name.clone();
+        f.folder = c.folder.join("/");
         let secret = |field: &str| c.secrets.iter().find(|s| s.field == field).map(|s| s.reference.clone());
         f.path = c.path.clone().or_else(|| secret("path")).unwrap_or_default();
         f.url = c.url.clone().or_else(|| secret("url")).unwrap_or_else(|| {
@@ -213,7 +225,7 @@ impl ConnForm {
 
     /// Rows in order; sqlite has no password.
     pub fn rows(&self) -> Vec<Row> {
-        let mut v = vec![Row::Type, Row::Name, Row::Target, Row::Ssh];
+        let mut v = vec![Row::Type, Row::Name, Row::Folder, Row::Target, Row::Ssh];
         if self.kind == DbKind::Postgres {
             v.push(Row::Password);
         }
@@ -224,6 +236,7 @@ impl ConnForm {
     fn text(&self, r: Row) -> &str {
         match r {
             Row::Name => &self.name,
+            Row::Folder => &self.folder,
             Row::Target if self.kind == DbKind::Sqlite => &self.path,
             Row::Target => &self.url,
             Row::Ssh => &self.ssh,
@@ -237,6 +250,7 @@ impl ConnForm {
         let v = v.trim().to_string();
         match r {
             Row::Name => self.name = v,
+            Row::Folder => self.folder = split_folder(&v).join("/"),
             Row::Target => {
                 // A pasted URL of the other kind switches the type.
                 if let Some(p) = v.strip_prefix("sqlite://").or_else(|| v.strip_prefix("sqlite:")) {
@@ -264,7 +278,7 @@ impl ConnForm {
     pub fn field_width(&self, r: Row) -> usize {
         let inner = self.rect.2.saturating_sub(paint::FIELD_X + 4).max(8);
         match r {
-            Row::Name => inner.min(28),
+            Row::Name | Row::Folder => inner.min(28),
             Row::Badge => 12.min(inner),
             _ => inner,
         }
@@ -362,6 +376,7 @@ impl ConnForm {
             label,
             secrets,
             production: self.production,
+            folder: split_folder(&self.folder),
         }
     }
 

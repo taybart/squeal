@@ -16,9 +16,9 @@ pub const SWATCH_W: usize = 3;
 /// The production toggle: ` off ` then ` on `.
 pub const TOGGLE_OFF_W: usize = 6;
 /// The rule above the test result, the result, then the buttons.
-pub const RESULT_Y: usize = 14;
-pub const BUTTONS_Y: usize = 15;
-pub const HEIGHT: usize = 17;
+pub const RESULT_Y: usize = 15;
+pub const BUTTONS_Y: usize = 16;
+pub const HEIGHT: usize = 18;
 pub const MAX_WIDTH: usize = 78;
 
 /// Form row of each field.
@@ -26,12 +26,13 @@ pub fn row_y(r: Row) -> usize {
     match r {
         Row::Type => 2,
         Row::Name => 3,
-        Row::Target => 4,
-        Row::Ssh => 6,
-        Row::Password => 8,
-        Row::Badge => 10,
-        Row::Color => 11,
-        Row::Production => 12,
+        Row::Folder => 4,
+        Row::Target => 5,
+        Row::Ssh => 7,
+        Row::Password => 9,
+        Row::Badge => 11,
+        Row::Color => 12,
+        Row::Production => 13,
     }
 }
 
@@ -123,6 +124,13 @@ impl ConnForm {
         // name
         label(window, cx, Row::Name, "name");
         field_box(window, cx, Row::Name, &self.name, t.fg);
+
+        // folder
+        label(window, cx, Row::Folder, "folder");
+        field_box(window, cx, Row::Folder, &self.folder, t.fg);
+        if self.folder.is_empty() && self.field != Some(Row::Folder) {
+            p.text(window, cx, row_y(Row::Folder), FIELD_X + 1, &clip("top level (work/prod nests)", self.field_width(Row::Folder)), TextStyle::fg(muted));
+        }
 
         // url / path, and what it means
         let parts_y = row_y(Row::Target) + 1;

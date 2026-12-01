@@ -6,8 +6,7 @@ use crate::app::App;
 use crate::form::{ConnForm, FormOutcome};
 use crate::layout::Rect;
 use crate::panes::Focus;
-use crate::panes::explorer::Level;
-use crate::settings::{uri, Source};
+use crate::settings::Source;
 
 impl Workspace {
     fn taken(app: &App) -> Vec<(String, Source)> {
@@ -15,11 +14,14 @@ impl Workspace {
         app.settings.connections.iter().filter(|c| c.source != Source::Temp).map(|c| (c.name.clone(), c.source)).collect()
     }
 
-    pub fn open_new_form(&mut self, app: &App) {
+    /// The form for a new connection, in `folder`.
+    pub fn open_new_form(&mut self, app: &App, folder: &[String]) {
         if app.settings.connections_broken {
             return app.nvim.echo("squeal: connections.lua has an error; fix it first (it's open)", "ErrorMsg");
         }
-        self.form = Some(ConnForm::new(Self::taken(app)));
+        let mut f = ConnForm::new(Self::taken(app));
+        f.folder = folder.join("/");
+        self.form = Some(f);
         self.place_form();
     }
 
@@ -44,21 +46,6 @@ impl Workspace {
             }
             None => app.nvim.echo(&format!("squeal: no connection '{name}'"), "ErrorMsg"),
         }
-    }
-
-    /// The explorer's connections list is showing and focused.
-    pub fn chooser_open(&self) -> bool {
-        self.explorer_open && self.focus == Focus::Explorer && self.explorer.level() == Level::Connections
-    }
-
-    /// The connections list just opened: offer the clipboard if it's a
-    /// database URI that isn't one of your connections already.
-    pub fn offer_clipboard(&mut self, text: Option<String>, app: &App) {
-        let uri = text.map(|t| t.trim().to_string()).filter(|t| uri::is_uri(t)).filter(|t| {
-            let have = |c: &crate::settings::Connection| app.settings.connections.iter().any(|h| uri::same_target(h, c));
-            !uri::from_uri(t).is_some_and(|c| have(&c))
-        });
-        self.explorer.set_clipboard(uri);
     }
 
     /// Centre the form over the editor.
@@ -95,7 +82,7 @@ impl Workspace {
                     Ok(()) => {
                         app.nvim.echo(&format!("saved '{name}' to connections.lua"), "Normal");
                         self.form = None;
-                        self.set_focus(Focus::Explorer);
+                        self.set_focus(Focus::Editor);
                     }
                     Err(e) => app.nvim.echo(&format!("squeal: {e}"), "ErrorMsg"),
                 }

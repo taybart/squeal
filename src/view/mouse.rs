@@ -16,6 +16,16 @@ impl NvimView {
     }
 
     pub(super) fn on_mouse_down(&mut self, ev: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.ws.launcher.is_some() {
+            if let Some((col, row)) = self.cell_at(ev.position) {
+                if let crate::workspace::Action::Feed(keys) = self.ws.launcher_click(col, row, &mut self.app) {
+                    self.nvim.input(&keys);
+                }
+                self.report_focus();
+            }
+            cx.notify();
+            return;
+        }
         if self.ws.form.is_some() {
             // Modal: clicks go to the form (or its open field).
             if let Some((col, row)) = self.cell_at(ev.position) {
@@ -116,6 +126,20 @@ impl NvimView {
     pub(super) fn on_scroll(&mut self, ev: &ScrollWheelEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.metrics else { return };
         if self.ws.form.is_some() {
+            return;
+        }
+        if self.ws.launcher.is_some() {
+            let lines = match ev.delta {
+                ScrollDelta::Pixels(p) => f32::from(p.y) / f32::from(m.cell_h),
+                ScrollDelta::Lines(l) => l.y,
+            };
+            self.scroll_acc += lines;
+            let whole = self.scroll_acc.trunc();
+            self.scroll_acc -= whole;
+            if whole != 0.0 {
+                self.ws.launcher_scroll(-(whole as isize));
+                cx.notify();
+            }
             return;
         }
         // Positive is wheel up / left: show earlier rows / columns.

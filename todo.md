@@ -40,9 +40,9 @@
 - [ ] put status in title bar or in a new bottom most bar 
 - [ ] tabs (one per script or table)
 - [ ] a row inspector panel
-- [ ] organize connections into folders
+- [x] organize connections into folders (nested tables; launcher folder column, menu submenus, form folder row)
 - [ ] checkbox to toggle between uri and connection by parts (username, database, host, port, etc)
-- [ ] instead of starting on neovim with connection as a sidebar. fuzzy search connections with conn info aside from the name in the results. hitting `:` would start how we currently start (the user is likely trying to edit a file or the settings)
+- [x] instead of starting on neovim with connection as a sidebar. fuzzy search connections with conn info aside from the name in the results. hitting `:` would start how we currently start (the user is likely trying to edit a file or the settings)
 - [ ] maybe allow panels to be their own windows
 - [x] allow temp hiding of panels that aren't useful all the time like schema panel (⌘B explorer, ⌘J results)
 

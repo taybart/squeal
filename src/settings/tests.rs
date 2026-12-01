@@ -107,7 +107,7 @@ fn connections_lua_merges_and_settings_wins() {
         }
         vec![map(kv)]
     };
-    let squeal = map(vec![("mine", conn("/a.db")), ("both", conn("/squeal.db")), ("bad", map(vec![]))]);
+    let squeal = map(vec![("mine", conn("/a.db")), ("both", conn("/squeal.db")), ("bad", map(vec![("path", "/b.db".into())]))]);
     let settings = map(vec![("connections", map(vec![("both", conn("/settings.db"))]))]);
     let Loaded::Ok(s) = parse(&payload(Some(settings), squeal.clone())) else { panic!() };
     let got: Vec<(&str, Source, Option<&str>)> =
@@ -119,6 +119,27 @@ fn connections_lua_merges_and_settings_wins() {
     let Loaded::Ok(s) = parse(&payload(None, squeal)) else { panic!() };
     assert_eq!(s.connections.len(), 2);
     assert!(matches!(parse(&[map(vec![("path", "/x".into()), ("missing", true.into())])]), Loaded::Missing(_)));
+}
+
+#[test]
+fn connections_nest_in_folders() {
+    let conn = |path: &str| map(vec![("type", "sqlite".into()), ("path", path.into())]);
+    let tree = map(vec![
+        ("work", map(vec![("prod", map(vec![("api prod", conn("/p.db"))])), ("api dev", conn("/d.db"))])),
+        ("loose", conn("/l.db")),
+        ("empty", map(vec![])),
+        // Same name in another folder: the first one wins, with a warning.
+        ("home", map(vec![("api dev", conn("/other.db"))])),
+        // A secret marker is a value, not a folder.
+        ("pw", map(vec![("password", map(vec![("__op", "op://v/i/f".into())]))])),
+    ]);
+    let payload = vec![map(vec![("path", "/x/settings.lua".into()), ("settings", map(vec![("connections", tree)]))])];
+    let Loaded::Ok(s) = parse(&payload) else { panic!() };
+    let got: Vec<(&str, String)> = s.connections.iter().map(|c| (c.name.as_str(), c.folder.join("/"))).collect();
+    assert_eq!(got, [("api dev", "work".into()), ("api prod", "work/prod".into()), ("loose", String::new())]);
+    assert_eq!(s.connection("api dev").unwrap().path.as_deref(), Some("/d.db"));
+    assert!(s.warnings.iter().any(|w| w.contains("two folders (work and home)")), "{:?}", s.warnings);
+    assert!(s.warnings.iter().any(|w| w.contains("'pw': missing type")), "{:?}", s.warnings);
 }
 
 #[test]

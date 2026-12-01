@@ -6,8 +6,6 @@ use super::Live;
 use crate::app;
 use crate::form::{Row, TestState};
 use crate::grid::Frame;
-use crate::panes::explorer::Level;
-use crate::panes::Focus;
 use crate::settings::{self, Loaded, Source};
 use crate::workspace::Workspace;
 use std::sync::mpsc;
@@ -77,10 +75,10 @@ fn form_tests_saves_edits_and_deletes() {
         assert!(!ws.field_open());
     };
 
-    // `a` in the connections list opens a new form.
-    assert_eq!(ws.focus, Focus::Explorer);
-    ws.pane_key("a", &mut app);
-    assert!(ws.form.is_some());
+    // ⌘N in the launcher (open at startup) opens a new form.
+    assert!(ws.launcher.is_some());
+    ws.launcher_key("<D-n>", &mut app);
+    assert!(ws.launcher.is_none() && ws.form.is_some());
     // The name clashes with settings.lua's.
     fill(&mut ws, &mut app, Row::Name, "pg dev");
     assert!(ws.form.as_ref().unwrap().problems()[0].text.contains("settings.lua already has"));
@@ -111,11 +109,11 @@ fn form_tests_saves_edits_and_deletes() {
     assert_eq!(app.settings.connection("lite2").unwrap().source, Source::Squeal);
     app.on_db(db()); // tables
     ws.sync(&mut app);
-    assert_eq!(ws.explorer.level(), Level::Tables);
+    assert_eq!(ws.explorer.conn.as_deref(), Some("lite2"));
 
     // Edit it: the form opens filled in; renaming replaces the entry.
-    ws.show_connections();
-    ws.pane_key("e", &mut app);
+    ws.open_launcher(&app);
+    ws.launcher_key("<C-e>", &mut app);
     assert_eq!(ws.form.as_ref().map(|f| f.name.as_str()), Some("lite2"));
     fill(&mut ws, &mut app, Row::Name, "lite3");
     ws.form_key("<D-CR>", &mut app);
@@ -129,11 +127,9 @@ fn form_tests_saves_edits_and_deletes() {
 
     // Delete it (dd, y): gone from connections.lua, and no longer active.
     ws.sync(&mut app);
-    ws.show_connections();
-    ws.pane_key("g", &mut app);
-    ws.pane_key("g", &mut app);
-    for k in ["d", "d", "y"] {
-        ws.pane_key(k, &mut app);
+    ws.open_launcher(&app);
+    for k in ["<C-x>", "y"] {
+        ws.launcher_key(k, &mut app);
     }
     app.on_settings(settings_loaded());
     assert!(app.settings.connection("lite3").is_none());
@@ -165,7 +161,7 @@ fn clicking_from_field_to_field() {
     }
     let mut ws = Workspace::new();
     ws.compute(120, 40);
-    ws.open_new_form(&app);
+    ws.open_new_form(&app, &[]);
     let field_text = |f: &Frame| {
         f.field.as_ref().map(|g| g.rows[0].cells.iter().map(|c| c.text.as_str()).collect::<String>()).unwrap_or_default()
     };

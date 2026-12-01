@@ -92,98 +92,17 @@ fn filter_and_keep_selection() {
 fn empty_and_clicks() {
     let mut v = ExplorerView::default();
     v.layout(5);
-    // No connections: the only row is `+ new connection`.
-    assert_eq!(v.key("<CR>"), Outcome::NewConnection);
+    // No connection: h and - open the launcher.
+    assert_eq!(v.key("h"), Outcome::ShowConnections);
+    assert_eq!(v.key("-"), Outcome::ShowConnections);
     let mut v = view();
+    // h on a collapsed table too; on an expanded one it collapses.
+    assert_eq!(v.key("h"), Outcome::ShowConnections);
+    v.key("l");
+    assert_eq!(v.key("h"), Outcome::Handled);
     assert_eq!(v.click(1, 5), None); // first click selects
     assert_eq!(v.click(1, 5), Some(Outcome::Select(t(Some("public"), "orders"))));
     assert_eq!(v.click(9, 5), None);
     // The arrow column toggles.
     assert_eq!(v.click(0, 1), Some(Outcome::Expand(t(Some("public"), "users"))));
-}
-
-fn conns() -> Vec<ConnEntry> {
-    let e = |name: &str, label: Option<&str>, source| ConnEntry {
-        name: name.into(),
-        label: label.map(Into::into),
-        color: None,
-        summary: "sqlite · /x.db".into(),
-        source,
-    };
-    use crate::settings::Source::*;
-    vec![e("a", None, Settings), e("b", Some("PROD"), Squeal), e("c", None, Settings)]
-}
-
-#[test]
-fn connections_level_connect_new_edit_and_back() {
-    let mut v = ExplorerView::default();
-    v.layout(8);
-    // Startup: cursor on the default connection, nothing connected.
-    v.set_connections(conns(), Some("b"));
-    assert_eq!(v.level(), Level::Connections);
-    assert_eq!(v.key("<CR>"), Outcome::Connect("b".into()));
-    assert_eq!(v.key("e"), Outcome::EditConnection("b".into()));
-    // dd on a connections.lua entry asks first; settings.lua ones are yours.
-    assert!(matches!(v.key("d"), Outcome::Handled));
-    assert!(matches!(v.key("d"), Outcome::Handled));
-    assert_eq!(v.key("n"), Outcome::Notify("not deleted".into()));
-    v.key("d");
-    v.key("d");
-    assert_eq!(v.key("y"), Outcome::DeleteConnection("b".into()));
-    v.key("k");
-    v.key("d");
-    assert!(matches!(v.key("d"), Outcome::Notify(m) if m.contains("settings.lua")));
-    v.key("j");
-    v.key("G");
-    assert_eq!(v.key("l"), Outcome::NewConnection);
-    assert_eq!(v.key(":"), Outcome::Ignored); // to nvim's cmdline
-    // Tables arrived for "b": its tables show.
-    v.set_tables(Some("b".into()), vec![t(None, "users")]);
-    assert_eq!(v.level(), Level::Tables);
-    // h on a collapsed table goes back up, onto the active connection;
-    // <CR> there goes back down without reconnecting.
-    v.key("h");
-    assert_eq!(v.level(), Level::Connections);
-    assert_eq!(v.conn_cursor, 1);
-    assert_eq!(v.key("<CR>"), Outcome::Handled);
-    assert_eq!(v.level(), Level::Tables);
-    v.key("-");
-    assert_eq!(v.level(), Level::Connections);
-    // Reloaded settings keep the cursor on the same connection.
-    v.key("k");
-    v.set_connections(conns().into_iter().rev().collect(), Some("b"));
-    assert_eq!(v.connections[v.conn_cursor].name, "a");
-    // Clicks: select, then open.
-    assert_eq!(v.click(0, 3), None);
-    assert_eq!(v.click(0, 3), Some(Outcome::Connect("c".into())));
-}
-
-#[test]
-fn clipboard_uri_row_and_unsaved_connections() {
-    let mut v = ExplorerView::default();
-    v.layout(8);
-    let mut list = conns();
-    list.push(ConnEntry { name: "h/d".into(), label: None, color: None, summary: String::new(), source: crate::settings::Source::Temp });
-    v.set_connections(list, Some("b"));
-    assert_eq!(v.conn_cursor, 1);
-    // The row goes on top; the cursor stays on b.
-    v.set_clipboard(Some("postgres://u@h/x".into()));
-    assert_eq!((v.conn_cursor, v.key("e")), (2, Outcome::EditConnection("b".into())));
-    v.key("g");
-    v.key("g");
-    assert_eq!(v.key("<CR>"), Outcome::Connect("postgres://u@h/x".into()));
-    assert!(v.clip_uri.is_none(), "used once");
-    // dd on an unsaved connection forgets it without asking.
-    v.key("G");
-    v.key("k");
-    v.key("d");
-    assert_eq!(v.key("d"), Outcome::DeleteConnection("h/d".into()));
-    // dd on the clipboard row just hides it.
-    v.set_clipboard(Some("sqlite:///tmp/a.db".into()));
-    v.key("g");
-    v.key("g");
-    v.key("d");
-    assert_eq!(v.key("d"), Outcome::Handled);
-    assert!(v.clip_uri.is_none());
-    assert_eq!(v.key("<CR>"), Outcome::Connect("a".into()));
 }

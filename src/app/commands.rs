@@ -100,6 +100,7 @@ impl App {
                 None => nvim.echo("squeal: usage :Squeal new <name>", "ErrorMsg"),
             },
             // Names may contain spaces ('harmony local'), so join the args.
+            "connect" if cmd.args.iter().all(|a| a.trim().is_empty()) => self.launcher_request = true,
             "connect" => self.connect(&cmd.args.join(" ")),
             // Internal: the 1Password picker's answers (app/onepassword.rs).
             "op_item" | "op_field" => {

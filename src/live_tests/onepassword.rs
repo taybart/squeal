@@ -53,7 +53,7 @@ esac
     let mut ws = Workspace::new();
     ws.sync(&mut app);
     ws.compute(120, 40);
-    ws.open_new_form(&app);
+    ws.open_new_form(&app, &[]);
 
     ws.form_key("<D-o>", &mut app);
     assert!(ws.form.as_ref().unwrap().picking, "the form steps aside");

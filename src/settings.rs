@@ -28,6 +28,9 @@
 //!                                                 -- squeal.op(ref, 'my.1password.com'): from that account
 //!                                                 -- or squeal.keychain('service'): the macOS Keychain
 //!     },
+//!     work = {                              -- a folder: a table without `type` (nests)
+//!       ['api dev'] = { type = 'postgres', url = 'postgres://me@localhost/api' },
+//!     },
 //!   },
 //! }
 //! ```
@@ -58,6 +61,7 @@ return {
   connections = {
     -- ['local'] = { type = 'sqlite', path = '~/data/app.db' },
     -- ['pg dev'] = { type = 'postgres', url = 'postgres://me@localhost/dev', label = 'DEV', color = 'ok' },
+    -- work = { ['api'] = { type = 'postgres', url = 'postgres://me@db/api' } }, -- a folder
   },
 }
 "#;
@@ -144,6 +148,9 @@ pub struct Connection {
     /// `production = true`: statements that change data, and grid saves,
     /// ask for confirmation first.
     pub production: bool,
+    /// The folders it's nested in (`connections = { work = { prod = { … } } }`
+    /// is `["work", "prod"]`); empty at the top level.
+    pub folder: Vec<String>,
 }
 
 impl Connection {
@@ -313,6 +320,7 @@ fn parse_connection(name: &str, m: &[(Value, Value)]) -> Result<Connection, Stri
         color: get_str(m, "color"),
         secrets,
         production: get(m, "production").and_then(Value::as_bool).unwrap_or(false),
+        folder: Vec::new(),
     };
     let has = |f: &str, v: &Option<String>| v.is_some() || c.secrets.iter().any(|s| s.field == f);
     match c.kind {
@@ -322,6 +330,45 @@ fn parse_connection(name: &str, m: &[(Value, Value)]) -> Result<Connection, Stri
         }
         _ => Ok(c),
     }
+}
+
+/// A folder in a `connections` table: no `type`, and every value is a table
+/// (a connection or another folder). An empty table is an empty folder.
+fn is_folder(m: &[(Value, Value)]) -> bool {
+    get(m, "type").is_none() && m.iter().all(|(_, v)| matches!(v, Value::Map(_)) && secrets::marker(v).is_none())
+}
+
+/// Every connection in a `connections` table, folders included, in the
+/// order found; each knows its folder path. Problems go to `warnings`
+/// (prefixed with `file` when it's connections.lua).
+fn walk(m: &[(Value, Value)], folder: &mut Vec<String>, out: &mut Vec<Connection>, warnings: &mut Vec<String>, file: &str) {
+    for (k, v) in m {
+        let Some(name) = k.as_str() else { continue };
+        let entry = as_map(v);
+        if matches!(v, Value::Map(_) | Value::Array(_)) && is_folder(entry) {
+            folder.push(name.to_string());
+            walk(entry, folder, out, warnings, file);
+            folder.pop();
+            continue;
+        }
+        match parse_connection(name, entry) {
+            Ok(c) => match out.iter().find(|o| o.name == name) {
+                // Names are how connections are picked (default_connection,
+                // :Squeal connect, scratch pads), so they stay unique.
+                Some(first) => warnings.push(format!(
+                    "{file}'{name}' is in two folders ({} and {}); using the first",
+                    folder_label(&first.folder),
+                    folder_label(folder)
+                )),
+                None => out.push(Connection { folder: folder.clone(), ..c }),
+            },
+            Err(e) => warnings.push(format!("{file}{e}")),
+        }
+    }
+}
+
+fn folder_label(f: &[String]) -> String {
+    if f.is_empty() { "the top level".into() } else { f.join("/") }
 }
 
 /// `font` from settings.lua. Either part may be missing; the rest comes
@@ -426,28 +473,20 @@ pub fn parse(params: &[Value]) -> Loaded {
         }
     }
     if let Some(conns) = get(root, "connections") {
-        for (k, v) in as_map(conns) {
-            let Some(name) = k.as_str() else { continue };
-            match parse_connection(name, as_map(v)) {
-                Ok(c) => s.connections.push(c),
-                Err(e) => s.warnings.push(e),
-            }
-        }
+        walk(as_map(conns), &mut Vec::new(), &mut s.connections, &mut s.warnings, "");
     }
     if let Some(e) = get_str(m, "connections_error") {
         s.warnings.push(format!("connections.lua: {e}"));
         s.connections_broken = true;
     }
-    for (k, v) in squeal_conns.map(as_map).unwrap_or(&[]) {
-        let Some(name) = k.as_str() else { continue };
-        if s.connection(name).is_some() {
-            s.warnings.push(format!("'{name}' is in both settings.lua and connections.lua; using settings.lua"));
+    let mut squeal = Vec::new();
+    walk(squeal_conns.map(as_map).unwrap_or(&[]), &mut Vec::new(), &mut squeal, &mut s.warnings, "connections.lua: ");
+    for c in squeal {
+        if s.connection(&c.name).is_some() {
+            s.warnings.push(format!("'{}' is in both settings.lua and connections.lua; using settings.lua", c.name));
             continue;
         }
-        match parse_connection(name, as_map(v)) {
-            Ok(c) => s.connections.push(Connection { source: Source::Squeal, ..c }),
-            Err(e) => s.warnings.push(format!("connections.lua: {e}")),
-        }
+        s.connections.push(Connection { source: Source::Squeal, ..c });
     }
     s.connections.sort_by(|a, b| a.name.cmp(&b.name));
     if let Some(d) = &s.default_connection {

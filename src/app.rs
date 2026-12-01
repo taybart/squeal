@@ -38,6 +38,8 @@ pub struct App {
     pub results_seq: u64,
     /// A pane the last command asked to focus (`:Squeal explorer`).
     pub focus_request: Option<Focus>,
+    /// Open the connection launcher (startup, `:Squeal connect` with no name).
+    pub launcher_request: bool,
     /// A pane to show/hide without focusing it (`:Squeal explorer toggle`).
     pub toggle_request: Option<Focus>,
     /// `:Squeal save` from the editor; the grid builds the edits.
@@ -96,6 +98,7 @@ impl App {
             results: None,
             results_seq: 0,
             focus_request: None,
+            launcher_request: false,
             toggle_request: None,
             save_request: None,
             copy_request: None,
@@ -125,6 +128,7 @@ impl App {
             settings_loaded: false,
             system_dark: true,
             log_path: None,
+
             // Tests never touch your real config dir, even if one forgets to set this.
             settings_path: if cfg!(test) {
                 std::env::temp_dir().join(format!("squeal-test-{}", std::process::id())).join("settings.lua")
@@ -173,7 +177,7 @@ impl App {
                     self.nvim.echo(&format!("settings reloaded ({} connections)", names.len()), "Normal");
                 }
                 // Keep the active connection if it still exists. squeal never
-                // connects on its own: at startup the explorer shows the
+                // connects on its own: at startup the launcher shows the
                 // connections with `default_connection` under the cursor.
                 let keep = self.active.as_ref().is_some_and(|a| s.connection(a).is_some());
                 let first = !self.settings_loaded;
@@ -183,7 +187,7 @@ impl App {
                 self.setup_scratch();
                 self.apply_look();
                 if first {
-                    self.focus_request = Some(Focus::Explorer);
+                    self.launcher_request = true;
                 }
                 if !keep && self.active.is_some() {
                     self.active = None;
@@ -197,7 +201,7 @@ impl App {
                 if self.settings_loaded {
                     self.nvim.echo(&format!("settings.lua not found: {path}"), "WarningMsg");
                 } else {
-                    self.focus_request = Some(Focus::Explorer);
+                    self.launcher_request = true;
                 }
                 let mut s = Settings::default();
                 self.merge_temps(&mut s);

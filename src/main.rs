@@ -22,6 +22,7 @@ mod form;
 mod grid;
 mod keys;
 mod latency;
+mod launcher;
 mod layout;
 #[cfg(test)]
 mod live_tests;

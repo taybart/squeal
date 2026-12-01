@@ -69,8 +69,8 @@ pub struct NvimView {
     menu_for: (u64, Option<String>),
     /// Follows macOS light/dark for settings.lua's `background = 'system'`.
     _appearance: Option<gpui::Subscription>,
-    /// The connections list was open last render (the clipboard is read as it opens).
-    chooser_open: bool,
+    /// The launcher was open last render (to read the clipboard once it opens).
+    launcher_open: bool,
     _frames: Task<()>,
 }
 
@@ -170,7 +170,7 @@ impl NvimView {
             border_drag: None,
             menu_for: (0, None),
             _appearance: None,
-            chooser_open: false,
+            launcher_open: false,
             _frames: frames,
         }
     }
@@ -203,6 +203,15 @@ impl NvimView {
                 self.field_key(&input, cx);
             } else {
                 self.ws.form_key(&input, &mut self.app);
+            }
+            self.report_focus();
+            cx.notify();
+            return;
+        }
+        // The launcher is modal too: typing filters, `:` goes on to nvim.
+        if self.ws.launcher.is_some() {
+            if let Action::Feed(keys) = self.ws.launcher_key(&input, &mut self.app) {
+                self.nvim.input(&keys);
             }
             self.report_focus();
             cx.notify();
@@ -281,6 +290,10 @@ impl NvimView {
     /// Run a menu action, then optionally move focus, and redraw.
     fn menu_then(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self), focus: Option<Focus>) {
         f(self);
+        // Anything else from the menu (or its keys) leaves the launcher.
+        if focus.is_some() || self.ws.form.is_some() {
+            self.ws.launcher = None;
+        }
         if let Some(to) = focus {
             self.ws.set_focus(to);
         }
@@ -388,12 +401,12 @@ impl NvimView {
 
 impl Render for NvimView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let chooser = self.ws.chooser_open();
-        if chooser && !self.chooser_open {
+        let launcher = self.ws.launcher.is_some();
+        if launcher && !self.launcher_open {
             let text = cx.read_from_clipboard().and_then(|c| c.text());
-            self.ws.offer_clipboard(text, &self.app);
+            self.ws.offer_clipboard_to_launcher(text, &self.app);
         }
-        self.chooser_open = chooser;
+        self.launcher_open = launcher;
         // Font: SQUEAL_FONT > settings.lua `font` > 'guifont' > Menlo.
         // nvim 0.12 ships a default guifont, so ours has to win over it.
         let req = match &self.font_env {
@@ -459,6 +472,7 @@ impl Render for NvimView {
         let overlays = self.overlays(&font, metrics, vp, cx);
         let show_cursor = self.ws.focus == Focus::Editor
             && self.ws.form.is_none()
+            && self.ws.launcher.is_none()
             && !self.frame.as_ref().is_some_and(|f| overlay::cmdline_active(f));
         let panes = match &self.frame {
             Some(f) => self.ws.elements(&font, metrics, PAD, theme::Theme::from_frame(f)),
@@ -478,13 +492,13 @@ impl Render for NvimView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|v, _: &menu::OpenSettings, _, cx| v.menu_then(cx, |v| v.app.open_settings(), Some(Focus::Editor))))
-            .on_action(cx.listener(|v, _: &menu::NewConnection, _, cx| v.menu_then(cx, |v| v.ws.open_new_form(&v.app), None)))
+            .on_action(cx.listener(|v, _: &menu::NewConnection, _, cx| v.menu_then(cx, |v| v.ws.open_new_form(&v.app, &[]), None)))
             .on_action(cx.listener(|v, _: &menu::EditConnection, _, cx| {
                 v.menu_then(cx, |v| if let Some(a) = v.app.active.clone() { v.ws.open_edit_form(&v.app, &a) }, None)
             }))
             .on_action(cx.listener(|v, _: &menu::ReloadSettings, _, cx| v.menu_then(cx, |v| settings::reload(&v.nvim), None)))
-            .on_action(cx.listener(|v, _: &menu::ShowConnections, _, cx| v.menu_then(cx, |v| v.ws.show_connections(), None)))
-            .on_action(cx.listener(|v, a: &menu::Connect, _, cx| v.menu_then(cx, |v| v.app.connect(&a.name), None)))
+            .on_action(cx.listener(|v, _: &menu::ShowConnections, _, cx| v.menu_then(cx, |v| v.ws.toggle_launcher(&v.app), None)))
+            .on_action(cx.listener(|v, a: &menu::Connect, _, cx| v.menu_then(cx, |v| v.app.connect(&a.name), Some(Focus::Editor))))
             .on_action(cx.listener(|v, _: &menu::Quit, _, cx| {
                 v.lat.borrow().report("final");
                 cx.quit();

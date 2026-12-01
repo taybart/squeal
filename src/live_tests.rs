@@ -393,10 +393,12 @@ fn run_and_select_end_to_end() {
     app.on_db(tables);
 
     let mut ws = crate::workspace::Workspace::new();
-    // Startup focuses the connections; go to the editor like a user would.
+    // Startup opens the launcher; <Esc> goes to the editor.
     ws.sync(&mut app);
-    assert_eq!(ws.focus, crate::panes::Focus::Explorer);
-    ws.set_focus(crate::panes::Focus::Editor);
+    assert!(ws.launcher.is_some());
+    assert!(matches!(ws.launcher_key("<Esc>", &mut app), crate::workspace::Action::None));
+    assert!(ws.launcher.is_none());
+    assert_eq!(ws.focus, crate::panes::Focus::Editor);
     let run = |app: &mut app::App, keys: &str| {
         nv.nvim.input(keys);
         let cmd = nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| {
@@ -421,6 +423,17 @@ fn run_and_select_end_to_end() {
     run(&mut app, ":Squeal select things<CR>");
     app.on_db(drx.recv_timeout(Duration::from_secs(10)).unwrap());
     assert_eq!(app.results.as_ref().unwrap().sql, "select * from \"things\" limit 1000");
+
+    // :Squeal connect with no name opens the launcher; `:` there goes on to
+    // nvim's cmdline.
+    run(&mut app, ":Squeal connect<CR>");
+    ws.sync(&mut app);
+    assert!(ws.launcher.is_some());
+    let crate::workspace::Action::Feed(keys) = ws.launcher_key(":", &mut app) else { panic!("`:` should feed nvim") };
+    assert!(ws.launcher.is_none());
+    nv.nvim.input(&keys);
+    nv.wait("cmdline from the launcher", |f| !f.ext.cmdlines.is_empty());
+    nv.nvim.input("<Esc>");
 
     // :Squeal explorer focuses the explorer, which has the tables.
     run(&mut app, ":Squeal explorer<CR>");

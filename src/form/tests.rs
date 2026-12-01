@@ -133,6 +133,8 @@ fn keys_and_clicks() {
     let mut f = form();
     assert_eq!(f.row, Row::Name);
     f.key("j");
+    assert_eq!(f.row, Row::Folder);
+    f.key("j");
     f.key("j");
     assert_eq!(f.row, Row::Ssh);
     f.key("j");

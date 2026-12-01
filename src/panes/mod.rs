@@ -41,14 +41,8 @@ pub enum Outcome {
     /// (empty id: read-only view).
     EditInNvim { id: String, text: String, filetype: String },
     Save { table: TableRef, edits: Vec<Edit> },
-    /// Make this connection active (explorer, menu).
-    Connect(String),
-    /// Add a connection.
-    NewConnection,
-    /// Edit a connection (the form, or settings.lua for those).
-    EditConnection(String),
-    /// Remove a connection from connections.lua (already confirmed).
-    DeleteConnection(String),
+    /// Open the connection launcher.
+    ShowConnections,
     /// Edit in a one-line nvim field drawn over the cell; it comes back
     /// through `ResultsView::field_done` with the same `id`.
     OpenField { id: String, text: String, width: usize, start: &'static str },
@@ -81,6 +75,7 @@ pub struct TextStyle {
     pub bold: bool,
     pub italic: bool,
     pub strike: bool,
+    pub underline: bool,
 }
 
 impl TextStyle {
@@ -112,7 +107,7 @@ impl Painter<'_> {
             font: self.font.font(st.bold, st.italic),
             color: hsla(st.fg),
             background_color: None,
-            underline: None,
+            underline: st.underline.then(|| gpui::UnderlineStyle { thickness: px(1.0), color: Some(hsla(st.fg)), wavy: false }),
             strikethrough: st.strike.then(|| gpui::StrikethroughStyle { thickness: px(1.0), color: Some(hsla(st.fg)) }),
         };
         let line = window.text_system().shape_line(s.to_string().into(), self.m.font_size, &[run], Some(self.m.cell_w));

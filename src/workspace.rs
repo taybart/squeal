@@ -7,10 +7,11 @@
 //! nvim's cmdline.
 
 mod form;
+mod launcher;
 
 use crate::app::{App, SaveRequest};
 use crate::layout::{Border, Layout, Rect, Splits};
-use crate::panes::explorer::{ConnEntry, ExplorerView};
+use crate::panes::explorer::ExplorerView;
 use crate::panes::results::ResultsView;
 use crate::panes::{Badge, Focus, Outcome, Painter};
 use std::collections::HashMap;
@@ -53,6 +54,8 @@ pub struct Workspace {
     field_commit: bool,
     /// The connection form, when open (modal: it gets the keys).
     pub form: Option<crate::form::ConnForm>,
+    /// The connection launcher, when open (modal too).
+    pub launcher: Option<crate::launcher::Launcher>,
 }
 
 impl Workspace {
@@ -75,6 +78,7 @@ impl Workspace {
             badges: HashMap::new(),
             field_commit: false,
             form: None,
+            launcher: None,
         }
     }
 
@@ -86,10 +90,14 @@ impl Workspace {
             .iter()
             .filter_map(|c| Some((c.name.clone(), (c.label.clone()?, c.color.clone()))))
             .collect();
-        if app.settings_seq != self.settings_seq {
+        let settings_changed = app.settings_seq != self.settings_seq;
+        if settings_changed {
             self.settings_seq = app.settings_seq;
-            let conns = app.settings.connections.iter().map(ConnEntry::from).collect();
-            self.explorer.set_connections(conns, app.settings.default_connection.as_deref());
+        }
+        if std::mem::take(&mut app.launcher_request) && self.form.is_none() {
+            self.open_launcher(app);
+        } else {
+            self.sync_launcher(app, settings_changed);
         }
         if let Some(name) = app.form_request.take() {
             self.open_edit_form(app, &name);
@@ -249,12 +257,6 @@ impl Workspace {
         Some((rect.col + x, rect.row + y, w.min(rect.cols.saturating_sub(x))))
     }
 
-    /// The explorer's connections level, focused (menu: Show Connections).
-    pub fn show_connections(&mut self) {
-        self.explorer.show_connections();
-        self.set_focus(Focus::Explorer);
-    }
-
     /// `Some(gained)` when the editor's focus changed since last asked.
     pub fn take_editor_focus_change(&mut self) -> Option<bool> {
         let now = self.focus == Focus::Editor;
@@ -279,6 +281,7 @@ impl Workspace {
         }
         self.layout = l;
         self.place_form();
+        self.place_launcher();
         l
     }
 
@@ -321,12 +324,9 @@ impl Workspace {
                 app.edit_cell_in_nvim(&id, &text, &filetype, &title);
                 self.set_focus(Focus::Editor);
             }
-            Outcome::Connect(name) => app.connect(&name),
-            Outcome::NewConnection => self.open_new_form(app),
-            Outcome::EditConnection(name) => self.open_edit_form(app, &name),
-            Outcome::DeleteConnection(name) => {
-                if let Err(e) = app.delete_connection(&name) {
-                    app.nvim.echo(&format!("squeal: {e}"), "ErrorMsg");
+            Outcome::ShowConnections => {
+                if self.form.is_none() {
+                    self.open_launcher(app);
                 }
             }
             Outcome::OpenField { id, text, width, start } => app.open_field(&id, &text, width, start),

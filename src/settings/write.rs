@@ -1,6 +1,7 @@
 //! Writing connections.lua. squeal owns that file: it's rewritten whole
 //! from the loaded connections whenever the form saves or deletes one, so
 //! comments and functions in it don't survive (settings.lua is never written).
+//! Folders are nested tables: `work = { ['api'] = { type = … } }`.
 
 use super::{Connection, DbKind};
 
@@ -61,17 +62,48 @@ fn entry(c: &Connection) -> String {
     if c.production {
         parts.push("production = true".into());
     }
-    format!("  [{}] = {{ {} }},\n", lua_str(&c.name), parts.join(", "))
+    format!("[{}] = {{ {} }},\n", lua_str(&c.name), parts.join(", "))
 }
 
-/// The whole file for these connections, sorted by name.
+/// A folder and a connection with the same name in the same place would be
+/// the same Lua key, so one would be lost: say which, if any.
+pub fn folder_clash(conns: &[Connection]) -> Option<String> {
+    conns.iter().find_map(|c| {
+        let mut at = c.folder.clone();
+        at.push(c.name.clone());
+        conns
+            .iter()
+            .any(|o| o.folder.len() > c.folder.len() && o.folder.starts_with(&at))
+            .then(|| format!("'{}' would be both a connection and a folder in the same place", c.name))
+    })
+}
+
+/// The connections directly in folder `at`, then each subfolder's, by name.
+fn level(conns: &[&Connection], at: &[String], out: &mut String) {
+    let indent = "  ".repeat(at.len() + 1);
+    for c in conns.iter().filter(|c| c.folder == at) {
+        out.push_str(&indent);
+        out.push_str(&entry(c));
+    }
+    let mut subs: Vec<&String> =
+        conns.iter().filter(|c| c.folder.len() > at.len() && c.folder.starts_with(at)).map(|c| &c.folder[at.len()]).collect();
+    subs.sort();
+    subs.dedup();
+    for s in subs {
+        out.push_str(&format!("{indent}[{}] = {{\n", lua_str(s)));
+        let mut inner = at.to_vec();
+        inner.push(s.clone());
+        level(conns, &inner, out);
+        out.push_str(&format!("{indent}}},\n"));
+    }
+}
+
+/// The whole file for these connections, sorted by name within each folder.
 pub fn connections_lua(conns: &[Connection]) -> String {
     let mut sorted: Vec<&Connection> = conns.iter().collect();
     sorted.sort_by(|a, b| a.name.cmp(&b.name));
     let mut out = format!("{HEADER}return {{\n");
-    for c in sorted {
-        out.push_str(&entry(c));
-    }
+    level(&sorted, &[], &mut out);
     out.push_str("}\n");
     out
 }
@@ -109,6 +141,30 @@ mod tests {
         assert!(connections_lua(&[kc]).contains("password = squeal.keychain('squeal: kc')"));
         assert!(text.starts_with("-- Connections saved by squeal"));
         assert_eq!(lua_str("a\\b\nc"), "'a\\\\b\\nc'");
+    }
+
+    #[test]
+    fn writes_folders_nested() {
+        let c = |name: &str, folder: &[&str]| Connection {
+            source: Source::Squeal,
+            path: Some(format!("/{name}.db")),
+            folder: folder.iter().map(|s| s.to_string()).collect(),
+            ..crate::db::driver_tests::conn(name, DbKind::Sqlite)
+        };
+        let text = connections_lua(&[c("b", &["work", "prod"]), c("top", &[]), c("a", &["work"])]);
+        let body = text.split_once("return {\n").unwrap().1;
+        assert_eq!(
+            body,
+            "  ['top'] = { type = 'sqlite', path = '/top.db' },\n  \
+               ['work'] = {\n    \
+                 ['a'] = { type = 'sqlite', path = '/a.db' },\n    \
+                 ['prod'] = {\n      \
+                   ['b'] = { type = 'sqlite', path = '/b.db' },\n    \
+                 },\n  \
+               },\n}\n"
+        );
+        assert_eq!(folder_clash(&[c("work", &[]), c("a", &["work"])]).as_deref(), Some("'work' would be both a connection and a folder in the same place"));
+        assert_eq!(folder_clash(&[c("work", &["x"]), c("a", &["work"])]), None);
     }
 
     #[test]

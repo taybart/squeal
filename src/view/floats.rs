@@ -10,6 +10,28 @@ impl NvimView {
     /// (the form, the open field), each if there is one. The field goes on top.
     pub(super) fn floats(&self, font: &ResolvedFont, metrics: CellMetrics) -> (Option<AnyElement>, Option<AnyElement>) {
         // The connection form: the window dimmed, the form over the editor.
+        // Or the launcher, the same way.
+        let launcher = match (&self.ws.launcher, &self.frame) {
+            (Some(l), Some(fr)) => {
+                let (l, font, t) = (l.clone(), font.clone(), theme::Theme::from_frame(fr));
+                Some(
+                    div().absolute().left(px(0.0)).top(px(0.0)).size_full().child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, cx| {
+                                window.paint_quad(gpui::fill(bounds, gpui::black().opacity(0.45)));
+                                let (x, y, _, _) = l.rect;
+                                let origin = bounds.origin
+                                    + gpui::point(px(PAD) + metrics.cell_w * x as f32, px(PAD) + metrics.cell_h * y as f32);
+                                l.paint(&panes::Painter { font: &font, m: metrics, origin }, window, cx, &t);
+                            },
+                        )
+                        .size_full(),
+                    ),
+                )
+            }
+            _ => None,
+        };
         let form = match (&self.ws.form, &self.frame) {
             // Out of the way of the 1Password picker in nvim.
             (Some(f), Some(fr)) if !f.picking => {
@@ -31,7 +53,8 @@ impl NvimView {
                 )
             }
             _ => None,
-        };
+        }
+        .or(launcher);
 
         // A grid cell open in an nvim field: nvim's window, drawn over the cell.
         let field = match (self.frame.clone(), self.ws.field_rect()) {

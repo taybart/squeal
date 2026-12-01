@@ -131,6 +131,12 @@ Done in Lua instead of the `notify` crate: nvim already has libuv's `fs_event`, 
 
 Each phase comes with unit tests (merging, parsing URIs, sanitising scratch-pad names) and live tests (chooser keys, form save against sqlite and the throwaway postgres).
 
+## Folders and the launcher (2026-12-01)
+- **Folders are nested tables** in `connections` (either file): a table with no `type` whose values are all tables is a folder. Each `Connection` has `folder: Vec<String>`; names stay unique across folders (a second one warns and is dropped). connections.lua is written nested; a folder and a connection with the same name in the same place would be one Lua key, so that save is refused. The form's folder row takes `work/prod`.
+- Folders show in the launcher (a folder column, matched on) and as submenus in the Connection menu.
+- **The launcher** replaces "start focused on the explorer's connections". It's a modal fuzzy finder painted like the form, over the whole window: name (fully fuzzy, matched letters highlighted), badge, folder and summary (these need a nearly whole word: one piece per 3 letters). ↵ connects and closes into the editor; `:` closes into nvim's cmdline; `<Esc>` closes into the editor. It opens at startup, on ⌘P / Show Connections (a toggle) and `:Squeal connect` with no name. The explorer's connections level is gone (below).
+
 ## Decisions
 
 2026-11-30: a native form whose text fields are nvim buffers drawn through multigrid; one scratch pad per connection; squeal never connects at startup, and the chooser opens with `default_connection` preselected; the wizard refuses plain passwords (hand-written ones in settings.lua still work); scratch autosave is an option, off by default.
+2026-12-01: folders are nested tables (not a `folder =` field); the launcher opens at startup and on ⌘P / the menu; `<Esc>` in the launcher closes to the editor. Later the same day: the explorer's connections level was removed, since the launcher covers it. The explorer only shows tables; `-` (or `h` on a collapsed table) opens the launcher, and delete moved there as `<C-x>` (`y` confirms).

@@ -30,18 +30,19 @@ fn grid_edit_save_and_nvim_cell_round_trip() {
         default_connection: Some("lite".into()),
         ..Default::default()
     }));
-    // squeal doesn't connect on its own: the explorer opens on the
-    // connections with the default under the cursor, and <CR> connects.
+    // squeal doesn't connect on its own: the launcher opens on the
+    // connections with the default selected, and <CR> connects.
     assert_eq!(app.active, None);
     let mut ws = Workspace::new();
     ws.sync(&mut app);
-    assert_eq!(ws.focus, Focus::Explorer);
-    assert_eq!(ws.explorer.level(), crate::panes::explorer::Level::Connections);
-    assert!(matches!(ws.pane_key("<CR>", &mut app), Action::None));
+    assert!(ws.launcher.is_some());
+    assert!(matches!(ws.launcher_key("<CR>", &mut app), Action::None));
+    assert!(ws.launcher.is_none());
+    assert_eq!(ws.focus, Focus::Editor);
     assert_eq!(app.active.as_deref(), Some("lite"));
     app.on_db(db()); // tables
     ws.sync(&mut app);
-    assert_eq!(ws.explorer.level(), crate::panes::explorer::Level::Tables);
+    assert_eq!(ws.explorer.conn.as_deref(), Some("lite"));
 
     // A hand-written simple select is editable too (not just :Squeal select).
     nv.set_lines(0, -1, &["select id, name, note from things order by id;"], 1);

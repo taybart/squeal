@@ -1,12 +1,8 @@
-//! Explorer: the connections (`connections.rs`), and under the active one
-//! its tables as a tree that expands into columns and indexes, with vim
-//! motions and a `/` filter. `<CR>` selects from a table, `l`/`h`
-//! expand/collapse, `K` describes it in the grid, `h` on a collapsed table
-//! or `-` goes back up to the connections.
-
-mod connections;
-
-pub use connections::{ConnEntry, Level};
+//! Explorer: the active connection's tables as a tree that expands into
+//! columns and indexes, with vim motions and a `/` filter. `<CR>` selects
+//! from a table, `l`/`h` expand/collapse, `K` describes it in the grid.
+//! Connections are picked in the launcher (`crate::launcher`): `-`, or `h`
+//! on a collapsed table, opens it.
 
 use super::{clip, window_motion, Badge, Focus, Outcome, Painter, TextStyle};
 use crate::db::{ColumnInfo, IndexInfo, TableInfo, TableRef};
@@ -29,15 +25,6 @@ pub struct ExplorerView {
     filtering: bool,
     pending: String,
     body_rows: usize,
-    level: Level,
-    connections: Vec<ConnEntry>,
-    conn_cursor: usize,
-    conn_top: usize,
-    /// `dd` on a connections.lua entry: waiting for `y`.
-    confirm_delete: Option<String>,
-    /// A database URI on the clipboard when the list opened: a
-    /// "connect to …" row above the connections.
-    clip_uri: Option<String>,
 }
 
 /// One line of the tree.
@@ -67,8 +54,6 @@ impl ExplorerView {
         if conn != self.conn {
             self.filter.clear();
             self.expanded.clear();
-            // Connected: show its tables. Disconnected: back to the list.
-            self.level = if conn.is_some() { Level::Tables } else { Level::Connections };
         }
         self.conn = conn;
         self.tables = tables;
@@ -122,7 +107,6 @@ impl ExplorerView {
     pub fn layout(&mut self, rows: usize) {
         self.body_rows = rows.saturating_sub(1).max(1);
         self.clamp();
-        self.clamp_conns();
     }
 
     fn clamp(&mut self) {
@@ -182,9 +166,6 @@ impl ExplorerView {
     }
 
     pub fn key(&mut self, key: &str) -> Outcome {
-        if self.level == Level::Connections {
-            return self.conn_key(key);
-        }
         if self.filtering {
             match key {
                 "<CR>" => self.filtering = false,
@@ -237,12 +218,13 @@ impl ExplorerView {
             }
             (_, "<Esc>") => self.filter.clear(),
             (_, "l" | "<Right>") => return self.expand(),
-            // On a collapsed table (or with nothing to collapse): up to the connections.
+            // On a collapsed table (or with nothing to collapse): the launcher.
             (_, "h" | "<Left>") if self.on_table_row() && !self.selected().is_some_and(|t| self.expanded.contains(t)) => {
-                self.show_connections()
+                return Outcome::ShowConnections
             }
+            (_, "h" | "<Left>") if self.visible().is_empty() => return Outcome::ShowConnections,
             (_, "h" | "<Left>") => self.collapse(),
-            (_, "-") => self.show_connections(),
+            (_, "-") => return Outcome::ShowConnections,
             (_, "<Tab>") => return self.toggle(),
             (_, "<CR>" | "o") => return self.selected().cloned().map_or(Outcome::Handled, Outcome::Select),
             (_, "K" | "d") => return self.selected().cloned().map_or(Outcome::Handled, Outcome::Describe),
@@ -255,9 +237,6 @@ impl ExplorerView {
     /// Click at pane cell (row, col): the arrow toggles a table; a second
     /// click on the same row opens its table.
     pub fn click(&mut self, row: usize, col: usize) -> Option<Outcome> {
-        if self.level == Level::Connections {
-            return self.conn_click(row);
-        }
         if row >= self.body_rows || self.top + row >= self.visible().len() {
             return None;
         }
@@ -270,9 +249,6 @@ impl ExplorerView {
     }
 
     pub fn scroll(&mut self, lines: isize) {
-        if self.level == Level::Connections {
-            return self.conn_scroll(lines);
-        }
         let n = self.visible().len();
         self.top = (self.top as isize + lines).clamp(0, n.saturating_sub(self.body_rows) as isize) as usize;
         self.cursor = self.cursor.clamp(self.top, (self.top + self.body_rows).saturating_sub(1)).min(n.saturating_sub(1));
@@ -290,9 +266,6 @@ impl ExplorerView {
         t: &Theme,
         badge: Option<&Badge>,
     ) {
-        if self.level == Level::Connections {
-            return self.paint_connections(p, window, cx, cols, rows, focused, t);
-        }
         let vis = self.visible();
         let status_row = rows.saturating_sub(1);
         // Column names line up per table.
@@ -353,7 +326,7 @@ impl ExplorerView {
         }
         if vis.is_empty() && status_row > 0 {
             let msg = match (&self.conn, self.tables.is_empty()) {
-                (None, _) => "no connection",
+                (None, _) => "no connection (- or ⌘P)",
                 (Some(_), true) => "no tables",
                 (Some(_), false) => "no match",
             };

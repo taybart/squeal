@@ -116,6 +116,9 @@ impl App {
         let mut list: Vec<Connection> =
             self.settings.connections.iter().filter(|c| c.source == Source::Squeal).cloned().collect();
         change(&mut list);
+        if let Some(e) = settings::write::folder_clash(&list) {
+            return Err(e);
+        }
         let path = self.connections_path();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);

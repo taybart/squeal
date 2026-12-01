@@ -26,6 +26,7 @@ pub(crate) fn conn(name: &str, kind: DbKind) -> Connection {
         color: None,
         secrets: Vec::new(),
         production: false,
+        folder: Vec::new(),
     }
 }
 
