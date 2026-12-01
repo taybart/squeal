@@ -1,6 +1,9 @@
 //! Pane geometry on the window's cell grid: explorer on the left, nvim on
 //! the right with the results grid under it. The two borders can be dragged;
-//! a hand-set size sticks for the session (double-click a border to reset).
+//! a hand-set size is remembered across launches in `layout.json` next to
+//! settings.lua (double-click a border to go back to following the window).
+
+use std::path::{Path, PathBuf};
 
 /// A pane's position and size in cells, relative to the grid origin.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -98,6 +101,27 @@ impl Splits {
             Border::Results => self.results_rows = None,
         }
     }
+
+    /// Sizes saved by `save`; a missing or unreadable file follows the window.
+    pub fn load(path: &Path) -> Splits {
+        let Ok(text) = std::fs::read_to_string(path) else { return Splits::default() };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return Splits::default() };
+        let get = |k: &str| v.get(k).and_then(serde_json::Value::as_u64).map(|n| n as usize);
+        Splits { explorer_cols: get("explorer_cols"), results_rows: get("results_rows") }
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let v = serde_json::json!({ "explorer_cols": self.explorer_cols, "results_rows": self.results_rows });
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, format!("{v}\n"))
+    }
+}
+
+/// Where `Splits` are remembered between launches.
+pub fn state_path() -> PathBuf {
+    crate::commands::squeal_dir().join("layout.json")
 }
 
 impl Layout {
@@ -142,6 +166,19 @@ mod tests {
         s.reset(Border::Explorer);
         s.reset(Border::Results);
         assert_eq!(s, Splits::default());
+    }
+
+    #[test]
+    fn splits_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("squeal-layout-test-{}", std::process::id()));
+        let path = dir.join("layout.json");
+        assert_eq!(Splits::load(&path), Splits::default(), "no file yet");
+        let s = Splits { explorer_cols: Some(40), results_rows: None };
+        s.save(&path).unwrap();
+        assert_eq!(Splits::load(&path), s);
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(Splits::load(&path), Splits::default());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

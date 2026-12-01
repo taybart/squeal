@@ -38,6 +38,8 @@ pub struct Workspace {
     pub layout: Layout,
     /// Pane sizes set by dragging a border.
     splits: Splits,
+    /// Where `splits` are saved (None in tests: nothing written).
+    splits_path: Option<std::path::PathBuf>,
     tables_seq: u64,
     settings_seq: u64,
     results_seq: u64,
@@ -63,6 +65,7 @@ impl Workspace {
             results_open: false,
             layout: Layout::default(),
             splits: Splits::default(),
+            splits_path: None,
             tables_seq: 0,
             settings_seq: 0,
             results_seq: 0,
@@ -183,6 +186,9 @@ impl Workspace {
         }
         if let Some(f) = app.focus_request.take() {
             self.set_focus(f);
+        }
+        if let Some(p) = app.toggle_request.take() {
+            self.toggle_pane(p, app);
         }
     }
 
@@ -421,6 +427,32 @@ impl Workspace {
     /// Back to the size that follows the window (double-click a border).
     pub fn reset_border(&mut self, b: Border) {
         self.splits.reset(b);
+        self.save_splits();
+    }
+
+    /// Use (and from now on save) the pane sizes at `path`. Call once at startup.
+    pub fn remember_splits(&mut self, path: std::path::PathBuf) {
+        self.splits = Splits::load(&path);
+        self.splits_path = Some(path);
+    }
+
+    /// A border drag ended, or a border was reset: remember the sizes.
+    pub fn save_splits(&self) {
+        if let Some(p) = &self.splits_path {
+            if let Err(e) = self.splits.save(p) {
+                eprintln!("squeal: couldn't save pane sizes to {}: {e}", p.display());
+            }
+        }
+    }
+
+    /// Show or hide a pane without moving focus to it (⌘B / ⌘J).
+    pub fn toggle_pane(&mut self, pane: Focus, app: &App) {
+        match pane {
+            Focus::Explorer => self.explorer_open = !self.explorer_open,
+            Focus::Results if self.results.is_none() => app.nvim.echo("squeal: no results yet", "WarningMsg"),
+            Focus::Results => self.results_open = !self.results_open,
+            Focus::Editor => {}
+        }
     }
 
     /// Canvas elements for the explorer and results panes.

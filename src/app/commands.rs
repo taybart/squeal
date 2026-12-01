@@ -30,7 +30,9 @@ impl App {
                     self.describe(&t);
                 }
             }
+            "explorer" if cmd.args.first().is_some_and(|a| a == "toggle") => self.toggle_request = Some(Focus::Explorer),
             "explorer" => self.focus_request = Some(Focus::Explorer),
+            "results" if cmd.args.first().is_some_and(|a| a == "toggle") => self.toggle_request = Some(Focus::Results),
             "save" => {
                 self.save_request = Some(match cmd.args.first().map(String::as_str) {
                     // Internal: `:w` in the grid (init.lua), and its dialog's answer.

@@ -38,6 +38,8 @@ pub struct App {
     pub results_seq: u64,
     /// A pane the last command asked to focus (`:Squeal explorer`).
     pub focus_request: Option<Focus>,
+    /// A pane to show/hide without focusing it (`:Squeal explorer toggle`).
+    pub toggle_request: Option<Focus>,
     /// `:Squeal save` from the editor; the grid builds the edits.
     pub save_request: Option<SaveRequest>,
     /// `:Squeal copy <format>`; the grid builds the text.
@@ -88,6 +90,7 @@ impl App {
             results: None,
             results_seq: 0,
             focus_request: None,
+            toggle_request: None,
             save_request: None,
             copy_request: None,
             save_failed_seq: 0,
@@ -129,6 +132,7 @@ impl App {
         let formats: Vec<String> = Format::NAMES.iter().map(|s| s.to_string()).collect();
         set_completion(&self.nvim, "formats", &formats);
         set_completion(&self.nvim, "connection_subs", &["save".to_string()]);
+        set_completion(&self.nvim, "pane_subs", &["toggle".to_string()]);
         settings::load_from(&self.nvim, &self.settings_path);
         self.refresh_scripts();
     }

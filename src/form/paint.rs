@@ -126,8 +126,12 @@ impl ConnForm {
         let x0 = FIELD_X + 1;
         if self.kind == DbKind::Postgres {
             label(window, cx, Row::Target, "url");
-            field_box(window, cx, Row::Target, &self.url, t.fg);
-            if let Some(parts) = split_url(&self.url) {
+            let op = self.url.starts_with("op://");
+            field_box(window, cx, Row::Target, &self.url, if op { t.directory } else { t.fg });
+            if op {
+                let hint = "read from 1Password when connecting";
+                p.text(window, cx, parts_y, x0, &clip(hint, w.saturating_sub(x0 + 2)), TextStyle::fg(muted));
+            } else if let Some(parts) = split_url(&self.url) {
                 let mut x = x0;
                 let items = [
                     ("host", Some(parts.host)),
@@ -146,7 +150,7 @@ impl ConnForm {
                     x += v.chars().count() + 2;
                 }
             } else {
-                let hint = "paste a postgres:// url; its parts show here";
+                let hint = "paste a postgres:// url (its parts show here), or ⌘O for one in 1Password";
                 p.text(window, cx, parts_y, x0, &clip(hint, w.saturating_sub(x0 + 2)), TextStyle::fg(muted));
             }
         } else {

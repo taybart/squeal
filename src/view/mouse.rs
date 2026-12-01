@@ -104,7 +104,9 @@ impl NvimView {
     }
 
     pub(super) fn on_mouse_up(&mut self, _ev: &MouseUpEvent, _window: &mut Window, _cx: &mut Context<Self>) {
-        self.border_drag = None;
+        if self.border_drag.take().is_some() {
+            self.ws.save_splits();
+        }
         self.ws.end_drag();
         if let Some((r, c)) = self.editor_press.take() {
             self.nvim.input_mouse("left", "release", "", r, c);

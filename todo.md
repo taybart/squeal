@@ -32,7 +32,7 @@
 - [ ] when connection is marked as "production" have lots of checks before changes are made.
     - [ ] maybe refuse runs that update until confirm dialog is passed
 - [ ] lsp support (configuring the connection info into existing or new lsp plugin, sqls?)
-- [ ] allow other fields to be pulled from 1pass (username, host, port, etc)
+- [x] allow other fields to be pulled from 1pass (username, host, port, etc)
 
 # UI
 - [ ] put status in title bar or in a new bottom most bar 
@@ -42,14 +42,16 @@
 - [ ] checkbox to toggle between uri and connection by parts (username, database, host, port, etc)
 - [ ] instead of starting on neovim with connection as a sidebar. fuzzy search connections with conn info aside from the name in the results. hitting `:` would start how we currently start (the user is likely trying to edit a file or the settings)
 - [ ] maybe allow panels to be their own windows
-- [ ] allow temp hiding of panels that aren't useful all the time like schema panel
+- [x] allow temp hiding of panels that aren't useful all the time like schema panel (⌘B explorer, ⌘J results)
 
 # bugs
-- [ ] when the results table is saved, it scrolls to the bottom right instead of staying where it is
+- [x] when the results table is saved, it scrolls to the bottom right instead of staying where it is
+- [ ] scratch pads should live in ~/.local/state or somewhere (probably not ~/.cache because they are long lived session scripts) that isn't XDG_CONFIG
+    - [ ] maybe add config entry for where it is with a default
 
 # etc, smaller rough edges (from the README)
 - [ ] no ime or dead keys
 - [ ] no right-click menu
-- [ ] pane sizes aren't remembered between launches
+- [x] pane sizes aren't remembered between launches
 - [ ] font ligatures are turned off
 - [ ] long cmdlines are clipped rather than scrolled

@@ -1,5 +1,5 @@
 //! Secrets from 1Password. In settings.lua, `squeal.op('op://vault/item/field')`
-//! stands in for any connection string field (url, host, user, password,
+//! stands in for any connection field (url, host, port, user, password,
 //! database, path). Loading settings only records the reference; `op read`
 //! runs when the connection is first opened, and the value lives in the db
 //! worker's memory for the session. It's never written or logged.
@@ -34,6 +34,7 @@ pub fn apply(conn: &Connection, values: &HashMap<String, String>) -> Connection 
             "user" => c.user = v,
             "password" => c.password = v,
             "database" => c.database = v,
+            "port" => c.port = v.and_then(|p| p.trim().parse().ok()),
             // Over ssh the path is on the other machine (`~` is its home).
             "path" => c.path = v.map(|p| if conn.ssh.is_some() { p } else { crate::settings::expand(&p) }),
             _ => {}
@@ -90,6 +91,12 @@ pub async fn resolve(conn: &Connection, cache: &Mutex<HashMap<String, String>>) 
             .map_err(|e| e.to_string())??;
         values.insert(s.reference.clone(), v);
     }
+    // `apply` can't fail, so a port that isn't one is reported here.
+    for s in conn.secrets.iter().filter(|s| s.field == "port") {
+        if values[&s.reference].trim().parse::<u16>().is_err() {
+            return Err(format!("{}: the port isn't a number", s.reference));
+        }
+    }
     Ok(apply(conn, &values))
 }
 
@@ -121,6 +128,17 @@ mod tests {
         ]);
         let c = crate::settings::parse_connection_for_test("pg", &only_url).unwrap();
         assert_eq!(c.summary(), "postgres · op://v/i/url");
+
+        // So can a port (1Password fields are text).
+        let port = Value::Map(vec![
+            ("type".into(), "postgres".into()),
+            ("host".into(), "db".into()),
+            ("port".into(), Value::Map(vec![("__op".into(), "op://v/i/port".into())])),
+        ]);
+        let c = crate::settings::parse_connection_for_test("pg", &port).unwrap();
+        assert_eq!((c.port, c.secrets[0].field), (None, "port"));
+        let values = HashMap::from([("op://v/i/port".to_string(), "5433\n".to_string())]);
+        assert_eq!(apply(&c, &values).port, Some(5433));
     }
 
     #[test]

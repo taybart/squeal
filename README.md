@@ -28,8 +28,8 @@ SQUEAL_HUD=1 cargo run --release -- file.sql # latency overlay
 | `:Squeal run` / `:'<,'>Squeal run` / `:%Squeal run` | run the statement under the cursor (string-, comment- and `$$`-aware), or each statement in the selection / buffer in order (stopping at the first error), on the active connection; results open in the grid under the editor. `⌘↵` runs the statement or selection, `⇧⌘↵` the whole buffer, from any pane (unless your config maps those keys) |
 | `:Squeal select <table>` | `select * from <table> limit <max_rows>`, with table names completed from the live schema |
 | `:Squeal describe <table>` | the table's columns in the grid: type, nullability, default, key, and the indexes each is in |
-| `:Squeal explorer` | focus the table explorer (opens it if hidden) |
-| `:Squeal results` | focus the results grid |
+| `:Squeal explorer` / `:Squeal explorer toggle`, `⌘B` | focus the table explorer (opens it if hidden) / show or hide it without moving focus |
+| `:Squeal results` / `:Squeal results toggle`, `⌘J` | focus the results grid / show or hide it without moving focus |
 | `:Squeal save` | save the grid's pending edits (same as `⌘s` in the grid) |
 | `:Squeal copy <format>` | copy the selected rows (`V` in the grid), else all of them, as `tsv` `csv` `json` `insert` `markdown` (clipboard + `"` register). json/jsonb values nest as JSON; `insert` names the source table when it's known |
 | `:Squeal log` | open the query log: every statement run, appended to `$SQUEAL_DIR/log.sql` under a `-- time · connection · ms · rows` comment (errors too, and saves) |
@@ -53,6 +53,7 @@ Explorer on the left (your connections, then the active connection's tables), nv
 | `⌘v` / `⌘c` | editor | paste the system clipboard in any mode (insert, normal, visual, `:` cmdline, terminal) / copy the visual selection to it; mappings of your own win |
 | `<C-w>h` `<C-w>j` (and `<C-w><C-h>` …) | editor | the next nvim window that way, or past the last one, the explorer / results grid; a `<C-w>` mapping of your own wins |
 | `⌘↵` / `⇧⌘↵` | anywhere | run the statement under nvim's cursor (or the selection) / the whole buffer |
+| `⌘B` / `⌘J` | anywhere | show or hide the explorer / results grid (focus stays put; a mapping of your own wins) |
 | `<C-w>h/j/k/l/w` | panes | window motions between panes |
 | `:` | panes | jump to nvim's cmdline |
 | `j k gg G <C-d> <C-u>`, counts | both | move |
@@ -87,7 +88,7 @@ A result is editable when it's a plain `select <*|columns> from <one table>` (wh
 
 Pending changes are drawn like vimdiff: changed rows `DiffChange` with the cells `DiffText`, new rows `DiffAdd`, deleted rows `DiffDelete` and struck through, with `~`/`+`/`-` in the gutter. Typed values keep the original's kind when they parse (retyping `42` over `42` isn't a change); the database casts the rest. Running another query with unsaved edits discards them, with a warning.
 
-Clicks focus a pane and move its cursor (a second click opens a table, a click on its `▸` expands it); the wheel scrolls whichever pane is under the pointer, sideways too (columns in the grid). Dragging selects: text in the editor (nvim's visual mode), rows in the grid (then `y`/`d`). Drag the border between the explorer and the editor, or between the editor and the grid, to resize; double-click a border to go back to the default size.
+Clicks focus a pane and move its cursor (a second click opens a table, a click on its `▸` expands it); the wheel scrolls whichever pane is under the pointer, sideways too (columns in the grid). Dragging selects: text in the editor (nvim's visual mode), rows in the grid (then `y`/`d`). Drag the border between the explorer and the editor, or between the editor and the grid, to resize; sizes are remembered across launches (`layout.json` next to settings.lua). Double-click a border to go back to the default size.
 
 ## settings.lua
 
@@ -95,7 +96,7 @@ Evaluated by the embedded nvim (`dofile`), so it can use `os.getenv`, `vim.fn.sy
 
 **Scratch pads**: each connection has one, `scratch/<name>.sql` next to settings.lua, starting with `-- squeal: <name>`. Connecting opens it, unless you're in a file of your own (then only the connection changes); `⌘E` / `:Squeal scratch` opens it any time. Running (`⌘↵`) in a buffer whose first line is `-- squeal: <name>` uses that connection even if another one is active, so a pad always runs where it belongs, and any script can opt in with the same line. They're ordinary files saved with `:w`; `scratch = { autosave = true }` in settings.lua writes them when you leave one, when squeal loses focus, and on quit.
 
-**The connection form** (`+ new connection`, `a`/`e` in the connections list, ⇧⌘N) is painted over the dimmed editor: a postgres/sqlite toggle, name, url (a pasted url shows its host, port, user and database; a `sqlite:` or `postgres://` url switches the type) or path, password, badge and color with a preview. Its text fields are nvim fields, so your own keys edit them. Without a field open it's driven like normal mode: `j`/`k` rows, `i` `a` `<CR>` `c` edit, `h`/`l` the toggle and swatches, `⌘t` tests (server version, time, table count, or the error), `⌘↵` saves, `<Esc>`/`q` cancels. Problems (missing name, a name settings.lua already has, a password in the url) are outlined in red and block saving. Plain passwords are refused: use an `op://` reference, or leave it empty for `~/.pgpass`/`PGPASSWORD` (Test still uses a typed one for that one test). `⌘O` picks the reference from 1Password: the form steps aside and two `vim.ui.select`s (your picker, if it replaces that) list your items (databases and servers first) and then the item's fields (passwords first). squeal runs `op item list` / `op item get`; only titles and field labels reach nvim, never values. Saving tests the connection first, then writes it to `connections.lua`, reloads and connects.
+**The connection form** (`+ new connection`, `a`/`e` in the connections list, ⇧⌘N) is painted over the dimmed editor: a postgres/sqlite toggle, name, url (a pasted url shows its host, port, user and database; a `sqlite:` or `postgres://` url switches the type) or path, password, badge and color with a preview. Its text fields are nvim fields, so your own keys edit them. Without a field open it's driven like normal mode: `j`/`k` rows, `i` `a` `<CR>` `c` edit, `h`/`l` the toggle and swatches, `⌘t` tests (server version, time, table count, or the error), `⌘↵` saves, `<Esc>`/`q` cancels. Problems (missing name, a name settings.lua already has, a password in the url) are outlined in red and block saving. Plain passwords are refused: use an `op://` reference, or leave it empty for `~/.pgpass`/`PGPASSWORD` (Test still uses a typed one for that one test). `⌘O` picks the reference from 1Password (on the url / path row it picks the whole url or path instead, shown as "read from 1Password when connecting"): the form steps aside and two `vim.ui.select`s (your picker, if it replaces that) list your items (databases and servers first) and then the item's fields (passwords first). squeal runs `op item list` / `op item get`; only titles and field labels reach nvim, never values. Saving tests the connection first, then writes it to `connections.lua`, reloads and connects.
 
 **Over SSH.** `ssh = { host = 'prod' }` on a connection (or the form's `ssh` row: a host from `~/.ssh/config`, or `user@host:port`) goes through your system `ssh`, so `~/.ssh/config` applies as in a terminal: aliases, `Include`s, `IdentityAgent` (the 1Password SSH agent, with its Touch ID prompt), `ProxyJump`, known_hosts. `user`, `port` and `key` are optional overrides. ssh never prompts (`BatchMode`), so a passphrase or unknown host key fails with ssh's own message (accept the host once in a terminal). Postgres goes through a local port forward to the url's host as the ssh host sees it (`localhost` is the ssh host itself); if ssh dies, the next query reconnects. SQLite runs `sqlite3` on the remote host (it needs to be installed there) with the path on that machine (`~` is its home); values keep their types, edits save in one transaction, and the file is never copied or mounted. Queries reuse one ssh connection (`ControlMaster`, sockets in `/tmp/squeal-$USER`).
 
@@ -111,7 +112,7 @@ squeal can follow macOS light/dark, since nvim inside a GUI has no terminal to a
 
 Connections can carry a badge, drawn next to their name in the pane statuslines: `label = 'PROD', color = 'error'` (`error` `warn` `ok` `info` `hint` use your colorscheme's Diagnostic colors, or `'#rrggbb'`).
 
-Credentials can stay in 1Password: `password = squeal.op('op://Private/db/password')` (any of url, host, user, password, database, path). Loading settings only records the reference; squeal runs `op read` the first time the connection is opened and keeps the value in memory for the session. It's never written to disk or the log.
+Credentials can stay in 1Password: `password = squeal.op('op://Private/db/password')` (any of url, host, port, user, password, database, path). Loading settings only records the reference; squeal runs `op read` the first time the connection is opened and keeps the value in memory for the session. It's never written to disk or the log.
 
 Results keep the first `max_rows` rows (default 1000; `0` turns the cap off). Rows are streamed, so a huge result never sits in memory; a capped result shows `1000+` in the statusline. On postgres the server still sends the rest, which is read and discarded, so add a `limit` for really big tables.
 
@@ -157,7 +158,7 @@ squeal runs your normal nvim config. Its own nvim side is a small plugin (`nvim/
 
 ## Known gaps (on purpose)
 
-- No IME or dead keys. Mouse: left button only (no right-click menu); pane sizes aren't remembered between launches.
+- No IME or dead keys. Mouse: left button only (no right-click menu).
 - Running several statements uses the connection pool, so they may land on different connections: a `begin; … commit;` block won't be one transaction.
 - The first frame uses `guifont` until settings.lua has loaded (a few ms), then switches to its `font`.
 - Ligatures are disabled, because they break the 1 glyph = 1 cell snapping.

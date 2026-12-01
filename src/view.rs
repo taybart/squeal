@@ -213,8 +213,9 @@ impl NvimView {
             self.field_key(&input, cx);
             return;
         }
-        // ⌘↵ / ⇧⌘↵ run from nvim's buffer whichever pane has focus; ⌘E opens the scratch pad.
-        if self.ws.focus != Focus::Editor && matches!(input.as_str(), "<D-CR>" | "<D-S-CR>" | "<D-e>") {
+        // ⌘↵ / ⇧⌘↵ run from nvim's buffer whichever pane has focus; ⌘E opens
+        // the scratch pad, ⌘B / ⌘J show or hide the explorer / results.
+        if self.ws.focus != Focus::Editor && matches!(input.as_str(), "<D-CR>" | "<D-S-CR>" | "<D-e>" | "<D-b>" | "<D-j>") {
             self.nvim.input(&input);
             return;
         }
@@ -440,6 +441,7 @@ impl Render for NvimView {
                 cx.notify();
             }));
             self.app.start();
+            self.ws.remember_splits(crate::layout::state_path());
             self.attached = true;
             self.grid_size = (cols, rows);
         } else if self.grid_size != (cols, rows) {

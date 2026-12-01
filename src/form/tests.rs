@@ -210,3 +210,27 @@ fn over_ssh() {
     assert_eq!(e.ssh, "prod");
     assert_eq!(e.connection(false).ssh.unwrap().key.as_deref(), Some("~/.ssh/id_prod"));
 }
+
+#[test]
+fn url_or_path_from_one_password() {
+    let mut f = form();
+    f.name = "pg".into();
+    f.row = Row::Target;
+    assert_eq!(f.key("<D-o>"), FormOutcome::PickSecret);
+    f.picked(Ok(Some("op://Eng/prod db/url".into())));
+    assert_eq!((f.row, f.url.as_str(), f.password.as_str()), (Row::Target, "op://Eng/prod db/url", ""));
+    assert!(f.problems().is_empty(), "{:?}", f.problems());
+    let c = f.connection(false);
+    assert_eq!(c.url, None, "the url isn't written, its reference is");
+    assert_eq!(c.secrets, vec![SecretRef { field: "url", reference: "op://Eng/prod db/url".into() }]);
+    assert!(matches!(f.key("<D-t>"), FormOutcome::Test { .. }), "testable: the worker reads it");
+
+    // sqlite: the path row picks the path.
+    f.row = Row::Type;
+    f.key("l");
+    f.row = Row::Target;
+    f.key("<D-o>");
+    f.picked(Ok(Some("op://Eng/box/path".into())));
+    let c = f.connection(false);
+    assert_eq!((c.path, c.secrets[0].field), (None, "path"));
+}

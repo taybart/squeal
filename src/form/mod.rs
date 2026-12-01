@@ -6,7 +6,8 @@
 //! test, `⌘↵` save (tests first), `<Esc>`/`q` cancel.
 //!
 //! Saved connections go to connections.lua. Plain passwords are refused: use
-//! an `op://` reference, or leave it empty for ~/.pgpass / PGPASSWORD.
+//! an `op://` reference, or leave it empty for ~/.pgpass / PGPASSWORD. The
+//! url (or sqlite path) can be an `op://` reference too.
 
 mod onepassword;
 mod url;
@@ -273,6 +274,7 @@ impl ConnForm {
         match self.kind {
             DbKind::Sqlite if self.path.is_empty() => err(Row::Target, "a path to the database file is required".into()),
             DbKind::Postgres if self.url.is_empty() => err(Row::Target, "a url is required: postgres://user@host:5432/db".into()),
+            DbKind::Postgres if Self::is_op(&self.url) => {}
             DbKind::Postgres => match split_url(&self.url) {
                 None => err(Row::Target, "expected postgres://user@host:5432/db".into()),
                 Some(p) if p.password => {
@@ -303,6 +305,15 @@ impl ConnForm {
                 password = Some(self.password.clone());
             }
         }
+        // The url / path, unless it's read from 1Password.
+        let target = match self.kind {
+            DbKind::Sqlite => ("path", &self.path),
+            DbKind::Postgres => ("url", &self.url),
+        };
+        let target_op = Self::is_op(target.1);
+        if target_op {
+            secrets.push(SecretRef { field: target.0, reference: target.1.clone() });
+        }
         let label = Some(self.label.clone()).filter(|l| !l.is_empty());
         Connection {
             // A test runs under its own name so it never reuses a cached pool.
@@ -310,10 +321,10 @@ impl ConnForm {
             source: Source::Squeal,
             kind: self.kind.clone(),
             // Over ssh the path is on the other machine: `~` is its home.
-            path: (self.kind == DbKind::Sqlite).then(|| {
+            path: (self.kind == DbKind::Sqlite && !target_op).then(|| {
                 if for_test && self.ssh.is_empty() { settings::expand(&self.path) } else { self.path.clone() }
             }),
-            url: (self.kind == DbKind::Postgres).then(|| self.url.clone()),
+            url: (self.kind == DbKind::Postgres && !target_op).then(|| self.url.clone()),
             host: None,
             port: None,
             user: None,
@@ -329,7 +340,7 @@ impl ConnForm {
     fn can_test(&self) -> bool {
         match self.kind {
             DbKind::Sqlite => !self.path.is_empty(),
-            DbKind::Postgres => split_url(&self.url).is_some(),
+            DbKind::Postgres => split_url(&self.url).is_some() || Self::is_op(&self.url),
         }
     }
 

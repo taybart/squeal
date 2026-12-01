@@ -22,6 +22,7 @@
 //!       type = 'postgres', host = 'db.internal', user = 'me', database = 'app',
 //!       label = 'PROD', color = 'error',     -- badge by the name; error/warn/ok/info/hint or '#hex'
 //!       password = squeal.op('op://prod/db/pw'), -- read with 1Password's `op` on first connect
+//!                                                 -- (url/host/port/user/database/path work too)
 //!     },
 //!   },
 //! }
@@ -278,6 +279,13 @@ fn parse_connection(name: &str, m: &[(Value, Value)]) -> Result<Connection, Stri
     let path = field("path").map(|p| if ssh.is_some() { p } else { expand(&p) });
     let (url, host, user, password) = (field("url"), field("host"), field("user"), field("password"));
     let database = field("database").or_else(|| get_str(m, "dbname"));
+    let port = match get(m, "port").and_then(secrets::marker) {
+        Some(reference) => {
+            secrets.push(SecretRef { field: "port", reference });
+            None
+        }
+        None => get_port(m, "port"),
+    };
     let c = Connection {
         name: name.to_string(),
         source: Source::Settings,
@@ -285,7 +293,7 @@ fn parse_connection(name: &str, m: &[(Value, Value)]) -> Result<Connection, Stri
         path,
         url,
         host,
-        port: get_port(m, "port"),
+        port,
         user,
         password,
         database,

@@ -42,6 +42,8 @@ fn entry(c: &Connection) -> String {
     field("password", &c.password);
     if let Some(p) = c.port {
         parts.push(format!("port = {p}"));
+    } else if let Some(s) = c.secrets.iter().find(|s| s.field == "port") {
+        parts.push(format!("port = squeal.op({})", lua_str(&s.reference)));
     }
     if let Some(s) = &c.ssh {
         let mut ssh = vec![format!("host = {}", lua_str(&s.host))];
