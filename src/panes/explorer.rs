@@ -25,6 +25,15 @@ pub struct ExplorerView {
     filtering: bool,
     pending: String,
     body_rows: usize,
+    /// Other connections' expanded tables, cursor and filter, for switching back.
+    saved: HashMap<String, Saved>,
+}
+
+#[derive(Clone, Default)]
+struct Saved {
+    expanded: HashSet<TableRef>,
+    cursor: Option<TableRef>,
+    filter: String,
 }
 
 /// One line of the tree.
@@ -47,13 +56,20 @@ impl<'a> Row<'a> {
 
 impl ExplorerView {
     /// New table list (connection switched or refreshed); keeps the cursor on
-    /// the same table when it's still there. Loaded columns are dropped, and
-    /// the outcome lists expanded tables to load again.
+    /// the same table when it's still there. Switching connection puts back
+    /// what was open there last time. Loaded columns are dropped, and the
+    /// outcome lists expanded tables to load again.
     pub fn set_tables(&mut self, conn: Option<String>, tables: Vec<TableRef>) -> Vec<TableRef> {
-        let current = self.selected().cloned();
+        let mut current = self.selected().cloned();
         if conn != self.conn {
-            self.filter.clear();
-            self.expanded.clear();
+            if let Some(old) = self.conn.clone() {
+                let s = Saved { expanded: std::mem::take(&mut self.expanded), cursor: current, filter: std::mem::take(&mut self.filter) };
+                self.saved.insert(old, s);
+            }
+            let s = conn.as_ref().and_then(|c| self.saved.remove(c)).unwrap_or_default();
+            (self.expanded, current, self.filter) = (s.expanded, s.cursor, s.filter);
+            self.filtering = false;
+            self.top = 0;
         }
         self.conn = conn;
         self.tables = tables;

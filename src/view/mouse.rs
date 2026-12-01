@@ -53,6 +53,12 @@ impl NvimView {
         if self.field_click(col, row) {
             return;
         }
+        // The status bar, under the panes: the launcher.
+        if row >= self.ws.layout.rows {
+            self.ws.open_launcher(&self.app);
+            cx.notify();
+            return;
+        }
         let Some((pane, c, r)) = self.ws.hit(col, row) else { return };
         self.ws.click(pane, c, r, ev.click_count, &mut self.app);
         if pane == Focus::Editor {

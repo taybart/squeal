@@ -25,6 +25,9 @@ impl App {
         if let JobResult::Applied { conn, table, result: Ok(n) } = &r {
             self.log(log::note(&log::now(), conn, &format!("saved {n} row{} in {}", if *n == 1 { "" } else { "s" }, table.label())));
         }
+        if matches!(r, JobResult::Executed { .. }) {
+            self.query_done();
+        }
         match r {
             JobResult::Tested { token, result } => self.tests.push((token, result)),
             JobResult::OpItems(result) => self.on_op_items(result),
@@ -50,8 +53,22 @@ impl App {
             }
             // Ignore late results for a connection that's no longer active.
             JobResult::Tables { conn, result } if self.active.as_deref() == Some(conn.as_str()) => match result {
-                Ok(t) => self.set_tables(t),
-                Err(e) => self.nvim.echo(&format!("{conn}: {e}"), "ErrorMsg"),
+                Ok(t) => {
+                    self.conn_state = super::ConnState::Connected;
+                    // Unchanged from the cache: the explorer keeps what it loaded.
+                    if self.table_cache.get(&conn) != Some(&t) {
+                        self.table_cache.insert(conn, t.clone());
+                        self.set_tables(t);
+                    }
+                }
+                Err(e) => {
+                    self.nvim.echo(&format!("{conn}: {e}"), "ErrorMsg");
+                    self.conn_state = super::ConnState::Failed(e);
+                    // Don't show tables from before as if they were there.
+                    if self.table_cache.remove(&conn).is_some() {
+                        self.set_tables(Vec::new());
+                    }
+                }
             },
             JobResult::Tables { .. } => {}
             JobResult::Described { conn, table, to: DescribeFor::Tree, result } => {

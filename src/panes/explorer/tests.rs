@@ -106,3 +106,23 @@ fn empty_and_clicks() {
     // The arrow column toggles.
     assert_eq!(v.click(0, 1), Some(Outcome::Expand(t(Some("public"), "users"))));
 }
+
+#[test]
+fn switching_connections_keeps_each_ones_place() {
+    let mut v = view();
+    let orders = t(Some("public"), "orders");
+    v.key("j");
+    v.key("l");
+    v.set_info(orders.clone(), Ok(info()));
+    // Over to another connection: nothing open there yet.
+    let other = vec![t(None, "a"), t(None, "b")];
+    assert!(v.set_tables(Some("other".into()), other.clone()).is_empty());
+    v.key("j");
+    // Back: orders is open again (to reload) with the cursor on it.
+    let tables = view().tables.clone();
+    assert_eq!(v.set_tables(Some("db".into()), tables), vec![orders.clone()]);
+    assert_eq!(v.selected(), Some(&orders));
+    // And the other one kept its cursor.
+    v.set_tables(Some("other".into()), other);
+    assert_eq!(v.selected(), Some(&t(None, "b")));
+}

@@ -36,6 +36,7 @@ mod rpc;
 mod secrets;
 mod settings;
 mod sql;
+mod statusbar;
 mod theme;
 mod view;
 mod workspace;

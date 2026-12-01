@@ -43,6 +43,32 @@ function M.open(path, only_if_free, temp_conn)
   vim.api.nvim_set_current_buf(buf)
 end
 
+-- Entering a buffer with a header makes its connection active, so the
+-- explorer, status bar and title show what running in it will use. It waits
+-- `M.settle` ms so flipping through buffers doesn't switch on each one.
+-- The name is kept in `b:squeal_connection` (for statuslines, a tab bar).
+M.settle = 150
+local entered = 0
+
+local function on_enter(ev)
+  entered = entered + 1
+  local mine = entered
+  vim.defer_fn(function()
+    if mine ~= entered or not vim.api.nvim_buf_is_valid(ev.buf) or vim.api.nvim_get_current_buf() ~= ev.buf then return end
+    local name = M.connection(ev.buf)
+    vim.b[ev.buf].squeal_connection = name
+    if name then require('squeal').notify({ sub = 'buffer', args = { name } }) end
+  end, M.settle)
+end
+
+--- Follow the current buffer's header (see above). Called once at startup.
+function M.watch()
+  vim.api.nvim_create_autocmd({ 'BufEnter', 'BufWritePost' }, {
+    group = vim.api.nvim_create_augroup('squeal_follow', { clear = true }),
+    callback = on_enter,
+  })
+end
+
 --- `opts`: { dir = path, autosave = bool }.
 function M.setup(opts)
   M.dir, M.autosave = opts.dir, opts.autosave

@@ -37,7 +37,7 @@
 - [x] allow other fields to be pulled from 1pass (username, host, port, etc)
 
 # UI
-- [ ] put status in title bar or in a new bottom most bar 
+- [x] put status in title bar or in a new bottom most bar (gpui status bar: connection state, edits, query time; title starts with the connection)
 - [ ] tabs (one per script or table)
 - [ ] a row inspector panel
 - [x] organize connections into folders (nested tables; launcher folder column, menu submenus, form folder row)

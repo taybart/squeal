@@ -87,6 +87,24 @@ pub struct App {
     pub settings_path: std::path::PathBuf,
     /// Where the query log goes; set by `start`, so tests don't write one.
     log_path: Option<std::path::PathBuf>,
+    /// The active connection's state, for the status bar (Idle when none is active).
+    pub conn_state: ConnState,
+    /// Each connection's tables from its last listing, so switching back
+    /// (entering its pad) shows them at once while they refresh.
+    table_cache: HashMap<String, Vec<TableRef>>,
+    /// Queries sent and not back yet, and when the first of them went.
+    in_flight: std::cell::Cell<(usize, Option<std::time::Instant>)>,
+}
+
+/// Where the active connection is, as far as squeal knows: it connects to
+/// list the tables, so that answer is the state.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ConnState {
+    #[default]
+    Idle,
+    Connecting,
+    Connected,
+    Failed(String),
 }
 
 impl App {
@@ -128,7 +146,9 @@ impl App {
             settings_loaded: false,
             system_dark: true,
             log_path: None,
-
+            conn_state: ConnState::Idle,
+            table_cache: HashMap::new(),
+            in_flight: std::cell::Cell::new((0, None)),
             // Tests never touch your real config dir, even if one forgets to set this.
             settings_path: if cfg!(test) {
                 std::env::temp_dir().join(format!("squeal-test-{}", std::process::id())).join("settings.lua")
@@ -181,6 +201,8 @@ impl App {
                 // connections with `default_connection` under the cursor.
                 let keep = self.active.as_ref().is_some_and(|a| s.connection(a).is_some());
                 let first = !self.settings_loaded;
+                // A connection that changed lists its tables afresh.
+                self.table_cache.retain(|n, _| self.settings.connection(n) == s.connection(n));
                 self.settings = s;
                 self.settings_loaded = true;
                 self.settings_seq += 1;
@@ -216,7 +238,17 @@ impl App {
     /// Make `name` the active connection and fetch its tables for completion.
     fn activate(&mut self, name: &str) {
         self.active = Some(name.to_string());
-        self.set_tables(Vec::new());
+        // Known tables show at once; the listing below refreshes them.
+        match self.table_cache.get(name).cloned() {
+            Some(t) => {
+                self.conn_state = ConnState::Connected;
+                self.set_tables(t);
+            }
+            None => {
+                self.conn_state = ConnState::Connecting;
+                self.set_tables(Vec::new());
+            }
+        }
         if let Some(conn) = self.settings.connection(name) {
             self.worker.submit(Job::Tables { conn: conn.clone() });
         }
@@ -232,6 +264,27 @@ impl App {
 
     pub fn tables(&self) -> &[TableRef] {
         &self.tables
+    }
+
+    /// Entered a buffer whose first line names a connection (squeal/scratch.lua):
+    /// make it active, so the explorer, status bar and title show what
+    /// running in it will use. Unknown names are left alone.
+    pub fn buffer_entered(&mut self, name: &str) {
+        if self.active.as_deref() != Some(name) && self.settings.connection(name).is_some() {
+            self.activate(name);
+        }
+    }
+
+    /// When the oldest query still running was sent, if one is.
+    pub fn running_since(&self) -> Option<std::time::Instant> {
+        self.in_flight.get().1
+    }
+
+    /// A query came back (or failed).
+    fn query_done(&self) {
+        let (n, since) = self.in_flight.get();
+        let n = n.saturating_sub(1);
+        self.in_flight.set((n, if n == 0 { None } else { since }));
     }
 
     pub fn select(&self, t: &TableRef) {
@@ -336,6 +389,8 @@ impl App {
 
     fn run_on(&self, conn: &Connection, sql: String, source: Option<TableRef>) {
         let max_rows = self.settings.row_cap();
+        let (n, since) = self.in_flight.get();
+        self.in_flight.set((n + 1, since.or_else(|| Some(std::time::Instant::now()))));
         self.worker.submit(Job::Execute { conn: conn.clone(), sql, source, max_rows });
     }
 

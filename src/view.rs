@@ -58,6 +58,8 @@ pub struct NvimView {
     msg_seen: HashMap<u64, Instant>,
     history_dismissed: u64,
     _msg_timer: Option<Task<()>>,
+    /// Repaints the status bar's timer while a query runs.
+    _run_timer: Option<Task<()>>,
     app: app::App,
     /// Explorer + results panes, layout and focus.
     ws: Workspace,
@@ -164,6 +166,7 @@ impl NvimView {
             msg_seen: HashMap::new(),
             history_dismissed: 0,
             _msg_timer: None,
+            _run_timer: None,
             app: app::App::new(nvim.clone(), worker),
             ws: Workspace::new(),
             editor_press: None,
@@ -440,7 +443,9 @@ impl Render for NvimView {
         let win = window.viewport_size();
         let total_cols = ((f32::from(win.width) - 2.0 * PAD) / f32::from(metrics.cell_w)).floor().max(1.0) as usize;
         let total_rows = ((f32::from(win.height) - 2.0 * PAD) / f32::from(metrics.cell_h)).floor().max(1.0) as usize;
-        let layout = self.ws.compute(total_cols, total_rows);
+        // The bottom row is the status bar (`statusbar.rs`).
+        let bar = usize::from(total_rows > 4);
+        let layout = self.ws.compute(total_cols, total_rows - bar);
         self.report_focus();
         let (cols, rows) = (layout.editor.cols.max(1) as u64, layout.editor.rows.max(1) as u64);
         // The editor box: nvim's grid plus PAD on each side, like the whole window used to be.
@@ -462,12 +467,36 @@ impl Render for NvimView {
             self.grid_size = (cols, rows);
         }
 
-        if let Some(t) = self.frame.as_ref().and_then(|f| f.title.clone()) {
+        let nvim_title = self.frame.as_ref().and_then(|f| f.title.as_deref());
+        if let Some(t) = crate::statusbar::title(self.app.active.as_deref(), nvim_title) {
             if self.title.as_ref() != Some(&t) {
                 window.set_window_title(&t);
                 self.title = Some(t);
             }
         }
+        // Tick the running query's time.
+        self._run_timer = self.app.running_since().map(|_| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+        });
+        let status_bar = (bar > 0).then(|| {
+            let sb = crate::statusbar::StatusBar::new(&self.app, &self.ws);
+            let (font, t) = (font.clone(), self.frame.as_ref().map(|f| theme::Theme::from_frame(f)));
+            let top = px(PAD) + metrics.cell_h * layout.rows as f32;
+            div().absolute().left(px(0.0)).top(top).w(win.width).h(win.height - top).child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, (), window, cx| {
+                        let Some(t) = t else { return };
+                        let p = panes::Painter { font: &font, m: metrics, origin: b.origin + gpui::point(px(PAD), px(0.0)) };
+                        sb.paint(&p, b, window, cx, total_cols, &t);
+                    },
+                )
+                .size_full(),
+            )
+        });
 
         let overlays = self.overlays(&font, metrics, vp, cx);
         let show_cursor = self.ws.focus == Focus::Editor
@@ -528,6 +557,7 @@ impl Render for NvimView {
                 .size_full(),
             ),
             )
+            .children(status_bar)
             .children(form)
             .children(field)
             .child(div().absolute().left(ed_left).top(px(0.0)).w(vp.width).h(vp.height).children(overlays))

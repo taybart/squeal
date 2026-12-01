@@ -27,6 +27,9 @@ struct Live {
     nvim: rpc::Nvim,
     frames: mpsc::Receiver<Frame>,
     cmds: mpsc::Receiver<commands::AppCommand>,
+    /// `buffer` events (entering a buffer with a header), kept apart so
+    /// they don't land where a test waits for its `:Squeal` command.
+    buffers: mpsc::Receiver<commands::AppCommand>,
     settings: mpsc::Receiver<Loaded>,
     _child: std::process::Child,
 }
@@ -41,6 +44,7 @@ impl Live {
         let (tx, rx) = mpsc::channel();
         let (ctx, crx) = mpsc::channel();
         let (stx, srx) = mpsc::channel();
+        let (btx, brx) = mpsc::channel();
         let n = nvim.clone();
         std::thread::spawn(move || {
             let mut ui = UiState::default();
@@ -60,14 +64,14 @@ impl Live {
                         let _ = stx.send(settings::parse(&p));
                     } else if m == "squeal_cmd" {
                         if let Some(c) = commands::parse(&p) {
-                            let _ = ctx.send(c);
+                            let _ = if c.sub == "buffer" { btx.send(c) } else { ctx.send(c) };
                         }
                     }
                 }
             });
         });
         nvim.ui_attach(80, 24, true, multigrid);
-        Some(Self { nvim, frames: rx, cmds: crx, settings: srx, _child: child })
+        Some(Self { nvim, frames: rx, cmds: crx, buffers: brx, settings: srx, _child: child })
     }
 
     /// Define `:Squeal` and wait until nvim has run it. `nvim_input` is a
@@ -381,7 +385,7 @@ fn run_and_select_end_to_end() {
     let mut app = app::App::new(nv.nvim.clone(), worker);
     nv.bootstrap();
     app.on_settings(Loaded::Ok(settings::Settings {
-        connections: vec![fixture.clone()],
+        connections: vec![fixture.clone(), settings::Connection { name: "lite b".into(), ..fixture.clone() }],
         default_connection: Some("lite".into()),
         ..Default::default()
     }));
@@ -450,6 +454,28 @@ fn run_and_select_end_to_end() {
     let id = set.result.rows.iter().find(|r| r[0] == crate::db::Cell::Text("id".into())).expect("id row");
     assert_eq!(id[4], crate::db::Cell::Text("PK".into()));
     assert!(set.edit.is_err());
+
+    // Entering a buffer whose header names another connection switches to
+    // it (after a short settle); its tables load. Back again, the first
+    // one's tables show at once from the cache while they refresh.
+    while nv.buffers.try_recv().is_ok() {}
+    nv.set_lines(0, -1, &["-- squeal: lite b", "select 1;"], 1);
+    nv.nvim.input(":doautocmd BufEnter<CR>");
+    let cmd = nv.buffers.recv_timeout(Duration::from_secs(5)).expect("buffer event");
+    assert_eq!((cmd.sub.as_str(), cmd.args.clone()), ("buffer", vec!["lite b".to_string()]));
+    app.handle(&cmd);
+    assert_eq!(app.active.as_deref(), Some("lite b"));
+    assert_eq!(app.conn_state, app::ConnState::Connecting);
+    app.on_db(drx.recv_timeout(Duration::from_secs(10)).unwrap());
+    assert_eq!(app.conn_state, app::ConnState::Connected);
+    assert!(!app.tables().is_empty());
+    app.buffer_entered("lite");
+    assert_eq!((app.active.as_deref(), &app.conn_state), (Some("lite"), &app::ConnState::Connected));
+    assert!(!app.tables().is_empty(), "cached");
+    app.on_db(drx.recv_timeout(Duration::from_secs(10)).unwrap()); // the refresh
+    // No header, or one naming no connection: nothing changes.
+    app.buffer_entered("nope");
+    assert_eq!(app.active.as_deref(), Some("lite"));
 
     let _ = std::fs::remove_file(fixture.path.unwrap());
 }

@@ -60,14 +60,19 @@ fn pads_follow_connections_and_headers_pick_the_connection() {
     nv.wait("pad b", |f| screen(f).contains("-- squeal: b"));
     assert!(std::fs::read_to_string(app.scratch_path("a")).unwrap().contains("select 1 as x;"));
 
-    // b is active, but a file whose header says a runs on a.
+    // b is active; entering a file whose header says a switches to a, and
+    // it runs on a.
     let mine = dir.join("mine.sql");
     std::fs::write(&mine, "-- squeal: a\nselect 2 as y;\n").unwrap();
+    while nv.buffers.try_recv().is_ok() {}
     nv.nvim.edit(&mine);
     nv.wait("my file", |f| screen(f).contains("select 2 as y;"));
+    let entered = nv.buffers.recv_timeout(Duration::from_secs(5)).expect("buffer event");
+    assert_eq!(entered.args, ["a"]);
+    app.handle(&entered);
+    assert_eq!(app.active.as_deref(), Some("a"));
     nv.set_lines(0, -1, &["-- squeal: a", "select 2 as y;"], 2);
     run(&mut app);
-    assert_eq!(app.active.as_deref(), Some("b"));
     assert_eq!(ran_on(), "a");
 
     // Connecting doesn't replace a file of yours; :Squeal scratch does open the pad.

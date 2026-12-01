@@ -183,6 +183,7 @@ function M.setup(subs)
     group = vim.api.nvim_create_augroup('squeal_grid_write', { clear = true }),
     callback = grid_write,
   })
+  require('squeal.scratch').watch()
   require('squeal.cmdline').setup()
   require('squeal.colors').setup()
   require('squeal.compat').apply()

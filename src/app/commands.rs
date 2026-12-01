@@ -119,6 +119,8 @@ impl App {
                 }
                 _ => nvim.echo("squeal: usage :Squeal connection save [name]", "ErrorMsg"),
             },
+            // Internal: entered a buffer with a `-- squeal: <name>` header (squeal/scratch.lua).
+            "buffer" => self.buffer_entered(&cmd.args.join(" ")),
             // Internal: <C-w>h/j/k/l past nvim's last window (squeal/init.lua).
             "focus" => match cmd.args.first().map(String::as_str) {
                 Some("h") => self.focus_request = Some(Focus::Explorer),
