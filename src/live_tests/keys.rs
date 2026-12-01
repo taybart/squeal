@@ -169,3 +169,47 @@ fn cmd_k_cmdline_and_shift_cmd_k_picker() {
     cmdline_is("Squeal new ");
 }
 
+
+#[test]
+fn keys_setting_remaps_in_nvim_and_panes() {
+    let Some(nv) = Live::start() else {
+        eprintln!("nvim not found, skipping");
+        return;
+    };
+    let (dtx, _drx) = std::sync::mpsc::channel();
+    let worker = crate::db::worker::Worker::spawn(move |r| {
+        let _ = dtx.send(r);
+    });
+    let mut app = app::App::new(nv.nvim.clone(), worker);
+    nv.bootstrap();
+    let keys = vec![("<C-f>".to_string(), "<C-w>".to_string())];
+    app.on_settings(Loaded::Ok(Settings { keys, ..Default::default() }));
+    // What settings.lua's loader does with the same table.
+    nv.nvim.exec_lua("_G.squeal.apply_keys({ ['<C-f>'] = '<C-w>' })", vec![]);
+    nv.sync();
+    let mut ws = Workspace::new();
+    ws.sync(&mut app);
+    ws.set_focus(Focus::Editor);
+
+    // In nvim: <C-f>h is <C-w>h, so past the only window it's the explorer.
+    nv.nvim.input("<C-f>h");
+    let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("a focus command");
+    assert_eq!(c.sub, "focus");
+    app.handle(&c);
+    ws.sync(&mut app);
+    assert_eq!(ws.focus, Focus::Explorer);
+
+    // In a pane: <C-f>l is <C-w>l, back to the editor.
+    ws.pane_key("<C-f>", &mut app);
+    ws.pane_key("l", &mut app);
+    assert_eq!(ws.focus, Focus::Editor);
+
+    // A reload without `keys` takes the nvim map away again.
+    nv.nvim.exec_lua("_G.squeal.apply_keys(nil)", vec![]);
+    nv.nvim.exec_lua(
+        "vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', { sub = '__map', args = { vim.fn.maparg('<C-f>', 'n') } })",
+        vec![],
+    );
+    let c = nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!((c.sub.as_str(), c.args[0].as_str()), ("__map", ""));
+}

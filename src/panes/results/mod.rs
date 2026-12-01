@@ -10,6 +10,7 @@ mod columns;
 mod editing;
 mod edits;
 mod export;
+mod inspect;
 mod paint;
 #[cfg(test)]
 mod tests;
@@ -67,6 +68,12 @@ pub struct ResultsView {
     drag: Option<(usize, usize)>,
     /// The row a mouse press landed on; dragging from it selects rows.
     press_row: Option<usize>,
+    /// The row inspector (`K`) is open.
+    inspect: bool,
+    /// Its first visible line.
+    inspect_top: usize,
+    /// Its size in cells (width, value lines), set by the workspace.
+    inspect_size: (usize, usize),
 }
 
 fn display(c: &Cell) -> String {
@@ -114,6 +121,9 @@ impl ResultsView {
             visual: None,
             drag: None,
             press_row: None,
+            inspect: false,
+            inspect_top: 0,
+            inspect_size: (0, 0),
         }
     }
 
@@ -125,6 +135,8 @@ impl ResultsView {
         // treats the pane as 1×1 and pins the cursor cell to the top-left.
         self.body_rows = old.body_rows;
         self.body_cols = old.body_cols;
+        self.inspect_size = old.inspect_size;
+        self.inspect_top = old.inspect_top;
         self.top = old.top;
         self.left = old.left;
         self.move_to(old.cursor.0, old.cursor.1);
@@ -170,6 +182,7 @@ impl ResultsView {
         while self.left < c && self.widths[self.left..=c].iter().map(|w| w + 2).sum::<usize>() > self.body_cols {
             self.left += 1;
         }
+        self.scroll_inspector();
     }
 
     /// Pane column where grid column `col` starts (its rule), if visible.
@@ -273,6 +286,7 @@ impl ResultsView {
             }
             (_, "U") => self.changes.reset(),
             (_, "E") => return self.edit_in_nvim(),
+            (_, "K") => self.toggle_inspect(),
             (_, "<D-s>") => return self.save(),
             (_, "q") => return Outcome::Close,
             (_, "<Esc>") => self.visual = None,
@@ -296,6 +310,7 @@ impl ResultsView {
         self.top = (self.top as isize + lines).clamp(0, max_top as isize) as usize;
         let r = self.cursor.0.clamp(self.top, (self.top + self.body_rows).saturating_sub(1));
         self.cursor.0 = r.min(self.rows().saturating_sub(1));
+        self.scroll_inspector();
     }
 
     /// Sideways wheel: shift the first visible column by `n`, stopping once

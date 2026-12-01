@@ -41,7 +41,7 @@ impl ResultsView {
                 break;
             }
             visible_cols.push((c, x));
-            let name = clip(&r.columns[c].name, self.widths[c]);
+            let name = clip(&r.columns[c].name, self.widths[c].min(cols.saturating_sub(x + 1)));
             p.text(window, cx, 0, x + 1, &name, TextStyle { fg: t.title, bold: true, ..Default::default() });
             x += self.widths[c] + 2;
         }
@@ -125,8 +125,9 @@ impl ResultsView {
                     st.fg = t.dim;
                     st.strike = true;
                 }
-                let s = clip(&text, w);
-                let pad = if right { w - s.chars().count() } else { 0 };
+                let room = w.min(cols.saturating_sub(x + 1));
+                let s = clip(&text, room);
+                let pad = if right { room - s.chars().count() } else { 0 };
                 p.text(window, cx, y, x + 1 + pad, &s, st);
             }
         }

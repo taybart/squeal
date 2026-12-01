@@ -153,3 +153,20 @@ fn colorscheme_setting() {
     let Loaded::Ok(s) = parse(&payload(map(vec![("background", "dim".into())]))) else { panic!() };
     assert!(s.warnings.iter().any(|w| w.starts_with("background:")), "{:?}", s.warnings);
 }
+
+#[test]
+fn key_remaps() {
+    assert_eq!(norm_key("<c-f>"), "<C-f>");
+    assert_eq!(norm_key("<s-tab>"), "<S-Tab>");
+    assert_eq!(norm_key("<cr>"), "<CR>");
+    assert_eq!(norm_key("<C-w>"), "<C-w>");
+    assert_eq!(norm_key("x"), "x");
+    assert_eq!(norm_key("<C-f>h"), "<C-f>h", "sequences stay as written");
+    let payload = |root: Value| vec![map(vec![("path", "/x/settings.lua".into()), ("settings", root)])];
+    let keys = map(vec![("<c-f>", "<C-w>".into()), ("Q", 3.into())]);
+    let Loaded::Ok(s) = parse(&payload(map(vec![("keys", keys)]))) else { panic!() };
+    assert_eq!(s.keys, vec![("<C-f>".to_string(), "<C-w>".to_string())]);
+    assert!(s.warnings.iter().any(|w| w.starts_with("keys:")), "{:?}", s.warnings);
+    assert_eq!(s.pane_key("<C-f>"), "<C-w>");
+    assert_eq!(s.pane_key("j"), "j");
+}

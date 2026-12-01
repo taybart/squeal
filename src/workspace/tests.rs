@@ -33,3 +33,28 @@ fn focus_reporting() {
     ws.set_focus(Focus::Results); // no results: stays put
     assert_eq!(ws.focus, Focus::Explorer);
 }
+
+#[test]
+fn inspector_column_follows_the_results() {
+    use crate::db::{Cell, ColumnMeta, QueryResult};
+    use crate::panes::results::ResultSet;
+    let mut ws = Workspace::new();
+    let result = QueryResult {
+        columns: vec![ColumnMeta { name: "a".into(), type_name: "int".into() }],
+        rows: vec![vec![Cell::Int(1)]],
+        ..Default::default()
+    };
+    let set = ResultSet { conn: "c".into(), sql: "select".into(), result, edit: Err("x".into()), table: None };
+    ws.results = Some(ResultsView::new(std::sync::Arc::new(set), 1));
+    ws.results_open = true;
+    assert_eq!(ws.compute(160, 40).inspector, None);
+    ws.focus = Focus::Results;
+    ws.results.as_mut().unwrap().key("K");
+    let l = ws.compute(160, 40);
+    let r = l.inspector.expect("inspector laid out");
+    assert_eq!(ws.inspector_row(r.col + 2, 5), Some(5));
+    assert_eq!(ws.hit(r.col + 2, 5), None, "not part of the editor");
+    // Hiding the results hides it too.
+    ws.results_open = false;
+    assert_eq!(ws.compute(160, 40).inspector, None);
+}

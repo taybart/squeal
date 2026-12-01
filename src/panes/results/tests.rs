@@ -301,3 +301,51 @@ fn drag_selects_rows_and_scrolls() {
     v.click(1, 6, 1);
     assert_eq!(v.selection(), None);
 }
+
+#[test]
+fn inspector_follows_the_cursor_and_scrolls() {
+    let mut v = view(5, 30);
+    keys(&mut v, &["K"]);
+    assert!(v.inspecting());
+    v.layout_inspector(40, 11); // 10 lines and a statusline
+    // One line per field here; the cursor's field stays in view.
+    assert_eq!(v.inspect_lines(40).len(), 30);
+    keys(&mut v, &["$"]);
+    assert_eq!(v.cursor.1, 29);
+    assert_eq!(v.inspect_top, 30 - 10);
+    keys(&mut v, &["0"]);
+    assert_eq!(v.inspect_top, 0);
+    v.inspect_scroll(100);
+    assert_eq!(v.inspect_top, 20, "the wheel stops at the last line");
+    v.inspect_scroll(-17);
+    // A click on the panel's fourth line goes to that field.
+    v.inspect_click(3);
+    assert_eq!(v.cursor, (0, 6));
+    keys(&mut v, &["K"]);
+    assert!(!v.inspecting());
+}
+
+#[test]
+fn inspector_shows_pending_values_and_long_text_wrapped() {
+    let mut s = set(2, 2, true);
+    s.result.rows[0][1] = Cell::Text("x".repeat(70));
+    let mut v = ResultsView::new(Arc::new(s), 7);
+    v.layout(100, 12);
+    keys(&mut v, &["K"]);
+    v.layout_inspector(40, 20);
+    let lines = v.inspect_lines(40);
+    // Names are 2 cells (min 4), so values get 40 - 4 - 3 = 33 cells.
+    assert_eq!(lines.iter().filter(|l| l.col == 1).count(), 3);
+    assert!(lines[1].first && !lines[2].first);
+    v.set_from_nvim("7:0:0", "99");
+    assert_eq!(v.inspect_lines(40)[0].text, "99");
+}
+
+#[test]
+fn inspector_stays_open_for_the_next_result() {
+    let mut old = view(3, 3);
+    keys(&mut old, &["K"]);
+    let mut next = ResultsView::new(Arc::new(set(3, 3, true)), 8);
+    next.carry_inspect(&old);
+    assert!(next.inspecting());
+}

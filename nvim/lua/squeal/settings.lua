@@ -62,6 +62,7 @@ function M.load(attempt)
     payload.missing = true
   elseif ok then
     payload.settings = res
+    require('squeal').apply_keys(res.keys)
   else
     payload.error = tostring(res)
   end

@@ -16,6 +16,8 @@
 //!   max_rows = 1000,                      -- rows kept per result; 0 = no cap
 //!   scratch = { autosave = false },       -- write scratch pads on leave/focus loss/quit
 //!                                         -- dir = '~/sql/pads' (default ~/.local/state/squeal/scratch)
+//!   keys = { ['<C-f>'] = '<C-w>' },       -- key remaps, squeal only: in the explorer and grid
+//!                                         -- (one key each), and normal-mode maps in its nvim
 //!   connections = {
 //!     ['harmony local'] = { type = 'sqlite', path = '~/dev/harmony/api/harmony.db' },
 //!     ['pg dev'] = { type = 'postgres', url = 'postgres://me@localhost/dev' },
@@ -58,6 +60,7 @@ return {
   -- font = { name = 'JetBrainsMono', size = 16 }, -- name can be a list: { 'Iosevka', 'Menlo' }
   -- max_rows = 1000, -- rows kept per result (0 = no cap)
   -- scratch = { autosave = false, dir = '~/.local/state/squeal/scratch' },
+  -- keys = { ['<C-f>'] = '<C-w>' }, -- remaps in squeal only: its panes and its nvim (normal mode)
   connections = {
     -- ['local'] = { type = 'sqlite', path = '~/data/app.db' },
     -- ['pg dev'] = { type = 'postgres', url = 'postgres://me@localhost/dev', label = 'DEV', color = 'ok' },
@@ -214,6 +217,10 @@ pub struct Settings {
     pub scratch_dir: Option<PathBuf>,
     /// `colorscheme` and `background`: what squeal sets in its nvim.
     pub look: look::Look,
+    /// `keys = { ['<C-f>'] = '<C-w>' }`: one pane key standing for another,
+    /// in nvim notation (normalized like `keys::to_nvim` sends them).
+    /// nvim gets the same table as normal-mode maps (nvim/lua/squeal/init.lua).
+    pub keys: Vec<(String, String)>,
 }
 
 impl Settings {
@@ -226,11 +233,18 @@ impl Settings {
         }
     }
 
+    /// A key in the explorer or grid, after `keys` remaps.
+    pub fn pane_key<'a>(&'a self, key: &'a str) -> &'a str {
+        self.keys.iter().find(|(from, _)| from == key).map_or(key, |(_, to)| to.as_str())
+    }
+
     pub fn connection(&self, name: &str) -> Option<&Connection> {
         self.connections.iter().find(|c| c.name == name)
     }
 }
 
+// Built once per settings load, so its size doesn't matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq)]
 pub enum Loaded {
     Ok(Settings),
@@ -248,6 +262,32 @@ fn get_str(m: &[(Value, Value)], key: &str) -> Option<String> {
 
 fn get_port(m: &[(Value, Value)], key: &str) -> Option<u16> {
     get(m, key).and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok())
+}
+
+/// `<c-f>` → `<C-f>`, `<s-tab>` → `<S-Tab>`: how the panes see keys.
+/// Single characters and multi-key sequences stay as written.
+fn norm_key(k: &str) -> String {
+    let Some(inner) = k.strip_prefix('<').and_then(|k| k.strip_suffix('>')).filter(|i| !i.contains('<')) else {
+        return k.to_string();
+    };
+    let mut parts: Vec<String> = inner.split('-').map(str::to_string).collect();
+    let last = parts.pop().unwrap_or_default();
+    let mut out: Vec<String> = parts.iter().map(|m| m.to_uppercase()).collect();
+    out.push(if last.chars().count() == 1 {
+        last
+    } else {
+        let mut c = last.chars();
+        c.next().map_or(String::new(), |f| f.to_uppercase().chain(c.flat_map(char::to_lowercase)).collect())
+    });
+    let name = out.join("-");
+    // nvim's own spellings for a few names.
+    let name = match name.as_str() {
+        "Cr" | "Return" | "Enter" => "CR".into(),
+        "Esc" | "Escape" => "Esc".into(),
+        "Bs" => "BS".into(),
+        _ => name,
+    };
+    format!("<{name}>")
 }
 
 fn as_map(v: &Value) -> &[(Value, Value)] {
@@ -471,6 +511,15 @@ pub fn parse(params: &[Value]) -> Loaded {
             Some(n) => s.max_rows = Some(n as usize),
             None => s.warnings.push(format!("max_rows: expected a whole number, got {v}")),
         }
+    }
+    if let Some(keys) = get(root, "keys") {
+        for (k, v) in as_map(keys) {
+            match (k.as_str(), v.as_str()) {
+                (Some(from), Some(to)) if !from.is_empty() && !to.is_empty() => s.keys.push((norm_key(from), norm_key(to))),
+                _ => s.warnings.push(format!("keys: expected ['<key>'] = '<key>', got {k} = {v}")),
+            }
+        }
+        s.keys.sort();
     }
     if let Some(conns) = get(root, "connections") {
         walk(as_map(conns), &mut Vec::new(), &mut s.connections, &mut s.warnings, "");

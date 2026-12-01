@@ -116,6 +116,7 @@ impl Workspace {
             if let Some(set) = &app.results {
                 let mut next = ResultsView::new(set.clone(), app.results_seq);
                 if let Some(old) = &self.results {
+                    next.carry_inspect(old);
                     if old.dirty() > 0 && !old.saving {
                         let n = old.dirty();
                         app.nvim.echo(&format!("squeal: discarded {n} unsaved change{}", if n == 1 { "" } else { "s" }), "WarningMsg");
@@ -268,7 +269,15 @@ impl Workspace {
 
     /// Split `cols × rows` cells into panes and size the pane views.
     pub fn compute(&mut self, cols: usize, rows: usize) -> Layout {
-        let l = self.splits.layout(cols, rows, self.explorer_open, self.results_open && self.results.is_some());
+        let results = self.results_open && self.results.is_some();
+        let mut l = self.splits.layout(cols, rows, self.explorer_open, results);
+        if results && self.results.as_ref().is_some_and(|r| r.inspecting()) {
+            l = l.with_inspector();
+        }
+        if let Some(v) = self.results.as_mut() {
+            let (w, h) = l.inspector.map_or((0, 0), |r| (r.cols, r.rows));
+            v.layout_inspector(w, h);
+        }
         if let Some(r) = l.explorer {
             self.explorer.layout(r.rows);
         }
@@ -287,6 +296,8 @@ impl Workspace {
 
     /// A key while a pane has focus.
     pub fn pane_key(&mut self, key: &str, app: &mut App) -> Action {
+        let key = app.settings.pane_key(key).to_string();
+        let key = key.as_str();
         let out = match self.focus {
             Focus::Editor => return Action::Feed(key.into()),
             Focus::Explorer => self.explorer.key(key),
@@ -358,10 +369,35 @@ impl Workspace {
             let (c, rw) = local(&r);
             return Some((Focus::Results, c, rw));
         }
+        if l.inspector.is_some_and(|r| r.contains(col, row)) {
+            return None;
+        }
         l.editor.contains(col, row).then(|| {
             let (c, rw) = local(&l.editor);
             (Focus::Editor, c, rw)
         })
+    }
+
+    /// The inspector's row under grid cell (col, row), if it's there.
+    pub fn inspector_row(&self, col: usize, row: usize) -> Option<usize> {
+        let r = self.layout.inspector.filter(|r| r.contains(col, row))?;
+        Some(row - r.row)
+    }
+
+    /// A click on the inspector: the grid takes focus and goes to that field.
+    pub fn inspector_click(&mut self, row: usize) {
+        self.end_drag();
+        self.set_focus(Focus::Results);
+        if let Some(r) = self.results.as_mut() {
+            r.inspect_click(row);
+        }
+    }
+
+    /// The wheel over the inspector.
+    pub fn inspector_scroll(&mut self, lines: isize) {
+        if let Some(r) = self.results.as_mut() {
+            r.inspect_scroll(lines);
+        }
     }
 
     /// Click in a pane (editor clicks are forwarded to nvim by the view).
@@ -506,6 +542,29 @@ impl Workspace {
         if let Some(r) = self.layout.results {
             let line = place(r).top(px(pad) + m.cell_h * (r.row as f32 - 0.35)).h(m.cell_h * 0.7);
             out.push(line.cursor(CursorStyle::ResizeUpDown).into_any_element());
+        }
+        if let (Some(r), Some(v)) = (self.layout.inspector, self.results.as_ref()) {
+            let (view, font, focused) = (v.clone(), font.clone(), self.focus == Focus::Results);
+            let badge = badge(Some(&view.set.conn));
+            let total_h = m.cell_h * r.rows as f32 + px(2.0 * pad);
+            out.push(
+                place(r)
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |b, (), window, cx| {
+                                let p = Painter { font: &font, m, origin: b.origin };
+                                view.paint_inspector(&p, window, cx, r.cols, r.rows, focused, &t, badge.as_ref());
+                                // Separator down the middle of the gap column, edge to edge.
+                                let x = b.origin.x - m.cell_w * 0.5;
+                                let rule = Bounds::new(point(x, b.origin.y - px(pad)), size(px(1.0), total_h));
+                                window.paint_quad(fill(rule, hsla(t.separator)));
+                            },
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element(),
+            );
         }
         if let (Some(r), Some(v)) = (self.layout.results, self.results.as_ref()) {
             let (view, font, focused) = (v.clone(), font.clone(), self.focus == Focus::Results);

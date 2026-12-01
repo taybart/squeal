@@ -59,6 +59,12 @@ impl NvimView {
             cx.notify();
             return;
         }
+        if let Some(r) = self.ws.inspector_row(col, row) {
+            self.ws.inspector_click(r);
+            self.report_focus();
+            cx.notify();
+            return;
+        }
         let Some((pane, c, r)) = self.ws.hit(col, row) else { return };
         self.ws.click(pane, c, r, ev.click_count, &mut self.app);
         if pane == Focus::Editor {
@@ -154,6 +160,16 @@ impl NvimView {
             ScrollDelta::Lines(l) => (l.y, l.x * SIDE_STEP),
         };
         let Some((gcol, grow)) = self.cell_at(ev.position) else { return };
+        if self.ws.inspector_row(gcol, grow).is_some() {
+            self.scroll_acc += lines;
+            let whole = self.scroll_acc.trunc();
+            self.scroll_acc -= whole;
+            if whole != 0.0 {
+                self.ws.inspector_scroll(-(whole as isize));
+                cx.notify();
+            }
+            return;
+        }
         let Some((pane, col, row)) = self.ws.hit(gcol, grow) else { return };
         self.scroll_acc += lines;
         self.scroll_acc_x += cells;

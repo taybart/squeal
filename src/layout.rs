@@ -25,6 +25,8 @@ pub struct Layout {
     pub explorer: Option<Rect>,
     pub editor: Rect,
     pub results: Option<Rect>,
+    /// The row inspector, full height on the right (a gap column before it).
+    pub inspector: Option<Rect>,
     /// The whole grid, in cells.
     pub cols: usize,
     pub rows: usize,
@@ -77,6 +79,7 @@ impl Splits {
             explorer: (ex > 0).then_some(Rect { col: 0, row: 0, cols: ex, rows }),
             editor,
             results: (res > 0).then_some(Rect { col: editor.col, row: editor.rows, cols: right, rows: res }),
+            inspector: None,
             cols,
             rows,
         }
@@ -124,7 +127,29 @@ pub fn state_path() -> PathBuf {
     crate::commands::squeal_dir().join("layout.json")
 }
 
+/// The inspector's width, and how much the editor keeps beside it.
+const INSPECTOR_MIN: usize = 30;
+const INSPECTOR_MAX: usize = 64;
+const EDITOR_KEEPS: usize = 40;
+
 impl Layout {
+    /// Take a full-height column on the right for the row inspector, from
+    /// the editor and the results; skipped when the window is too narrow.
+    pub fn with_inspector(mut self) -> Layout {
+        let right = self.editor.cols;
+        let w = (right / 3).clamp(INSPECTOR_MIN, INSPECTOR_MAX);
+        if right < w + 1 + EDITOR_KEEPS {
+            return self;
+        }
+        let left = right - w - 1;
+        self.editor.cols = left;
+        if let Some(r) = self.results.as_mut() {
+            r.cols = left;
+        }
+        self.inspector = Some(Rect { col: self.editor.col + left + 1, row: 0, cols: w, rows: self.rows });
+        self
+    }
+
     /// The border under a point given in fractional cells, if any.
     pub fn border_at(&self, col: f32, row: f32) -> Option<Border> {
         if let Some(e) = self.explorer {
@@ -133,7 +158,8 @@ impl Layout {
             }
         }
         let r = self.results?;
-        (col >= r.col as f32 && (row - r.row as f32).abs() <= GRAB).then_some(Border::Results)
+        let across = col >= r.col as f32 && col < (r.col + r.cols) as f32;
+        (across && (row - r.row as f32).abs() <= GRAB).then_some(Border::Results)
     }
 }
 
@@ -190,7 +216,19 @@ mod tests {
         assert_eq!(l.border_at(60.0, 24.3), Some(Border::Results));
         assert_eq!(l.border_at(60.0, 24.5), None);
         assert_eq!(l.border_at(10.0, 24.0), None, "the explorer isn't over the line");
+        let with = Splits::default().layout(120, 40, true, true).with_inspector();
+        assert_eq!(with.border_at(110.0, 24.0), None, "not over the inspector");
         let no_results = Splits::default().layout(120, 40, true, false);
         assert_eq!(no_results.border_at(60.0, 24.0), None);
+    }
+
+    #[test]
+    fn inspector_takes_the_right_edge() {
+        let l = Splits::default().layout(160, 40, true, true).with_inspector();
+        // 160 - 32 explorer - 1 gap = 127 on the right; a third is 42.
+        assert_eq!(l.inspector, Some(Rect { col: 33 + 85, row: 0, cols: 42, rows: 40 }));
+        assert_eq!((l.editor.cols, l.results.unwrap().cols), (84, 84));
+        let narrow = Splits::default().layout(64, 40, false, true).with_inspector();
+        assert_eq!((narrow.inspector, narrow.editor.cols), (None, 64), "no room: skipped");
     }
 }

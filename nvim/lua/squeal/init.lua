@@ -189,6 +189,22 @@ function M.setup(subs)
   require('squeal.compat').apply()
 end
 
+-- `keys` from settings.lua: normal-mode maps in squeal's nvim only. They
+-- remap (so `<C-f>h` → `<C-w>h` reaches squeal's pane motions) and win
+-- over your config's maps of the same key while squeal runs.
+local applied_keys = {}
+function M.apply_keys(keys)
+  for _, lhs in ipairs(applied_keys) do pcall(vim.keymap.del, 'n', lhs) end
+  applied_keys = {}
+  if type(keys) ~= 'table' then return end
+  for lhs, rhs in pairs(keys) do
+    if type(lhs) == 'string' and type(rhs) == 'string' and lhs ~= '' then
+      vim.keymap.set('n', lhs, rhs, { remap = true, desc = 'squeal: keys ' .. rhs })
+      table.insert(applied_keys, lhs)
+    end
+  end
+end
+
 --- Replace a completion source (`:Squeal <sub> <Tab>`).
 function M.set_complete(name, items) M.complete[name] = items end
 

@@ -64,6 +64,7 @@ Explorer on the left (the active connection's tables), nvim on the right, result
 | `h l w b 0 $`, `<C-f> <C-b> H M L` | results | columns, pages, screen rows |
 | `y` / `Y` | results | yank cell / row as TSV (clipboard + `"` register) |
 | `V` | results | select rows; `y` yanks them as TSV, `d` marks them deleted, `:Squeal copy` uses them, `<Esc>` ends it |
+| `K` | results | row inspector: the cursor's row as field/value pairs in a full-height column on the right of the window, following the grid's cursor (`h`/`l` pick the field; a click on one goes there, the wheel scrolls it). Long values wrap and JSON is pretty-printed; pending edits show in diff colors. It stays open for the next result and hides with the grid; `K` again closes it |
 | `>` / `<` / `=`, counts | results | widen / narrow the column / back to its data width; or drag a header edge |
 | `<CR>` | launcher | connect and open its scratch pad (`+ new connection` opens the form) |
 | `<C-e>` / `⌘N` / `<C-x>` | launcher | edit (the form for connections.lua entries, settings.lua in nvim for yours, save for unsaved ones) / new connection (in the selected one's folder) / delete a connections.lua entry (`y` confirms), forget an unsaved one |
@@ -111,6 +112,8 @@ Evaluated by the embedded nvim (`dofile`), so it can use `os.getenv`, `vim.fn.sy
 `connections.lua` lives next to settings.lua: plain data (`return { ['pg dev'] = { type = 'postgres', … } }`). squeal owns it and rewrites it whole when the form saves or deletes, so keep anything hand-written (comments, functions, `os.getenv`) in settings.lua. Both files are loaded together and saving either reloads; if a name is in both, settings.lua wins (with one warning). The launcher shows them all; `<C-e>` opens whichever file a connection comes from.
 
 Menu bar: **squeal → Settings… (⌘,)**, and **Connection** with every connection (✓ on the active one), New Connection… (⇧⌘N), Edit Current Connection…, Show Connections (⌘P, the launcher) and Reload Settings. Folders are submenus.
+
+**Keys.** `keys = { ['<C-f>'] = '<C-w>' }` remaps keys inside squeal only. In the explorer and the grid each entry makes one key act as another (so `<C-f>h` moves to the pane on the left, and `<C-f>` stops paging down in the grid; `<PageDown>` still does). In squeal's nvim, each becomes a normal-mode map that remaps (`<C-f>h` → `<C-w>h`, past the last window into the panes too), set while squeal runs and taken away on a reload without it; it wins over your config's map of the same key. Your terminal nvim never sees these. Pane remaps are one key to one key; nvim takes any lhs.
 
 `colorscheme = 'gruvbox'` runs `:colorscheme` in squeal's nvim when settings load and when the name changes on reload (skipped if it's already active; an unknown name warns). Without it you get whatever your nvim config sets.
 
