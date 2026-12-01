@@ -5,9 +5,11 @@
 //! `j`/`k` rows, `i`/`a`/`<CR>` edit, `h`/`l` toggles and swatches, `⌘t`
 //! test, `⌘↵` save (tests first), `<Esc>`/`q` cancel.
 //!
-//! Saved connections go to connections.lua. Plain passwords are refused: use
-//! an `op://` reference, or leave it empty for ~/.pgpass / PGPASSWORD. The
-//! url (or sqlite path) can be an `op://` reference too.
+//! Saved connections go to connections.lua, which never holds a password: a
+//! typed one is stored in the Keychain or 1Password when you save (you pick),
+//! and the file gets the reference. Or use an `op://` / `keychain:` reference
+//! directly, or leave it empty for ~/.pgpass / PGPASSWORD. The url (or sqlite
+//! path) can be a reference too.
 
 mod onepassword;
 mod url;
@@ -22,7 +24,7 @@ pub use paint::{row_y, FIELD_X};
 #[cfg(test)]
 mod tests;
 
-use crate::secrets::SecretRef;
+use crate::secrets::{self, SecretRef};
 use crate::settings::{self, Connection, DbKind, Source};
 
 /// Badge colors offered as swatches (theme Diagnostic groups).
@@ -39,6 +41,8 @@ pub enum Row {
     Password,
     Badge,
     Color,
+    /// Confirm before statements that change data (and grid saves).
+    Production,
 }
 
 impl Row {
@@ -51,11 +55,14 @@ impl Row {
             Row::Password => "password",
             Row::Badge => "badge",
             Row::Color => "color",
+            Row::Production => "production",
         }
     }
 
     fn from_key(k: &str) -> Option<Row> {
-        [Row::Type, Row::Name, Row::Target, Row::Ssh, Row::Password, Row::Badge, Row::Color].into_iter().find(|r| r.key() == k)
+        [Row::Type, Row::Name, Row::Target, Row::Ssh, Row::Password, Row::Badge, Row::Color, Row::Production]
+            .into_iter()
+            .find(|r| r.key() == k)
     }
 
     fn is_text(self) -> bool {
@@ -84,6 +91,9 @@ pub enum FormOutcome {
     Notify(String),
     /// ⌘O: pick an `op://` reference for the password (`picked` gets it).
     PickSecret,
+    /// Saving with a typed password: store it (Keychain or 1Password, the
+    /// user picks) and hand the reference to `stored`.
+    StorePassword { conn: String, user: Option<String>, host: Option<String>, password: String },
 }
 
 /// One problem with the form: which row, and whether it blocks saving.
@@ -107,9 +117,13 @@ pub struct ConnForm {
     pub ssh: String,
     /// An `ssh.key` from the file being edited (the form has no row for it).
     ssh_key: Option<String>,
+    /// 1Password accounts of the edited connection's references (no row
+    /// either): kept while the reference stays the same.
+    op_accounts: Vec<(String, String)>,
     pub label: String,
     /// Index into `COLORS`.
     pub color: usize,
+    pub production: bool,
     /// The row under the cursor.
     pub row: Row,
     /// The row open in an nvim field.
@@ -117,7 +131,8 @@ pub struct ConnForm {
     pub test: TestState,
     /// ⌘↵ pressed: test, then write if it worked.
     pub saving: bool,
-    /// The 1Password picker is open in nvim (⌘O): the form hides, keys go to nvim.
+    /// A picker is open in nvim (⌘O's 1Password items, or where to store a
+    /// typed password): the form hides, keys go to nvim.
     pub picking: bool,
     /// Other connections' names and where they live, for clashes.
     taken: Vec<(String, Source)>,
@@ -137,8 +152,10 @@ impl ConnForm {
             password: String::new(),
             ssh: String::new(),
             ssh_key: None,
+            op_accounts: Vec::new(),
             label: String::new(),
             color: 3,
+            production: false,
             row: Row::Name,
             field: None,
             test: TestState::Idle,
@@ -170,13 +187,15 @@ impl ConnForm {
         f.label = c.label.clone().unwrap_or_default();
         f.ssh = c.ssh.as_ref().map(settings::uri::ssh_target).unwrap_or_default();
         f.ssh_key = c.ssh.as_ref().and_then(|s| s.key.clone());
+        f.op_accounts = c.secrets.iter().filter_map(|s| Some((s.reference.clone(), s.account.clone()?))).collect();
         f.color = c.color.as_deref().and_then(|col| COLORS.iter().position(|x| *x == col)).unwrap_or(3);
+        f.production = c.production;
         f
     }
 
     /// Saving a temporary (`:Squeal connect <uri>`) connection: a new one,
     /// pre-filled. A password in the url moves to the password row, where
-    /// the form asks for an op:// reference instead (Test still uses it).
+    /// saving stores it in the Keychain or 1Password (Test still uses it).
     pub fn save_temp(c: &Connection, taken: Vec<(String, Source)>) -> Self {
         let mut f = Self::edit(c, taken);
         f.editing = None;
@@ -198,7 +217,7 @@ impl ConnForm {
         if self.kind == DbKind::Postgres {
             v.push(Row::Password);
         }
-        v.extend([Row::Badge, Row::Color]);
+        v.extend([Row::Badge, Row::Color, Row::Production]);
         v
     }
 
@@ -258,8 +277,19 @@ impl ConnForm {
         Some((x + paint::FIELD_X + 1, y + paint::row_y(r), self.field_width(r)))
     }
 
+    /// An `op://` or `keychain:` reference, not a value.
     fn is_op(s: &str) -> bool {
-        s.starts_with("op://")
+        secrets::is_reference(s)
+    }
+
+    /// The account a reference had in the file being edited.
+    fn account_of(&self, reference: &str) -> Option<String> {
+        self.op_accounts.iter().find(|(r, _)| r == reference).map(|(_, a)| a.clone())
+    }
+
+    /// A typed password (not a reference): saving stores it first.
+    pub fn plain_password(&self) -> bool {
+        self.kind == DbKind::Postgres && !self.password.is_empty() && !Self::is_op(&self.password)
     }
 
     pub fn problems(&self) -> Vec<Problem> {
@@ -278,7 +308,7 @@ impl ConnForm {
             DbKind::Postgres => match split_url(&self.url) {
                 None => err(Row::Target, "expected postgres://user@host:5432/db".into()),
                 Some(p) if p.password => {
-                    err(Row::Target, "the url has a password: put an op:// reference in password instead".into())
+                    err(Row::Target, "the url has a password: move it to the password row".into())
                 }
                 Some(_) => {}
             },
@@ -286,9 +316,6 @@ impl ConnForm {
         }
         if !self.ssh.is_empty() && settings::uri::parse_ssh(&self.ssh).is_none() {
             err(Row::Ssh, "expected a host from ~/.ssh/config, or user@host:port".into());
-        }
-        if self.kind == DbKind::Postgres && !self.password.is_empty() && !Self::is_op(&self.password) {
-            err(Row::Password, "plain passwords aren't saved: use an op:// reference, or leave it empty for ~/.pgpass".into());
         }
         out
     }
@@ -300,7 +327,7 @@ impl ConnForm {
         let mut password = None;
         if self.kind == DbKind::Postgres && !self.password.is_empty() {
             if Self::is_op(&self.password) {
-                secrets.push(SecretRef { field: "password", reference: self.password.clone() });
+                secrets.push(SecretRef { field: "password", reference: self.password.clone(), account: self.account_of(&self.password) });
             } else if for_test {
                 password = Some(self.password.clone());
             }
@@ -312,7 +339,7 @@ impl ConnForm {
         };
         let target_op = Self::is_op(target.1);
         if target_op {
-            secrets.push(SecretRef { field: target.0, reference: target.1.clone() });
+            secrets.push(SecretRef { field: target.0, reference: target.1.clone(), account: self.account_of(target.1) });
         }
         let label = Some(self.label.clone()).filter(|l| !l.is_empty());
         Connection {
@@ -334,6 +361,7 @@ impl ConnForm {
             color: label.as_ref().map(|_| COLORS[self.color].to_string()),
             label,
             secrets,
+            production: self.production,
         }
     }
 
@@ -361,8 +389,33 @@ impl ConnForm {
             self.row = self.problems()[0].row;
             return FormOutcome::Notify(format!("{n} problem{} to fix before saving", if n == 1 { "" } else { "s" }));
         }
+        if self.plain_password() {
+            // Store it first; `stored` comes back here with the reference.
+            let parts = split_url(&self.url);
+            self.picking = true;
+            return FormOutcome::StorePassword {
+                conn: self.name.clone(),
+                user: parts.as_ref().and_then(|p| p.user.clone()),
+                host: parts.map(|p| p.host).filter(|h| !h.is_empty()),
+                password: self.password.clone(),
+            };
+        }
         self.saving = true;
         self.start_test()
+    }
+
+    /// Where the typed password went: its reference (then saving carries on),
+    /// None if the choice was cancelled, or why storing failed.
+    pub fn stored(&mut self, result: Result<Option<String>, String>) -> FormOutcome {
+        self.picking = false;
+        match result {
+            Ok(Some(reference)) => {
+                self.password = reference;
+                self.save()
+            }
+            Ok(None) => FormOutcome::Notify("not saved: a typed password goes to the Keychain or 1Password (or leave it empty)".into()),
+            Err(e) => FormOutcome::Notify(e),
+        }
     }
 
     /// A test came back. While saving, a good test writes the connection.
@@ -401,6 +454,7 @@ impl ConnForm {
                 self.test = TestState::Idle;
             }
             Row::Color => self.color = (self.color as isize + by).rem_euclid(COLORS.len() as isize) as usize,
+            Row::Production => self.production = !self.production,
             _ => {}
         }
     }
@@ -413,7 +467,7 @@ impl ConnForm {
             "j" | "<Down>" | "<Tab>" | "<C-n>" => self.step(1),
             "k" | "<Up>" | "<S-Tab>" | "<C-p>" => self.step(-1),
             "g" => self.row = Row::Type,
-            "G" => self.row = Row::Color,
+            "G" => self.row = Row::Production,
             "i" | "I" if self.row.is_text() => return self.open_field("i"),
             "a" | "A" | "<CR>" if self.row.is_text() => return self.open_field("a"),
             "c" | "s" | "S" if self.row.is_text() => {
@@ -484,6 +538,12 @@ impl ConnForm {
                 let want = if x < paint::FIELD_X + paint::TYPE_PG_W { DbKind::Postgres } else { DbKind::Sqlite };
                 if x >= paint::FIELD_X && want != self.kind {
                     self.shift(1);
+                }
+            }
+            Row::Production => {
+                if x >= paint::FIELD_X {
+                    let want = x < paint::FIELD_X + paint::TOGGLE_OFF_W;
+                    self.production = !want;
                 }
             }
             Row::Color => {

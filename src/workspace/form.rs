@@ -103,6 +103,7 @@ impl Workspace {
             FormOutcome::Cancel => self.form = None,
             FormOutcome::Notify(m) => app.nvim.echo(&format!("squeal: {m}"), "WarningMsg"),
             FormOutcome::PickSecret => app.pick_op(),
+            FormOutcome::StorePassword { conn, user, host, password } => app.store_password(conn, user, host, password),
         }
     }
 
@@ -111,6 +112,12 @@ impl Workspace {
         if let Some(result) = app.op_picked.take() {
             if let Some(f) = self.form.as_mut() {
                 let out = f.picked(result);
+                self.apply_form(out, app);
+            }
+        }
+        if let Some(result) = app.secret_stored.take() {
+            if let Some(f) = self.form.as_mut() {
+                let out = f.stored(result);
                 self.apply_form(out, app);
             }
         }

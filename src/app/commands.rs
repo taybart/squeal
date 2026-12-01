@@ -12,12 +12,26 @@ impl App {
         let nvim = &self.nvim;
         match cmd.sub.as_str() {
             "run" => {
-                let mut stmts = statements(cmd);
+                let stmts = statements(cmd);
                 let Some(conn) = self.run_conn(cmd) else { return };
-                match stmts.len() {
-                    0 => nvim.echo("squeal: no statement under cursor", "WarningMsg"),
-                    1 => self.execute(&conn, stmts.remove(0)),
-                    _ => self.run_script(&conn, stmts),
+                if stmts.is_empty() {
+                    return nvim.echo("squeal: no statement under cursor", "WarningMsg");
+                }
+                // A production connection asks before anything that changes data.
+                if conn.production && stmts.iter().any(|s| crate::sql::changes_data(s)) {
+                    return self.confirm_run(conn, stmts);
+                }
+                self.run_statements(&conn, stmts);
+            }
+            // Internal: the production dialog's answer.
+            "run_confirmed" => {
+                if let Some((conn, stmts)) = self.pending_run.take() {
+                    self.run_statements(&conn, stmts);
+                }
+            }
+            "run_cancelled" => {
+                if self.pending_run.take().is_some() {
+                    nvim.echo("squeal: not run", "WarningMsg");
                 }
             }
             "select" => {
@@ -92,6 +106,7 @@ impl App {
                 let i = cmd.args.first().and_then(|a| a.parse().ok());
                 self.on_op_answer(&cmd.sub, i);
             }
+            "store_secret" => self.on_store_answer(cmd.args.first().and_then(|a| a.parse().ok())),
             "connection" => match cmd.args.split_first() {
                 Some((save, name)) if save == "save" => {
                     let name = Some(name.join(" ")).filter(|n| !n.is_empty()).or(self.active.clone());

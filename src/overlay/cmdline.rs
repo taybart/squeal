@@ -14,7 +14,23 @@ impl Overlay<'_> {
         let prefix = format!("{}{}{}", cl.firstc, cl.prompt, " ".repeat(cl.indent));
         let prefix_w = prefix.chars().count() as f32 * self.cw();
 
-        let (before, after) = split_at(&cl.content, cl.pos);
+        // Columns the text gets: the panel's inner width, less the prefix.
+        let vw = f32::from(self.vp.width);
+        let center_w = (vw * 0.6).max(self.cw() * 50.0).min(vw - 32.0);
+        let inner = match self.cmdline_pos {
+            CmdlinePos::Center => center_w - 2.0 - 2.0 * PANEL_PAD_X,
+            CmdlinePos::Bottom => vw - 2.0 * self.pad,
+        };
+        let avail = ((inner - prefix_w) / self.cw()).floor().max(1.0) as usize;
+        // Too long to fit: scroll so the cursor stays in view, with `…`
+        // marking text cut off on either side.
+        let total = line_text(&cl.content).chars().count();
+        let cursor = char_count_upto(&cl.content, cl.pos);
+        let special = usize::from(cl.special.is_some());
+        let view = scroll(total + special, cursor, avail);
+
+        let content = slice_chars(&cl.content, view.start, view.end.min(total));
+        let (before, after) = split_at(&content, byte_of(&content, cursor.saturating_sub(view.start)));
         let mut row = div()
             .flex()
             .flex_row()
@@ -22,18 +38,26 @@ impl Overlay<'_> {
             .whitespace_nowrap()
             .overflow_hidden()
             .h(self.m.cell_h)
-            .child(div().text_color(hsla(accent)).child(prefix))
+            .child(div().text_color(hsla(accent)).child(prefix));
+        if view.left {
+            row = row.child(div().text_color(hsla(accent)).child("…"));
+        }
+        row = row
             .child(self.styled(&before, fg))
             .child(div().w(px(2.0)).h(self.m.cell_h * 0.85).bg(hsla(cursor_color)));
         if let Some((c, _shift)) = &cl.special {
             row = row.child(div().text_color(hsla(accent)).child(c.clone()));
         }
         row = row.child(self.styled(&after, fg));
+        if view.right {
+            row = row.child(div().text_color(hsla(accent)).child("…"));
+        }
+        // Where char 0 would be, so the popupmenu lines up with scrolled text.
+        let shift = (usize::from(view.left) as f32 - view.start as f32) * self.cw();
 
         let (mut panel, top, height, text_x) = match self.cmdline_pos {
             CmdlinePos::Center => {
-                let vw = f32::from(self.vp.width);
-                let w = (vw * 0.6).max(self.cw() * 50.0).min(vw - 32.0);
+                let w = center_w;
                 let left = (vw - w) / 2.0;
                 let top = (f32::from(self.vp.height) * 0.2).round();
                 let height = rows as f32 * self.ch() + 2.0 * PANEL_PAD_Y + 2.0;
@@ -73,8 +97,55 @@ impl Overlay<'_> {
             panel = panel.child(div().h(self.m.cell_h).whitespace_nowrap().child(self.styled(line, fg)));
         }
         panel = panel.child(row);
-        Some((panel.into_any_element(), CmdGeom { top, height, text_x }))
+        Some((panel.into_any_element(), CmdGeom { top, height, text_x: text_x + shift }))
     }
+}
+
+/// The part of a cmdline that's shown: chars `start..end`, and whether
+/// there's more to the left / right (each marked with a 1-column `…`).
+#[derive(Debug, PartialEq)]
+pub struct View {
+    pub start: usize,
+    pub end: usize,
+    pub left: bool,
+    pub right: bool,
+}
+
+/// What `total` chars with the cursor at `cursor` show in `avail` columns.
+/// The cursor keeps a few chars of context ahead of it, like 'sidescrolloff'.
+pub fn scroll(total: usize, cursor: usize, avail: usize) -> View {
+    // Room for the cursor bar past the last char.
+    if total < avail {
+        return View { start: 0, end: total, left: false, right: false };
+    }
+    const AHEAD: usize = 8;
+    // Columns for text when both markers show.
+    let inner = avail.saturating_sub(2).max(1);
+    let ahead = AHEAD.min(inner / 3);
+    // Leftmost start that still shows the cursor plus `ahead` chars.
+    let mut start = (cursor + ahead + 1).saturating_sub(inner);
+    // At the far end, fill the line instead of leaving space.
+    start = start.min((total + 1).saturating_sub(avail - 1));
+    if start == 0 {
+        // No left marker: one more column for text.
+        let end = (avail - 1).min(total);
+        return View { start: 0, end, left: false, right: end < total };
+    }
+    let room = if start + (avail - 1) > total { avail - 1 } else { inner };
+    let end = (start + room).min(total);
+    View { start, end, left: true, right: end < total }
+}
+
+/// Chars `from..to` of a line, keeping each chunk's style.
+fn slice_chars(line: &Line, from: usize, to: usize) -> Line {
+    let (_, rest) = split_at(line, byte_of(line, from));
+    split_at(&rest, byte_of(&rest, to - from)).0
+}
+
+/// The byte offset of char `n` in a line's text.
+fn byte_of(line: &Line, n: usize) -> usize {
+    let t = line_text(line);
+    t.char_indices().nth(n).map_or(t.len(), |(b, _)| b)
 }
 
 /// Split chunks at a byte offset into the concatenated text.
@@ -127,6 +198,40 @@ mod tests {
         assert_eq!(b.len(), 2);
         let (b, a) = split_at(&l, 100);
         assert_eq!((line_text(&b), line_text(&a)), ("echo 'hé'".into(), "".into()));
+    }
+
+    #[test]
+    fn long_cmdlines_scroll_to_the_cursor() {
+        let shown = |v: &View| (v.start, v.end, v.left, v.right);
+        // Fits (with room for the cursor at the end).
+        assert_eq!(shown(&scroll(10, 10, 20)), (0, 10, false, false));
+        // Cursor at the end of a long line: the tail, marked on the left.
+        let v = scroll(100, 100, 20);
+        assert_eq!(shown(&v), (82, 100, true, false));
+        assert!(v.end - v.start + 1 + 1 <= 20, "text, marker and cursor fit");
+        // Cursor at the start: the head, marked on the right.
+        assert_eq!(shown(&scroll(100, 0, 20)), (0, 19, false, true));
+        // In the middle: context ahead of the cursor, both markers.
+        let v = scroll(100, 50, 20);
+        assert!(v.left && v.right && v.start < 50 && 50 + 6 <= v.end, "{v:?}");
+        assert!(v.end - v.start + 2 <= 20);
+        // Cursor always inside the view.
+        for avail in [3, 5, 20, 80] {
+            for cursor in 0..=120 {
+                let v = scroll(120, cursor, avail);
+                assert!(v.start <= cursor && cursor <= v.end, "{avail} {cursor} {v:?}");
+                let cols = v.end - v.start + usize::from(v.left) + usize::from(v.right);
+                assert!(cols <= avail, "{avail} {cursor} {v:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn slices_keep_styles() {
+        let l = line(&[("abc", 1), ("déf", 2)]);
+        let s = slice_chars(&l, 2, 5);
+        assert_eq!(line_text(&s), "cdé");
+        assert_eq!(s.len(), 2);
     }
 
     #[test]

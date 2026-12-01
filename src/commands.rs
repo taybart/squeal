@@ -21,6 +21,18 @@ pub fn squeal_dir() -> PathBuf {
     }
 }
 
+/// Where squeal keeps long-lived state that isn't config (scratch pads):
+/// `$SQUEAL_STATE_DIR`, else `$XDG_STATE_HOME/squeal`, else ~/.local/state/squeal.
+pub fn state_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("SQUEAL_STATE_DIR") {
+        return PathBuf::from(settings::expand(&d));
+    }
+    match std::env::var("XDG_STATE_HOME") {
+        Ok(d) if !d.is_empty() => PathBuf::from(settings::expand(&d)).join("squeal"),
+        _ => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state/squeal"),
+    }
+}
+
 pub struct Sub {
     pub name: &'static str,
     pub desc: &'static str,

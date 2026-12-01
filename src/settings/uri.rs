@@ -46,6 +46,7 @@ pub fn from_uri(arg: &str) -> Option<Connection> {
         label: None,
         color: None,
         secrets: Vec::new(),
+        production: false,
     };
     if let Some(p) = split_url(s) {
         if p.host.is_empty() {

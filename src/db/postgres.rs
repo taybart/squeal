@@ -1,7 +1,8 @@
 use super::edit;
 use super::{Cell, ColumnInfo, ColumnMeta, DbResult, Driver, Edit, IndexInfo, QueryResult, TableRef};
 use crate::settings::Connection;
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgRow, PgTypeInfo, PgTypeKind};
+use sqlx::postgres::types::PgInterval;
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgRow, PgTypeInfo, PgTypeKind, PgValueFormat};
 use sqlx::types::chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use sqlx::types::{Decimal, JsonValue, Uuid};
 use sqlx::{Column, Executor, Row, Statement, TypeInfo, ValueRef};
@@ -101,14 +102,127 @@ fn cell(row: &PgRow, i: usize, ti: &PgTypeInfo) -> Cell {
         "TIME" => other(row.try_get::<NaiveTime, _>(i)),
         "BYTEA" => row.try_get::<Vec<u8>, _>(i).map(Cell::Bytes),
         "TEXT" | "VARCHAR" | "BPCHAR" | "NAME" | "CITEXT" | "CHAR" => row.try_get::<String, _>(i).map(Cell::Text),
+        "INTERVAL" => row.try_get::<PgInterval, _>(i).map(|v| Cell::Other(interval(&v))),
+        "INET" | "CIDR" | "MACADDR" | "MACADDR8" => {
+            match row.try_get_raw(i).ok().and_then(|raw| raw.as_bytes().ok().and_then(|b| network(ty, b))) {
+                Some(s) => Ok(Cell::Other(s)),
+                None => return Cell::Unsupported(format!("<{}>", ty.to_lowercase())),
+            }
+        }
         // Enums are sent as their label. Anything else comes in binary, so
         // reading it as a string would be garbage: show the type instead.
         _ => match ti.kind() {
             PgTypeKind::Enum(_) => row.try_get_unchecked::<String, _>(i).map(Cell::Text),
-            _ => return Cell::Unsupported(format!("<{}>", ty.to_lowercase())),
+            PgTypeKind::Array(elem) => match array(row, i, elem) {
+                Some(s) => Ok(Cell::Other(s)),
+                None => return Cell::Unsupported(format!("<{}>", ty.to_lowercase())),
+            },
+            // Text-format values (rare) are readable as they are.
+            _ => match row.try_get_raw(i) {
+                Ok(raw) if raw.format() == PgValueFormat::Text => raw.as_str().map(|s| Cell::Other(s.to_string())).map_err(sqlx::Error::Decode),
+                _ => return Cell::Unsupported(format!("<{}>", ty.to_lowercase())),
+            },
         },
     };
     r.unwrap_or_else(|_| Cell::Unsupported(format!("<{}>", ty.to_lowercase())))
+}
+
+/// An interval the way postgres prints it (`IntervalStyle = postgres`), so
+/// it casts back unchanged: `1 year 2 mons 3 days 04:05:06.5`.
+fn interval(v: &PgInterval) -> String {
+    let mut parts = Vec::new();
+    let (years, months) = (v.months / 12, v.months % 12);
+    let unit = |n: i32, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    if years != 0 {
+        parts.push(unit(years, "year", "years"));
+    }
+    if months != 0 {
+        parts.push(unit(months, "mon", "mons"));
+    }
+    if v.days != 0 {
+        parts.push(unit(v.days, "day", "days"));
+    }
+    if v.microseconds != 0 || parts.is_empty() {
+        let us = v.microseconds.unsigned_abs();
+        let (h, m, s, frac) = (us / 3_600_000_000, us / 60_000_000 % 60, us / 1_000_000 % 60, us % 1_000_000);
+        let sign = if v.microseconds < 0 { "-" } else { "" };
+        let mut t = format!("{sign}{h:02}:{m:02}:{s:02}");
+        if frac != 0 {
+            t.push_str(format!(".{frac:06}").trim_end_matches('0'));
+        }
+        parts.push(t);
+    }
+    parts.join(" ")
+}
+
+/// inet / cidr / macaddr from their binary form, printed as postgres does.
+fn network(ty: &str, b: &[u8]) -> Option<String> {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(":");
+    match ty {
+        "MACADDR" if b.len() == 6 => Some(hex(b)),
+        "MACADDR8" if b.len() == 8 => Some(hex(b)),
+        // family (2 = v4, 3 = v6), prefix bits, is_cidr, address length, address.
+        "INET" | "CIDR" if b.len() >= 4 && b.len() == 4 + b[3] as usize => {
+            let (bits, addr) = (b[1], &b[4..]);
+            let (ip, max) = match (b[0], addr.len()) {
+                (2, 4) => (Ipv4Addr::new(addr[0], addr[1], addr[2], addr[3]).to_string(), 32),
+                (3, 16) => (Ipv6Addr::from(<[u8; 16]>::try_from(addr).ok()?).to_string(), 128),
+                _ => return None,
+            };
+            Some(if ty == "CIDR" || bits != max { format!("{ip}/{bits}") } else { ip })
+        }
+        _ => None,
+    }
+}
+
+/// A one-dimensional array of a type we read, in postgres's text form
+/// (`{1,2,NULL}`, `{"a b",c}`) so editing it casts back. None otherwise
+/// (multi-dimensional arrays, element types we don't decode).
+fn array(row: &PgRow, i: usize, elem: &PgTypeInfo) -> Option<String> {
+    fn items<'r, T>(row: &'r PgRow, i: usize, show: impl Fn(T) -> String) -> Option<Vec<Option<String>>>
+    where
+        T: sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
+        Vec<Option<T>>: sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
+    {
+        row.try_get::<Vec<Option<T>>, _>(i).ok().map(|v| v.into_iter().map(|x| x.map(&show)).collect())
+    }
+    let s = |x: String| x;
+    let v = match elem.name() {
+        "BOOL" => items::<bool>(row, i, |b| if b { "t".into() } else { "f".into() }),
+        "INT2" => items::<i16>(row, i, |x| x.to_string()),
+        "INT4" => items::<i32>(row, i, |x| x.to_string()),
+        "INT8" => items::<i64>(row, i, |x| x.to_string()),
+        "FLOAT4" => items::<f32>(row, i, |x| x.to_string()),
+        "FLOAT8" => items::<f64>(row, i, |x| x.to_string()),
+        "NUMERIC" => items::<Decimal>(row, i, |x| x.to_string()),
+        "UUID" => items::<Uuid>(row, i, |x| x.to_string()),
+        "JSON" | "JSONB" => items::<JsonValue>(row, i, |x| x.to_string()),
+        "TIMESTAMPTZ" => items::<DateTime<Utc>>(row, i, |x| x.to_string()),
+        "TIMESTAMP" => items::<NaiveDateTime>(row, i, |x| x.to_string()),
+        "DATE" => items::<NaiveDate>(row, i, |x| x.to_string()),
+        "TIME" => items::<NaiveTime>(row, i, |x| x.to_string()),
+        "INTERVAL" => items::<PgInterval>(row, i, |x| interval(&x)),
+        "TEXT" | "VARCHAR" | "BPCHAR" | "NAME" | "CITEXT" | "CHAR" => items::<String>(row, i, s),
+        _ => None,
+    }?;
+    Some(array_literal(&v))
+}
+
+/// `{a,"b c",NULL}`: elements quoted when postgres would.
+pub(crate) fn array_literal(items: &[Option<String>]) -> String {
+    let quoted = |x: &str| {
+        let plain = !x.is_empty()
+            && !x.eq_ignore_ascii_case("null")
+            && !x.chars().any(|c| matches!(c, '{' | '}' | ',' | '"' | '\\') || c.is_whitespace());
+        if plain {
+            x.to_string()
+        } else {
+            format!("\"{}\"", x.replace('\\', "\\\\").replace('"', "\\\""))
+        }
+    };
+    let inner: Vec<String> = items.iter().map(|x| x.as_deref().map_or_else(|| "NULL".into(), quoted)).collect();
+    format!("{{{}}}", inner.join(","))
 }
 
 /// Values go over as text and are cast to the column's type server-side, so
@@ -267,5 +381,41 @@ impl Driver for PgDriver {
         }
         tx.commit().await.map_err(err)?;
         Ok(total)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn intervals_print_like_postgres() {
+        let iv = |months, days, microseconds| interval(&PgInterval { months, days, microseconds });
+        assert_eq!(iv(14, 3, 14_706_500_000), "1 year 2 mons 3 days 04:05:06.5");
+        assert_eq!(iv(1, 1, 0), "1 mon 1 day");
+        assert_eq!(iv(0, 0, 0), "00:00:00");
+        assert_eq!(iv(-12, 0, -1_000_001), "-1 years -00:00:01.000001");
+    }
+
+    #[test]
+    fn networks_decode_from_binary() {
+        assert_eq!(network("INET", &[2, 32, 0, 4, 10, 0, 0, 1]).as_deref(), Some("10.0.0.1"));
+        assert_eq!(network("INET", &[2, 24, 0, 4, 10, 0, 0, 1]).as_deref(), Some("10.0.0.1/24"));
+        assert_eq!(network("CIDR", &[2, 32, 1, 4, 10, 0, 0, 1]).as_deref(), Some("10.0.0.1/32"));
+        let mut v6 = vec![3, 64, 0, 16];
+        v6.extend([0u8; 15]);
+        v6.push(1);
+        assert_eq!(network("INET", &v6).as_deref(), Some("::1/64"));
+        assert_eq!(network("MACADDR", &[8, 0, 0x2b, 1, 2, 3]).as_deref(), Some("08:00:2b:01:02:03"));
+        assert_eq!(network("INET", &[2, 32, 0, 9, 1]), None, "truncated");
+    }
+
+    #[test]
+    fn array_literals_quote_like_postgres() {
+        let v = |xs: &[Option<&str>]| array_literal(&xs.iter().map(|x| x.map(str::to_string)).collect::<Vec<_>>());
+        assert_eq!(v(&[Some("1"), Some("2")]), "{1,2}");
+        assert_eq!(v(&[Some("a b"), None, Some("null"), Some("")]), r#"{"a b",NULL,"null",""}"#);
+        assert_eq!(v(&[Some(r#"q"x\y"#), Some("a,b")]), r#"{"q\"x\\y","a,b"}"#);
+        assert_eq!(v(&[]), "{}");
     }
 }

@@ -4851,6 +4851,7 @@ dependencies = [
  "futures-util",
  "gpui",
  "rmpv",
+ "security-framework",
  "serde_json",
  "sqlx",
  "tokio",

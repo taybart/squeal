@@ -25,6 +25,7 @@ pub(crate) fn conn(name: &str, kind: DbKind) -> Connection {
         label: None,
         color: None,
         secrets: Vec::new(),
+        production: false,
     }
 }
 
@@ -398,10 +399,17 @@ fn postgres_when_available() {
             .await
             .unwrap_err();
         assert!(e.contains("too long"), "{e}");
-        // Arrays aren't decoded yet, and can't be written back.
+        // Arrays show in postgres's text form; intervals and inet too.
         d.execute("insert into squeal_k values (1, 'k', 'abc', '{1,2}')").await.unwrap();
         let r = d.execute("select tags from squeal_k").await.unwrap();
-        assert_eq!(r.rows[0][0], Cell::Unsupported("<int4[]>".into()));
+        assert_eq!(r.rows[0][0], Cell::Other("{1,2}".into()));
+        let r = d
+            .execute("select array['a b', null, 'c']::text[], interval '1 year 2 mons 3 days 04:05:06.5', \
+                      '10.0.0.1'::inet, '10.0.0.0/8'::cidr, '::1/64'::inet, '08:00:2b:01:02:03'::macaddr")
+            .await
+            .unwrap();
+        let shown: Vec<String> = r.rows[0].iter().map(Cell::display).collect();
+        assert_eq!(shown, ["{\"a b\",NULL,c}", "1 year 2 mons 3 days 04:05:06.5", "10.0.0.1", "10.0.0.0/8", "::1/64", "08:00:2b:01:02:03"]);
         d.execute("drop table squeal_t; drop table squeal_k").await.unwrap();
     });
 }

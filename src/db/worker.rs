@@ -35,6 +35,8 @@ pub enum Job {
     /// The form's 1Password picker: item titles, then one item's field labels.
     OpItems,
     OpFields { id: String, title: String },
+    /// The form's typed password: store it, get back its reference.
+    StoreSecret { to: crate::secrets::Store, conn: String, user: Option<String>, host: Option<String>, password: String },
 }
 
 #[derive(Debug)]
@@ -52,6 +54,8 @@ pub enum JobResult {
     Tested { token: u64, result: Result<String, String> },
     OpItems(Result<Vec<OpItem>, String>),
     OpFields { title: String, result: Result<Vec<OpField>, String> },
+    /// The reference for a stored password.
+    Stored(Result<String, String>),
 }
 
 /// Open drivers by connection name, with the (unresolved) config they were
@@ -215,6 +219,14 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
                 .await
                 .unwrap_or_else(|e| Err(e.to_string())),
         },
+        // Keychain access or `op` may wait on a prompt: off the runtime's threads.
+        Job::StoreSecret { to, conn, user, host, password } => JobResult::Stored(
+            tokio::task::spawn_blocking(move || {
+                crate::secrets::store(to, &conn, user.as_deref(), host.as_deref(), &password)
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string())),
+        ),
         Job::Apply { conn, table, edits } => {
             let result = match driver(&conn, cache).await {
                 Ok(d) => d.apply(&table, &edits).await,

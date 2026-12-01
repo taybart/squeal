@@ -40,8 +40,13 @@ fn problems_block_saving() {
     assert!(f.problems()[0].text.contains("the url has a password"));
     type_in(&mut f, Row::Target, "postgres://deploy@db/app");
     type_in(&mut f, Row::Password, "hunter2");
-    assert_eq!(rows(&f), [Row::Password]);
+    // A typed password isn't a problem: saving stores it first.
+    assert!(rows(&f).is_empty());
+    assert!(matches!(f.save(), FormOutcome::StorePassword { .. }));
+    f.stored(Ok(None));
+    type_in(&mut f, Row::Name, "");
     assert!(matches!(f.save(), FormOutcome::Notify(m) if m == "1 problem to fix before saving"));
+    type_in(&mut f, Row::Name, "pg staging");
     // A plain password still reaches the test, never the saved connection.
     let FormOutcome::Test { conn, .. } = f.key("<D-t>") else { panic!() };
     assert_eq!(conn.password.as_deref(), Some("hunter2"));
@@ -133,7 +138,7 @@ fn keys_and_clicks() {
     f.key("j");
     assert_eq!(f.row, Row::Password);
     f.key("G");
-    assert_eq!(f.row, Row::Color);
+    assert_eq!(f.row, Row::Production, "the last row");
     assert_eq!(f.key("q"), FormOutcome::Cancel);
     // Clicks: a swatch, the sqlite toggle, a field, a button.
     f.click(10 + paint::FIELD_X + 2 * paint::SWATCH_W + 1, 2 + paint::row_y(Row::Color));
@@ -155,9 +160,35 @@ fn saving_a_uri_connection_moves_its_password() {
     let f = ConnForm::save_temp(&temp, vec![("pg dev".into(), Source::Settings)]);
     assert_eq!((f.title(), f.name.as_str()), ("new connection", "db/app"));
     assert_eq!((f.url.as_str(), f.password.as_str()), ("postgres://deploy@db:5433/app", "hunter2"));
-    // The plain password is only a problem for saving; Test still has it.
-    assert_eq!(f.problems().iter().map(|p| p.row).collect::<Vec<_>>(), [Row::Password]);
+    // Test uses the typed password; saving stores it first, and only the
+    // reference reaches connections.lua.
+    assert!(f.problems().is_empty(), "{:?}", f.problems());
     assert_eq!(f.connection(true).password.as_deref(), Some("hunter2"));
+    assert_eq!(f.connection(false).password, None);
+    let mut f = f;
+    assert_eq!(
+        f.save(),
+        FormOutcome::StorePassword {
+            conn: "db/app".into(),
+            user: Some("deploy".into()),
+            host: Some("db".into()),
+            password: "hunter2".into()
+        }
+    );
+    assert!(f.picking && !f.saving);
+    // Cancelled: nothing saved. Stored: saving carries on (test first).
+    assert!(matches!(f.stored(Ok(None)), FormOutcome::Notify(_)));
+    assert_eq!((f.picking, f.password.as_str()), (false, "hunter2"));
+    f.save();
+    let FormOutcome::Test { token, .. } = f.stored(Ok(Some("keychain:squeal: db/app".into()))) else { panic!() };
+    assert!(f.saving);
+    let FormOutcome::Write { conn, .. } = f.tested(token, Ok("ok".into())) else { panic!() };
+    assert_eq!(conn.password, None);
+    assert_eq!(conn.secrets, vec![crate::secrets::SecretRef { field: "password", reference: "keychain:squeal: db/app".into(), account: None }]);
+    // A failure to store is reported and nothing is written.
+    f.password = "hunter2".into();
+    f.save();
+    assert_eq!(f.stored(Err("keychain: denied".into())), FormOutcome::Notify("keychain: denied".into()));
 }
 
 #[test]
@@ -222,7 +253,7 @@ fn url_or_path_from_one_password() {
     assert!(f.problems().is_empty(), "{:?}", f.problems());
     let c = f.connection(false);
     assert_eq!(c.url, None, "the url isn't written, its reference is");
-    assert_eq!(c.secrets, vec![SecretRef { field: "url", reference: "op://Eng/prod db/url".into() }]);
+    assert_eq!(c.secrets, vec![SecretRef { field: "url", reference: "op://Eng/prod db/url".into(), account: None }]);
     assert!(matches!(f.key("<D-t>"), FormOutcome::Test { .. }), "testable: the worker reads it");
 
     // sqlite: the path row picks the path.
@@ -233,4 +264,33 @@ fn url_or_path_from_one_password() {
     f.picked(Ok(Some("op://Eng/box/path".into())));
     let c = f.connection(false);
     assert_eq!((c.path, c.secrets[0].field), (None, "path"));
+}
+
+#[test]
+fn production_toggle_round_trips() {
+    let mut f = form();
+    assert!(!f.production);
+    f.key("G");
+    assert_eq!(f.row, Row::Production);
+    f.key("l");
+    assert!(f.production);
+    assert!(f.connection(false).production);
+    f.key("<Space>");
+    assert!(!f.production);
+    // Editing keeps it.
+    let c = Connection { production: true, ..f.connection(false) };
+    assert!(ConnForm::edit(&c, vec![]).production);
+}
+
+#[test]
+fn editing_keeps_a_references_account() {
+    let c = Connection {
+        secrets: vec![SecretRef { field: "password", reference: "op://W/db/pw".into(), account: Some("work".into()) }],
+        ..form().connection(false)
+    };
+    let mut f = ConnForm::edit(&c, vec![]);
+    assert_eq!(f.connection(false).secrets[0].account.as_deref(), Some("work"));
+    // A different reference doesn't inherit it.
+    f.password = "op://P/other/pw".into();
+    assert_eq!(f.connection(false).secrets[0].account, None);
 }

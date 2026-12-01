@@ -63,6 +63,12 @@ pub struct App {
     pub op_picked: Option<Result<Option<String>, String>>,
     op_items: Vec<crate::secrets::picker::OpItem>,
     op_fields: Vec<crate::secrets::picker::OpField>,
+    /// The form's typed password, while you pick where to store it.
+    store_pending: Option<onepassword::StoreRequest>,
+    /// Where it went, for the form: a reference, None if cancelled, or an error.
+    pub secret_stored: Option<Result<Option<String>, String>>,
+    /// Statements for a production connection, waiting for its dialog.
+    pending_run: Option<(Connection, Vec<String>)>,
     /// `:Squeal connection save`: open the form for this connection.
     pub form_request: Option<String>,
     /// Fields closed in nvim: (id, action, text; None when cancelled).
@@ -104,6 +110,9 @@ impl App {
             op_picked: None,
             op_items: Vec::new(),
             op_fields: Vec::new(),
+            store_pending: None,
+            pending_run: None,
+            secret_stored: None,
             tree_infos: Vec::new(),
             last_query: None,
             worker,
@@ -269,6 +278,50 @@ impl App {
         // Editability needs the table list, which is the active connection's.
         let source = if self.active.as_deref() == Some(conn.name.as_str()) { self.source_table(&sql) } else { None };
         self.run_on(conn, sql, source);
+    }
+
+    fn run_statements(&self, conn: &Connection, mut stmts: Vec<String>) {
+        match stmts.len() {
+            0 => {}
+            1 => self.execute(conn, stmts.remove(0)),
+            _ => self.run_script(conn, stmts),
+        }
+    }
+
+    /// A production connection: say what's about to change and ask (nvim's
+    /// `confirm()`, Cancel by default). The answer comes back as
+    /// `:Squeal run_confirmed|run_cancelled`.
+    fn confirm_run(&mut self, conn: Connection, stmts: Vec<String>) {
+        let writes: Vec<&String> = stmts.iter().filter(|s| crate::sql::changes_data(s)).collect();
+        let n = writes.len();
+        let mut msg = format!(
+            "'{}' is production. Run {} that may change data?\n",
+            conn.name,
+            if n == 1 { "a statement".to_string() } else { format!("{n} statements") }
+        );
+        for s in writes.iter().take(3) {
+            let one_line = s.split_whitespace().collect::<Vec<_>>().join(" ");
+            let short: String = one_line.chars().take(72).collect();
+            let more = if one_line.chars().count() > 72 { "…" } else { "" };
+            msg.push_str(&format!("\n  {short}{more}"));
+        }
+        if n > 3 {
+            msg.push_str(&format!("\n  …and {} more", n - 3));
+        }
+        self.pending_run = Some((conn, stmts));
+        self.nvim.exec_lua(
+            "local msg = ...
+             vim.schedule(function()
+               local c = vim.fn.confirm(msg, '&Run\\n&Cancel', 2, 'Warning')
+               require('squeal').notify({ sub = c == 1 and 'run_confirmed' or 'run_cancelled', args = {} })
+             end)",
+            vec![Value::from(msg)],
+        );
+    }
+
+    /// Whether a connection asks before changes (grid saves use it).
+    pub fn is_production(&self, conn: &str) -> bool {
+        self.settings.connection(conn).is_some_and(|c| c.production)
     }
 
     /// Several statements, in order; the grid ends on the last result.

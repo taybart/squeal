@@ -1,4 +1,5 @@
-//! Scratch pads: `<squeal dir>/scratch/<name>.sql`, one per connection,
+//! Scratch pads: `<state dir>/scratch/<name>.sql` (~/.local/state/squeal by
+//! default, or `scratch = { dir = … }`), one per connection,
 //! starting with `-- squeal: <name>` so running in it uses that connection.
 //! Connecting opens the pad unless you're in a file of your own
 //! (nvim/lua/squeal/scratch.lua decides, since only nvim knows).
@@ -23,8 +24,35 @@ pub fn file_name(conn: &str) -> String {
 }
 
 impl App {
-    pub fn scratch_dir(&self) -> PathBuf {
+    /// Pads used to live next to settings.lua; tests still keep them there
+    /// (in their temp dir) so they never touch ~/.local/state.
+    fn legacy_scratch_dir(&self) -> PathBuf {
         self.settings_path.parent().unwrap_or(std::path::Path::new(".")).join("scratch")
+    }
+
+    pub fn scratch_dir(&self) -> PathBuf {
+        match &self.settings.scratch_dir {
+            Some(d) => d.clone(),
+            None if cfg!(test) => self.legacy_scratch_dir(),
+            None => crate::commands::state_dir().join("scratch"),
+        }
+    }
+
+    /// Move pads from the old spot (next to settings.lua) to the scratch dir,
+    /// once: only when the new dir doesn't exist yet.
+    fn migrate_scratch(&self) {
+        let (old, new) = (self.legacy_scratch_dir(), self.scratch_dir());
+        if old == new || !old.is_dir() || new.exists() {
+            return;
+        }
+        let moved = new.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::rename(&old, &new));
+        match moved {
+            Ok(()) => self.nvim.echo(&format!("squeal: moved scratch pads to {}", new.display()), "Normal"),
+            Err(e) => self.nvim.echo(
+                &format!("squeal: couldn't move scratch pads from {} to {}: {e}", old.display(), new.display()),
+                "WarningMsg",
+            ),
+        }
     }
 
     pub fn scratch_path(&self, conn: &str) -> PathBuf {
@@ -33,6 +61,7 @@ impl App {
 
     /// Tell nvim where pads live and whether to autosave them.
     pub(super) fn setup_scratch(&self) {
+        self.migrate_scratch();
         let opts = Value::Map(vec![
             (Value::from("dir"), Value::from(self.scratch_dir().to_string_lossy().as_ref())),
             (Value::from("autosave"), Value::from(self.settings.scratch_autosave)),

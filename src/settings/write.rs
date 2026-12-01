@@ -26,12 +26,12 @@ pub fn lua_str(s: &str) -> String {
 
 fn entry(c: &Connection) -> String {
     let mut parts = vec![format!("type = {}", lua_str(if c.kind == DbKind::Sqlite { "sqlite" } else { "postgres" }))];
-    // A field is either a value or a `squeal.op(...)` reference.
+    // A field is either a value or a `squeal.op(...)` / `squeal.keychain(...)` reference.
     let mut field = |key: &str, v: &Option<String>| {
         if let Some(v) = v {
             parts.push(format!("{key} = {}", lua_str(v)));
         } else if let Some(s) = c.secrets.iter().find(|s| s.field == key) {
-            parts.push(format!("{key} = squeal.op({})", lua_str(&s.reference)));
+            parts.push(format!("{key} = {}", crate::secrets::lua_call(s)));
         }
     };
     field("path", &c.path);
@@ -43,7 +43,7 @@ fn entry(c: &Connection) -> String {
     if let Some(p) = c.port {
         parts.push(format!("port = {p}"));
     } else if let Some(s) = c.secrets.iter().find(|s| s.field == "port") {
-        parts.push(format!("port = squeal.op({})", lua_str(&s.reference)));
+        parts.push(format!("port = {}", crate::secrets::lua_call(s)));
     }
     if let Some(s) = &c.ssh {
         let mut ssh = vec![format!("host = {}", lua_str(&s.host))];
@@ -57,6 +57,9 @@ fn entry(c: &Connection) -> String {
     }
     if let Some(col) = &c.color {
         parts.push(format!("color = {}", lua_str(col)));
+    }
+    if c.production {
+        parts.push("production = true".into());
     }
     format!("  [{}] = {{ {} }},\n", lua_str(&c.name), parts.join(", "))
 }
@@ -86,14 +89,24 @@ mod tests {
             url: Some("postgres://deploy@db:5433/app".into()),
             label: Some("STAGING".into()),
             color: Some("warn".into()),
-            secrets: vec![SecretRef { field: "password", reference: "op://Eng/db/password".into() }],
+            secrets: vec![SecretRef { field: "password", reference: "op://Eng/db/password".into(), account: None }],
             ..crate::db::driver_tests::conn("w", DbKind::Sqlite)
         };
-        let pg = Connection { kind: DbKind::Postgres, path: None, name: "it's pg".into(), ..pg };
+        let pg = Connection { kind: DbKind::Postgres, path: None, name: "it's pg".into(), production: true, ..pg };
         let text = connections_lua(&[pg]);
         assert!(text.contains(
-            "  ['it\\'s pg'] = { type = 'postgres', url = 'postgres://deploy@db:5433/app', password = squeal.op('op://Eng/db/password'), label = 'STAGING', color = 'warn' },"
+            "  ['it\\'s pg'] = { type = 'postgres', url = 'postgres://deploy@db:5433/app', password = squeal.op('op://Eng/db/password'), label = 'STAGING', color = 'warn', production = true },"
         ), "{text}");
+        // Keychain references write as squeal.keychain(...).
+        let kc = Connection {
+            source: Source::Squeal,
+            secrets: vec![SecretRef { field: "password", reference: "keychain:squeal: kc".into(), account: None }],
+            kind: DbKind::Postgres,
+            path: None,
+            url: Some("postgres://h/d".into()),
+            ..crate::db::driver_tests::conn("kc", DbKind::Sqlite)
+        };
+        assert!(connections_lua(&[kc]).contains("password = squeal.keychain('squeal: kc')"));
         assert!(text.starts_with("-- Connections saved by squeal"));
         assert_eq!(lua_str("a\\b\nc"), "'a\\\\b\\nc'");
     }

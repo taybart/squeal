@@ -15,14 +15,18 @@
 //!   font = { name = 'JetBrainsMono', size = 16 }, -- name may be a list of fallbacks
 //!   max_rows = 1000,                      -- rows kept per result; 0 = no cap
 //!   scratch = { autosave = false },       -- write scratch pads on leave/focus loss/quit
+//!                                         -- dir = '~/sql/pads' (default ~/.local/state/squeal/scratch)
 //!   connections = {
 //!     ['harmony local'] = { type = 'sqlite', path = '~/dev/harmony/api/harmony.db' },
 //!     ['pg dev'] = { type = 'postgres', url = 'postgres://me@localhost/dev' },
 //!     ['pg prod'] = {
 //!       type = 'postgres', host = 'db.internal', user = 'me', database = 'app',
 //!       label = 'PROD', color = 'error',     -- badge by the name; error/warn/ok/info/hint or '#hex'
+//!       production = true,                    -- confirm before anything that changes data
 //!       password = squeal.op('op://prod/db/pw'), -- read with 1Password's `op` on first connect
 //!                                                 -- (url/host/port/user/database/path work too)
+//!                                                 -- squeal.op(ref, 'my.1password.com'): from that account
+//!                                                 -- or squeal.keychain('service'): the macOS Keychain
 //!     },
 //!   },
 //! }
@@ -50,6 +54,7 @@ return {
   -- background = 'system', -- or 'dark' / 'light' (default: 'system' with a dark/light colorscheme)
   -- font = { name = 'JetBrainsMono', size = 16 }, -- name can be a list: { 'Iosevka', 'Menlo' }
   -- max_rows = 1000, -- rows kept per result (0 = no cap)
+  -- scratch = { autosave = false, dir = '~/.local/state/squeal/scratch' },
   connections = {
     -- ['local'] = { type = 'sqlite', path = '~/data/app.db' },
     -- ['pg dev'] = { type = 'postgres', url = 'postgres://me@localhost/dev', label = 'DEV', color = 'ok' },
@@ -136,12 +141,15 @@ pub struct Connection {
     pub color: Option<String>,
     /// Fields left empty here, filled from 1Password when opened (`secrets.rs`).
     pub secrets: Vec<SecretRef>,
+    /// `production = true`: statements that change data, and grid saves,
+    /// ask for confirmation first.
+    pub production: bool,
 }
 
 impl Connection {
     /// One-line summary for the palette (never includes the password).
     pub fn summary(&self) -> String {
-        // Secret fields show their op:// reference (not secret itself).
+        // Secret fields show their reference (not the secret itself).
         let shown = |field: &str, v: &Option<String>| {
             v.clone().or_else(|| self.secrets.iter().find(|s| s.field == field).map(|s| s.reference.clone()))
         };
@@ -194,6 +202,9 @@ pub struct Settings {
     pub connections_broken: bool,
     /// `scratch = { autosave = true }`: write scratch pads on leave/focus loss/quit.
     pub scratch_autosave: bool,
+    /// `scratch = { dir = '…' }`: where pads live (tilde-expanded); default
+    /// `<state dir>/scratch` (`App::scratch_dir`).
+    pub scratch_dir: Option<PathBuf>,
     /// `colorscheme` and `background`: what squeal sets in its nvim.
     pub look: look::Look,
 }
@@ -264,13 +275,13 @@ fn parse_connection(name: &str, m: &[(Value, Value)]) -> Result<Connection, Stri
         }
         _ => None,
     };
-    // String fields, or `squeal.op(…)` markers resolved when connecting.
+    // String fields, or `squeal.op(…)` / `squeal.keychain(…)` markers resolved when connecting.
     let mut secrets = Vec::new();
     let mut field = |key: &'static str| -> Option<String> {
         let v = get(m, key)?;
         match secrets::marker(v) {
-            Some(reference) => {
-                secrets.push(SecretRef { field: key, reference });
+            Some((reference, account)) => {
+                secrets.push(SecretRef { field: key, reference, account });
                 None
             }
             None => v.as_str().map(str::to_string),
@@ -280,8 +291,8 @@ fn parse_connection(name: &str, m: &[(Value, Value)]) -> Result<Connection, Stri
     let (url, host, user, password) = (field("url"), field("host"), field("user"), field("password"));
     let database = field("database").or_else(|| get_str(m, "dbname"));
     let port = match get(m, "port").and_then(secrets::marker) {
-        Some(reference) => {
-            secrets.push(SecretRef { field: "port", reference });
+        Some((reference, account)) => {
+            secrets.push(SecretRef { field: "port", reference, account });
             None
         }
         None => get_port(m, "port"),
@@ -301,6 +312,7 @@ fn parse_connection(name: &str, m: &[(Value, Value)]) -> Result<Connection, Stri
         label: get_str(m, "label"),
         color: get_str(m, "color"),
         secrets,
+        production: get(m, "production").and_then(Value::as_bool).unwrap_or(false),
     };
     let has = |f: &str, v: &Option<String>| v.is_some() || c.secrets.iter().any(|s| s.field == f);
     match c.kind {
@@ -399,6 +411,13 @@ pub fn parse(params: &[Value]) -> Loaded {
     }
     if let Some(sc) = get(root, "scratch") {
         s.scratch_autosave = get(as_map(sc), "autosave").and_then(Value::as_bool).unwrap_or(false);
+        match get(as_map(sc), "dir") {
+            None => {}
+            Some(v) => match v.as_str().filter(|d| !d.trim().is_empty()) {
+                Some(d) => s.scratch_dir = Some(PathBuf::from(expand(d.trim()))),
+                None => s.warnings.push(format!("scratch.dir: expected a path, got {v}")),
+            },
+        }
     }
     if let Some(v) = get(root, "max_rows") {
         match v.as_u64() {

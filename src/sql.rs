@@ -226,6 +226,27 @@ fn kw(t: Option<&Tok>, word: &str) -> bool {
     matches!(t, Some(Tok::Ident(Ident { text, quoted: false })) if text.eq_ignore_ascii_case(word))
 }
 
+/// Whether a statement may change data or schema: anything but plain reads
+/// (select without `into`, a `with` that only selects, explain without
+/// analyze, show, values, table) and session/transaction control. When in
+/// doubt (unterminated strings, unknown statements) it says yes.
+pub fn changes_data(sql: &str) -> bool {
+    let Some(toks) = tokens(sql) else { return true };
+    let has = |words: &[&str]| toks.iter().any(|t| words.iter().any(|w| kw(Some(t), w)));
+    let Some(Tok::Ident(first)) = toks.first() else { return !toks.is_empty() };
+    if first.quoted {
+        return true;
+    }
+    match first.text.to_ascii_lowercase().as_str() {
+        "select" => has(&["into"]),
+        "with" => has(&["insert", "update", "delete", "merge", "into", "truncate"]),
+        "explain" => has(&["analyze", "analyse"]),
+        "show" | "values" | "table" | "begin" | "start" | "commit" | "end" | "rollback" | "abort" | "savepoint"
+        | "release" | "set" | "reset" => false,
+        _ => true,
+    }
+}
+
 /// The table behind `select <* | col, col…> from [schema.]table [where/order/limit…]`,
 /// the only shape whose rows map 1:1 onto table rows with columns named as
 /// in the table. Anything else (joins, aliases, expressions, distinct,
@@ -387,5 +408,42 @@ mod tests {
     fn offset_of_rows() {
         let lines: Vec<String> = vec!["ab".into(), "cde".into()];
         assert_eq!(offset_of(&lines, 1, 2), 5);
+    }
+
+    #[test]
+    fn what_changes_data() {
+        for read in [
+            "select * from t",
+            "  -- hi\n SELECT 1",
+            "with x as (select 1) select * from x",
+            "explain select 1",
+            "show search_path",
+            "values (1)",
+            "begin",
+            "commit;",
+            "set statement_timeout = 0",
+            "select 'delete from t'",
+        ] {
+            assert!(!changes_data(read), "{read}");
+        }
+        for write in [
+            "update t set a = 1",
+            "delete from t",
+            "insert into t values (1)",
+            "drop table t",
+            "alter table t add c int",
+            "truncate t",
+            "create table x (a int)",
+            "select * into t2 from t",
+            "with d as (delete from t returning *) select * from d",
+            "explain analyze delete from t",
+            "grant all on t to bob",
+            "vacuum",
+            "pragma journal_mode = wal",
+            "do $$ begin perform 1; end $$",
+            "select 'unterminated",
+        ] {
+            assert!(changes_data(write), "{write}");
+        }
     }
 }

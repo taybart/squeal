@@ -150,10 +150,14 @@ impl Workspace {
         if let Some(req) = app.save_request.take() {
             match self.results.as_mut() {
                 Some(r) => {
+                    // On a production connection every save gets the dialog.
+                    let production = app.is_production(&r.set.conn);
+                    let req = if req == SaveRequest::Plain && production { SaveRequest::Confirm } else { req };
                     let out = match req {
                         SaveRequest::Plain => r.save(),
                         SaveRequest::Confirm => match r.save_summary() {
                             Ok(summary) => {
+                                let summary = if production { format!("'{}' is production. {summary}", r.set.conn) } else { summary };
                                 app.confirm_save(&summary);
                                 Outcome::Handled
                             }

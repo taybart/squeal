@@ -13,6 +13,8 @@ use gpui::{point, px, size, App, Bounds, Window};
 pub const FIELD_X: usize = 12;
 pub const TYPE_PG_W: usize = 10;
 pub const SWATCH_W: usize = 3;
+/// The production toggle: ` off ` then ` on `.
+pub const TOGGLE_OFF_W: usize = 6;
 /// The rule above the test result, the result, then the buttons.
 pub const RESULT_Y: usize = 14;
 pub const BUTTONS_Y: usize = 15;
@@ -29,6 +31,7 @@ pub fn row_y(r: Row) -> usize {
         Row::Password => 8,
         Row::Badge => 10,
         Row::Color => 11,
+        Row::Production => 12,
     }
 }
 
@@ -126,10 +129,10 @@ impl ConnForm {
         let x0 = FIELD_X + 1;
         if self.kind == DbKind::Postgres {
             label(window, cx, Row::Target, "url");
-            let op = self.url.starts_with("op://");
+            let op = crate::secrets::is_reference(&self.url);
             field_box(window, cx, Row::Target, &self.url, if op { t.directory } else { t.fg });
             if op {
-                let hint = "read from 1Password when connecting";
+                let hint = if self.url.starts_with("op://") { "read from 1Password when connecting" } else { "read from the Keychain when connecting" };
                 p.text(window, cx, parts_y, x0, &clip(hint, w.saturating_sub(x0 + 2)), TextStyle::fg(muted));
             } else if let Some(parts) = split_url(&self.url) {
                 let mut x = x0;
@@ -179,12 +182,16 @@ impl ConnForm {
         // password (postgres)
         if self.kind == DbKind::Postgres {
             label(window, cx, Row::Password, "password");
-            let op = self.password.starts_with("op://");
+            let op = crate::secrets::is_reference(&self.password);
             let shown = if op || self.password.is_empty() { self.password.clone() } else { "•".repeat(self.password.chars().count()) };
             field_box(window, cx, Row::Password, &shown, if op { t.directory } else { t.fg });
             let (note, fg) = match problems.iter().find(|pr| pr.row == Row::Password) {
-                Some(pr) => (format!("■ {} (Test still uses it)", pr.text), t.error),
+                Some(pr) => (format!("■ {}", pr.text), t.error),
+                None if self.password.starts_with(crate::secrets::KEYCHAIN) => {
+                    ("read from the Keychain on first connect, kept in memory only".to_string(), muted)
+                }
                 None if op => ("read with op on first connect, kept in memory only".to_string(), muted),
+                None if self.plain_password() => ("saving stores it in the Keychain or 1Password (you pick)".to_string(), muted),
                 None => ("⌘O picks from 1Password; or empty for ~/.pgpass / PGPASSWORD".to_string(), muted),
             };
             p.text(window, cx, row_y(Row::Password) + 1, x0, &clip(&note, w.saturating_sub(x0 + 2)), TextStyle::fg(fg));
@@ -217,6 +224,24 @@ impl ConnForm {
         let used = if self.label.is_empty() { " (used once there's a badge)" } else { "" };
         let cx0 = FIELD_X + COLORS.len() * SWATCH_W + 1;
         p.text(window, cx, y, cx0, &clip(&format!("{}{used}", COLORS[self.color]), w.saturating_sub(cx0 + 2)), TextStyle::fg(muted));
+
+        // production toggle
+        label(window, cx, Row::Production, "prod");
+        let y = row_y(Row::Production);
+        for (i, (name, on)) in [(" off ", false), (" on ", true)].into_iter().enumerate() {
+            let x = FIELD_X + if i == 0 { 0 } else { TOGGLE_OFF_W };
+            if self.production == on {
+                let bg = if on { t.error } else { t.title };
+                p.fill(window, y, x, name.chars().count(), bg);
+                p.text(window, cx, y, x, name, TextStyle { fg: t.bg, bold: true, ..Default::default() });
+            } else {
+                Self::outline(p, window, y, x, name.chars().count(), edge);
+                p.text(window, cx, y, x, name, TextStyle::fg(t.fg));
+            }
+        }
+        let px0 = FIELD_X + TOGGLE_OFF_W + 6;
+        let note = if self.production { "asks before anything that changes data" } else { "on: ask before updates, deletes, DDL, saves" };
+        p.text(window, cx, y, px0, &clip(note, w.saturating_sub(px0 + 2)), TextStyle::fg(muted));
 
         // rule, test result
         let rule = Bounds::new(point(p.origin.x + cw * 2.0, p.origin.y + ch * (RESULT_Y as f32 - 0.5)), size(cw * (w as f32 - 4.0), px(1.0)));

@@ -29,6 +29,7 @@ impl App {
             JobResult::Tested { token, result } => self.tests.push((token, result)),
             JobResult::OpItems(result) => self.on_op_items(result),
             JobResult::OpFields { title, result } => self.on_op_fields(title, result),
+            JobResult::Stored(result) => self.secret_stored = Some(result.map(Some)),
             JobResult::Executed { conn, sql, result: Ok(result), source } => {
                 let table = source.as_ref().map(|(t, _)| t.clone());
                 let edit = match source {

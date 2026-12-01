@@ -25,7 +25,11 @@ function M.notify(payload)
 end
 
 --- 1Password: a marker the app resolves with `op read` on first connect.
-function M.op(ref) return { __op = ref } end
+--- `account` (optional): which signed-in account to read from (`op --account`).
+function M.op(ref, account) return { __op = ref, account = account } end
+
+--- macOS Keychain: a generic password by service name, read on first connect.
+function M.keychain(service) return { __keychain = service } end
 
 local function find(name)
   for _, s in ipairs(M.subs or {}) do

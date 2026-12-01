@@ -18,6 +18,7 @@ mod grid_edit;
 mod keys;
 mod multigrid;
 mod onepassword;
+mod production;
 mod scratch;
 mod uri;
 mod watcher;

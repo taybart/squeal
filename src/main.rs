@@ -9,6 +9,7 @@
 //!   SQUEAL_CMDLINE=bottom             dock the cmdline on the last row (default: centered palette)
 //!   SQUEAL_DIR=~/.config/squeal          scripts dir + settings.lua location
 //!   SQUEAL_SETTINGS=/path/settings.lua   settings file override
+//!   SQUEAL_STATE_DIR=~/.local/state/squeal  scratch pads (default $XDG_STATE_HOME/squeal)
 //!   SQUEAL_EXT=0                      let nvim draw cmdline/pum/messages in the grid
 //!   SQUEAL_NVIM=/path/to/nvim         nvim binary
 //! Any CLI args are passed through to nvim (files, -u, ...).

@@ -32,6 +32,7 @@ fn parses_users_shape_and_extras() {
                 ("default_connection", "harmony local".into()),
                 ("ui", map(vec![("cmdline", "bottom".into())])),
                 ("max_rows", 0.into()),
+                ("scratch", map(vec![("autosave", true.into()), ("dir", "~/pads".into())])),
                 (
                     "connections",
                     map(vec![
@@ -43,6 +44,7 @@ fn parses_users_shape_and_extras() {
                                 ("url", "postgres://u:pw@h/db".into()),
                                 ("label", "PROD".into()),
                                 ("color", "error".into()),
+                                ("production", true.into()),
                             ]),
                         ),
                         (
@@ -73,6 +75,9 @@ fn parses_users_shape_and_extras() {
     let pg = s.connection("pg").unwrap();
     assert_eq!(pg.summary(), "postgres · postgres://u:***@h/db");
     assert_eq!((pg.label.as_deref(), pg.color.as_deref()), (Some("PROD"), Some("error")));
+    assert!(pg.production && !h.production);
+    assert!(s.scratch_autosave);
+    assert_eq!(s.scratch_dir, Some(std::path::PathBuf::from(format!("{home}/pads"))));
     assert_eq!(s.warnings, vec!["'bad': unknown type 'mysql'"]);
 }
 
