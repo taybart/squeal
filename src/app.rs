@@ -515,8 +515,8 @@ impl App {
         }
     }
 
-    /// A production connection: say what's about to change and ask (nvim's
-    /// `confirm()`, Cancel by default). The answer comes back as
+    /// A production connection: say what's about to change and ask
+    /// (`squeal.ask`, no by default). The answer comes back as
     /// `:Squeal run_confirmed|run_cancelled`.
     fn confirm_run(&mut self, conn: Connection, stmts: Vec<String>, tab: Option<i64>) {
         let writes: Vec<&String> = stmts
@@ -525,12 +525,12 @@ impl App {
             .collect();
         let n = writes.len();
         let mut msg = format!(
-            "'{}' is production. Run {} that may change data?\n",
+            "'{}' is production. {} may change data:\n",
             conn.name,
             if n == 1 {
-                "a statement".to_string()
+                "This statement".to_string()
             } else {
-                format!("{n} statements")
+                format!("These {n} statements")
             }
         );
         for s in writes.iter().take(3) {
@@ -550,8 +550,8 @@ impl App {
         self.nvim.exec_lua(
             "local msg = ...
              vim.schedule(function()
-               local c = vim.fn.confirm(msg, '&Run\\n&Cancel', 2, 'Warning')
-               require('squeal').notify({ sub = c == 1 and 'run_confirmed' or 'run_cancelled', args = {} })
+               local yes = require('squeal').ask(msg, 'Run on production?')
+               require('squeal').notify({ sub = yes and 'run_confirmed' or 'run_cancelled', args = {} })
              end)",
             vec![Value::from(msg)],
         );
@@ -689,14 +689,14 @@ pub enum SaveRequest {
 }
 
 impl App {
-    /// `:w`'s dialog (nvim's `confirm()`, drawn by the overlay); the answer
+    /// `:w`'s dialog (`squeal.ask`, drawn by the overlay); the answer
     /// comes back as `:Squeal save confirmed|cancelled`.
     pub fn confirm_save(&self, summary: &str) {
         self.nvim.exec_lua(
             "local msg = ...
              vim.schedule(function()
-               local c = vim.fn.confirm(msg, '&Save\\n&Cancel', 2)
-               require('squeal').notify({ sub = 'save', args = { c == 1 and 'confirmed' or 'cancelled' } })
+               local yes = require('squeal').ask(msg, 'Commit to database?')
+               require('squeal').notify({ sub = 'save', args = { yes and 'confirmed' or 'cancelled' } })
              end)",
             vec![Value::from(summary)],
         );

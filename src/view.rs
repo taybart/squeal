@@ -86,8 +86,6 @@ pub struct NvimView {
     /// The window the last key was typed in (None: the main one): nvim's
     /// cmdline and messages show there while its pane has focus.
     key_window: Option<panes::Pane>,
-    /// The messages showing (by seq), as of the last main render.
-    shown_msgs: Vec<u64>,
     _activation: Option<gpui::Subscription>,
     /// Where the session is saved (`view/session.rs`); None until attached.
     session_path: Option<std::path::PathBuf>,
@@ -200,7 +198,6 @@ impl NvimView {
             windows: HashMap::new(),
             last_focus: Focus::Editor,
             key_window: None,
-            shown_msgs: Vec::new(),
             _activation: None,
             session_path: None,
             main_bounds: None,
@@ -481,6 +478,48 @@ fn msg_timeout(kind: &str) -> Option<Duration> {
 }
 
 impl NvimView {
+    /// The messages showing now (by seq): toasts fade on a timer the UI owns,
+    /// a confirm stays until nvim clears it. Each window that draws messages
+    /// asks for itself: a pane window can render before the main one, or
+    /// without it (macOS skips hidden windows), so a list saved by the main
+    /// render can miss a prompt that just arrived.
+    fn visible_msgs(&mut self, frame: &Frame, cx: &mut Context<Self>) -> Vec<u64> {
+        let now = Instant::now();
+        let seqs: Vec<u64> = frame.ext.messages.iter().map(|m| m.seq).collect();
+        self.msg_seen.retain(|seq, _| seqs.contains(seq));
+        let mut next_expiry: Option<Duration> = None;
+        let mut shown = Vec::new();
+        for msg in &frame.ext.messages {
+            let seen = *self.msg_seen.entry(msg.seq).or_insert(now);
+            let show = match msg_timeout(&msg.kind) {
+                None => true,
+                Some(t) => {
+                    let age = now - seen;
+                    if age < t {
+                        let left = t - age;
+                        next_expiry = Some(next_expiry.map_or(left, |n| n.min(left)));
+                        true
+                    } else {
+                        false
+                    }
+                }
+            };
+            if show {
+                shown.push(msg.seq);
+            }
+        }
+        // Wakes the main view; pane windows observe it and redraw too.
+        self._msg_timer = next_expiry.map(|d| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(d + Duration::from_millis(10))
+                    .await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+        });
+        shown
+    }
+
     fn overlays(
         &mut self,
         font: &ResolvedFont,
@@ -495,6 +534,7 @@ impl NvimView {
             .cmdline_env
             .or(self.app.cmdline_pos())
             .unwrap_or_default();
+        let shown = self.visible_msgs(&frame, cx);
         let ov = overlay::Overlay {
             cmdline_pos,
             descriptions: &self.app.descriptions,
@@ -509,43 +549,12 @@ impl NvimView {
             ),
         };
         let mut out = Vec::new();
-
-        // Messages: fade on a timer the UI owns.
-        let now = Instant::now();
-        let seqs: Vec<u64> = frame.ext.messages.iter().map(|m| m.seq).collect();
-        self.msg_seen.retain(|seq, _| seqs.contains(seq));
-        let mut next_expiry: Option<Duration> = None;
         let visible: Vec<&ext::Message> = frame
             .ext
             .messages
             .iter()
-            .filter(|msg| {
-                let seen = *self.msg_seen.entry(msg.seq).or_insert(now);
-                match msg_timeout(&msg.kind) {
-                    None => true,
-                    Some(t) => {
-                        let age = now - seen;
-                        if age < t {
-                            let left = t - age;
-                            next_expiry = Some(next_expiry.map_or(left, |n| n.min(left)));
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                }
-            })
+            .filter(|m| shown.contains(&m.seq))
             .collect();
-        self._msg_timer = next_expiry.map(|d| {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(d + Duration::from_millis(10))
-                    .await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-        });
-
-        self.shown_msgs = visible.iter().map(|m| m.seq).collect();
 
         if let Some(el) = ov.status() {
             out.push(el);
@@ -580,13 +589,19 @@ impl NvimView {
     /// menu, over a window of size `vp`.
     /// `grid` is that window's (cols, rows), so the cmdline docks on its last row.
     pub(super) fn prompt_overlays(
-        &self,
+        &mut self,
         vp: gpui::Size<gpui::Pixels>,
         grid: (usize, usize),
+        cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let (Some(frame), Some(font), Some(m)) = (&self.frame, &self.font, self.metrics) else {
+        let Some(frame) = self.frame.clone() else {
             return Vec::new();
         };
+        let shown = self.visible_msgs(&frame, cx);
+        let (Some(font), Some(m)) = (&self.font, self.metrics) else {
+            return Vec::new();
+        };
+        let frame = &frame;
         let ov = overlay::Overlay {
             cmdline_pos: self.cmdline_env.or(self.app.cmdline_pos()).unwrap_or_default(),
             descriptions: &self.app.descriptions,
@@ -599,7 +614,7 @@ impl NvimView {
         };
         let mut out = Vec::new();
         let visible: Vec<&ext::Message> =
-            frame.ext.messages.iter().filter(|msg| self.shown_msgs.contains(&msg.seq)).collect();
+            frame.ext.messages.iter().filter(|msg| shown.contains(&msg.seq)).collect();
         out.extend(ov.messages(&visible));
         if frame.ext.history_seq > self.history_dismissed {
             out.push(ov.history());

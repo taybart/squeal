@@ -24,6 +24,16 @@ function M.notify(payload)
   return true
 end
 
+--- Ask a yes/no question about `msg`, vim style: `question [y/N]`, one key.
+--- Only `y` says yes; anything else (Esc, <C-c>, Enter) is no. Shown as a
+--- `confirm` message, so the app centers it and sends keys to nvim.
+function M.ask(msg, question)
+  vim.api.nvim_echo({ { msg }, { '\n\n' .. question .. ' [y/N] ', 'Question' } }, false, { kind = 'confirm' })
+  local ok, ch = pcall(vim.fn.getcharstr)
+  vim.cmd.echo([['']]) -- an `empty` message clears it
+  return ok and (ch == 'y' or ch == 'Y')
+end
+
 --- 1Password: a marker the app resolves with `op read` on first connect.
 --- `account` (optional): which signed-in account to read from (`op --account`).
 function M.op(ref, account) return { __op = ref, account = account } end

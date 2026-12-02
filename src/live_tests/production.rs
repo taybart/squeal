@@ -61,7 +61,7 @@ fn production_asks_before_changes() {
             f.ext.messages.iter().any(|m| {
                 m.seq > seen.get()
                     && crate::ext::line_text(&m.content)
-                        .contains("'p' is production. Run a statement")
+                        .contains("'p' is production. This statement may change data")
             })
         });
         seen.set(f.ext.messages.iter().map(|m| m.seq).max().unwrap_or(0));
@@ -88,7 +88,7 @@ fn production_asks_before_changes() {
     nv.set_lines(2, -1, &["delete from things where id = 2;"], 3);
     run(&mut app);
     dialog();
-    answer(&mut app, "c", "run_cancelled");
+    answer(&mut app, "n", "run_cancelled");
     assert_eq!(
         executed(&drx, Duration::from_millis(400)),
         None,
@@ -98,7 +98,7 @@ fn production_asks_before_changes() {
     // Confirming runs it.
     run(&mut app);
     dialog();
-    answer(&mut app, "r", "run_confirmed");
+    answer(&mut app, "y", "run_confirmed");
     let (sql, ok) = executed(&drx, Duration::from_secs(10)).expect("ran after confirming");
     assert!(ok && sql.starts_with("delete from things"), "{sql}");
 

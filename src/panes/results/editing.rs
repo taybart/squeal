@@ -240,8 +240,8 @@ impl ResultsView {
         }
     }
 
-    /// What saving would do, for `:w`'s confirm dialog ("Save 3 changes to
-    /// public.users?" and the counts), or why there's nothing to save.
+    /// What saving would do, for `:w`'s confirm dialog ("3 changes to
+    /// public.users: 2 updates, 1 delete"), or why there's nothing to save.
     pub fn save_summary(&self) -> Result<String, Outcome> {
         let info = self.editable()?;
         let edits: Vec<Edit> = self.changes.edits(info, &self.set.result.rows);
@@ -260,7 +260,7 @@ impl ResultsView {
         .collect();
         let n = edits.len();
         Ok(format!(
-            "Save {n} change{} to {}?\n{}",
+            "{n} change{} to {}: {}",
             if n == 1 { "" } else { "s" },
             info.table.label(),
             parts.join(", ")

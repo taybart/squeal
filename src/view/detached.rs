@@ -638,7 +638,12 @@ impl Render for PaneWindow {
         let root = root.bg(rgb(p.bg));
         // nvim's cmdline and messages, while you type here.
         let prompts = main.read(cx).prompt_pane() == Some(self.pane);
-        let prompts = if prompts { main.read(cx).prompt_overlays(win, self.size) } else { Vec::new() };
+        let grid = self.size;
+        let prompts = if prompts {
+            main.update(cx, |v, cx| v.prompt_overlays(win, grid, cx))
+        } else {
+            Vec::new()
+        };
         // Over the pane (added last, so painted last).
         let prompts = div().absolute().top_0().left_0().w(win.width).h(win.height).children(prompts);
         // The inspector shows the window's focus; the others the pane's.

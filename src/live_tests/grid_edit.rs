@@ -195,7 +195,7 @@ fn grid_edit_save_and_nvim_cell_round_trip() {
         let f = nv.wait("confirm dialog", |f| {
             f.ext.messages.iter().any(|m| {
                 m.seq > last_dialog.get()
-                    && crate::ext::line_text(&m.content).contains("Save 1 change to things?")
+                    && crate::ext::line_text(&m.content).contains("1 change to things: 1 update")
             })
         });
         last_dialog.set(f.ext.messages.iter().map(|m| m.seq).max().unwrap_or(0));
@@ -207,7 +207,7 @@ fn grid_edit_save_and_nvim_cell_round_trip() {
             .recv_timeout(Duration::from_secs(5))
             .expect("dialog answer");
         assert_eq!(c.args, [want]);
-        // Answered: the dialog goes away (nvim only sends a mode_change).
+        // Answered: the dialog goes away (`squeal.ask` echoes an empty message).
         nv.wait("dialog gone", |f| {
             !f.ext.messages.iter().any(|m| m.kind == "confirm")
         });
@@ -221,14 +221,14 @@ fn grid_edit_save_and_nvim_cell_round_trip() {
     nv.nvim.input("<C-u>via :w<Esc><Esc>");
     field_closed(&mut app, &mut ws);
     colon_w(&mut ws, &mut app);
-    answer(&mut ws, &mut app, "c", "cancelled");
+    answer(&mut ws, &mut app, "<Esc>", "cancelled");
     assert_eq!(
         ws.results.as_ref().unwrap().dirty(),
         1,
         "cancel keeps the edit"
     );
     colon_w(&mut ws, &mut app);
-    answer(&mut ws, &mut app, "s", "confirmed");
+    answer(&mut ws, &mut app, "y", "confirmed");
     app.on_db(db());
     app.on_db(db());
     assert_eq!(
