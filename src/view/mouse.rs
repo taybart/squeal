@@ -139,6 +139,25 @@ impl NvimView {
 
     /// Right-click: the pane's menu, with its cursor moved there first (in
     /// the editor, unless there's a visual selection to act on).
+    /// Middle click on a tab closes it.
+    pub(super) fn on_middle_down(
+        &mut self,
+        ev: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ws.form.is_some() || self.ws.launcher.is_some() {
+            return;
+        }
+        let Some((col, row)) = self.cell_at(ev.position) else {
+            return;
+        };
+        if let Some(Some(buf)) = self.ws.tab_at(col, row) {
+            self.app.close_tab(buf);
+            cx.notify();
+        }
+    }
+
     pub(super) fn on_right_down(
         &mut self,
         ev: &MouseDownEvent,

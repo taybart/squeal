@@ -634,6 +634,15 @@ impl App {
             .exec_lua("require('squeal.tabs').switch(...)", vec![Value::from(buf)]);
     }
 
+    /// Close a tab like ⌘W does (asks first if it's modified). Scheduled, so
+    /// its confirm() doesn't run inside the RPC call.
+    pub fn close_tab(&self, buf: i64) {
+        self.nvim.exec_lua(
+            "local b = ...; vim.schedule(function() require('squeal.tabs').close(b) end)",
+            vec![Value::from(buf)],
+        );
+    }
+
     /// Open a cell's value in a floating nvim buffer; `:w` sends it back
     /// to the grid. An empty `id` opens it read-only.
     pub fn edit_cell_in_nvim(&self, id: &str, text: &str, filetype: &str, title: &str) {

@@ -53,7 +53,7 @@
     - [x] cmdline in the grid's window for `:w` instead of bringing the main window forward (and `:` keeps focus on the pane)
 - [x] "Hide" on every pane's right-click menu; View menu to show/hide panes
 - [x] allow temp hiding of panels that aren't useful all the time like schema panel (⌘B explorer, ⌘J results)
-- [ ] middleclick close tab
+- [x] middleclick close tab
 - [x] remember previous session conenctions scratch pads etc
 
 # bugs

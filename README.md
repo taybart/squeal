@@ -56,7 +56,7 @@ A tab bar over the editor shows nvim's listed buffers (help, quickfix and termin
 | --- | --- |
 | `⌘1` … `⌘8` / `⌘9` | the n-th tab / the last one |
 | `⇧⌘]` / `⇧⌘[`, `<C-Tab>` / `<C-S-Tab>` | the next / previous tab, wrapping around |
-| `⌘W` | close the tab; the windows showing it stay open, on the next tab. Unsaved text asks first (save, don't save, cancel for a file; discard or cancel for a table tab or an unsaved connection's pad) |
+| `⌘W` / middle click on a tab | close the tab; the windows showing it stay open, on the next tab. Unsaved text asks first (save, don't save, cancel for a file; discard or cancel for a table tab or an unsaved connection's pad) |
 | click | show that tab (in the window that already shows it, if one does) |
 
 They work from any pane, and your own mappings of the same keys win. The Lua side is `require('squeal.tabs')` (`go(n)`, `cycle(±1)`, `close()`, `list()`), if you'd rather map other keys.
