@@ -10,6 +10,7 @@
 //! Keychain as `squeal: <connection>`, or as a new 1Password item.
 
 pub mod picker;
+mod spawn;
 
 use crate::settings::Connection;
 use rmpv::Value;
@@ -221,10 +222,7 @@ pub fn op_read_with(
     if let Some(a) = account {
         args.extend(["--account", a]);
     }
-    let out = std::process::Command::new(program)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .output()
+    let out = spawn::output(program, &args, None)
         .map_err(|e| format!("couldn't run 1Password's `op` ({e}); is the CLI installed?"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);

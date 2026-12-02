@@ -20,10 +20,7 @@ pub struct OpField {
 }
 
 fn run(program: &str, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new(program)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .output()
+    let out = super::spawn::output(program, args, None)
         .map_err(|e| format!("couldn't run 1Password's `op` ({e}); is the CLI installed?"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -56,7 +53,6 @@ pub fn create(
     host: Option<&str>,
     password: &str,
 ) -> Result<String, String> {
-    use std::io::Write;
     let field = |id: &str, kind: &str, label: &str, value: &str| serde_json::json!({ "id": id, "type": kind, "label": label, "value": value });
     let mut fields = vec![
         field("database_type", "MENU", "type", "postgresql"),
@@ -65,22 +61,13 @@ pub fn create(
     fields.extend(user.map(|u| field("username", "STRING", "username", u)));
     fields.extend(host.map(|h| field("hostname", "STRING", "server", h)));
     let item = serde_json::json!({ "title": title, "category": "DATABASE", "fields": fields });
-    let mut child = std::process::Command::new(program)
-        .args(["item", "create", "--format", "json", "-"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("couldn't run 1Password's `op` ({e}); is the CLI installed?"))?;
-    // Dropped after writing, so op sees end of input.
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(item.to_string().as_bytes())
-            .map_err(|e| format!("op item create: {e}"))?;
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("op item create: {e}"))?;
+    // The item goes in on stdin, so the password is never an argument.
+    let out = super::spawn::output(
+        program,
+        &["item", "create", "--format", "json", "-"],
+        Some(item.to_string().as_bytes()),
+    )
+    .map_err(|e| format!("couldn't run 1Password's `op` ({e}); is the CLI installed?"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let line = err

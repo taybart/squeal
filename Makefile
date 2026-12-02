@@ -2,6 +2,15 @@
 # $(APP_DIR). `make icon` regenerates assets/squeal.icns from assets/icon.svg
 # (needs rsvg-convert: brew install librsvg); the .icns is checked in so
 # installing doesn't.
+#
+# Signing: ad-hoc (`-`) by default, which gives every build a new identity,
+# so macOS forgets permissions (e.g. reading 1Password's data for `op`)
+# on each install. Set SIGN_ID in .env (gitignored) to a stable identity,
+# e.g. SIGN_ID=Apple Development: Your Name (TEAMID); see
+# `security find-identity -v -p codesigning`.
+
+-include .env
+SIGN_ID ?= -
 
 APP_DIR ?= /Applications
 BIN_DIR ?= $(HOME)/.local/bin
@@ -19,7 +28,7 @@ app: build
 	cp target/release/squeal $(BUNDLE)/Contents/MacOS/squeal
 	cp assets/squeal.icns $(BUNDLE)/Contents/Resources/squeal.icns
 	sed 's/@VERSION@/$(VERSION)/g' assets/Info.plist > $(BUNDLE)/Contents/Info.plist
-	codesign --force --sign - $(BUNDLE)
+	codesign --force --sign "$(SIGN_ID)" $(BUNDLE)
 
 install: app
 	rm -rf "$(APP_DIR)/squeal.app"
