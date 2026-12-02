@@ -14,7 +14,7 @@ fn set(rows: usize, cols: usize, editable: bool) -> ResultSet {
     } else {
         Err("not a single-table select".into())
     };
-    ResultSet { conn: "t".into(), sql: "select".into(), result: QueryResult { columns, rows, ..Default::default() }, edit, table: None }
+    ResultSet { conn: "t".into(), sql: "select".into(), result: QueryResult { columns, rows, ..Default::default() }, edit, table: None, tab: None }
 }
 
 fn view_of(s: ResultSet) -> ResultsView {
@@ -226,6 +226,7 @@ fn widths_are_capped() {
         },
         edit: Err(String::new()),
         table: None,
+        tab: None,
     };
     let v = ResultsView::new(Arc::new(s), 0);
     assert_eq!(v.widths, vec![MAX_COL]);

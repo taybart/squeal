@@ -48,6 +48,8 @@ local function command(o)
     if o.range > 0 then p.range = { o.line1, o.line2 } end
     -- `-- squeal: <name>` on the first line runs against that connection.
     p.conn = require('squeal.scratch').connection(0)
+    -- Its results go to this buffer's tab (squeal/tabs.lua).
+    p.buf = require('squeal.tabs').owner()
   end
   if not M.notify(p) then vim.notify('squeal: no UI channel', vim.log.levels.ERROR) end
 end
@@ -174,6 +176,19 @@ function M.setup(subs)
     vim.api.nvim_paste(vim.fn.getreg('+'), true, -1)
   end, 'squeal: paste the clipboard')
   map({ 'x' }, '<D-c>', '"+y', 'squeal: copy to the clipboard')
+  -- Tabs (squeal/tabs.lua): ⌘1…⌘8 the n-th, ⌘9 the last, ⇧⌘] / ⇧⌘[ and
+  -- <C-Tab> / <C-S-Tab> the next / previous, ⌘W closes.
+  local tabs = require('squeal.tabs')
+  for n = 1, 9 do
+    map({ 'n', 'i', 'x' }, '<D-' .. n .. '>', function() tabs.go(n == 9 and -1 or n) end, 'squeal: tab ' .. n)
+  end
+  for _, k in ipairs({ '<D-}>', '<D-S-]>', '<C-Tab>' }) do
+    map({ 'n', 'i', 'x' }, k, function() tabs.cycle(1) end, 'squeal: next tab')
+  end
+  for _, k in ipairs({ '<D-{>', '<D-S-[>', '<C-S-Tab>' }) do
+    map({ 'n', 'i', 'x' }, k, function() tabs.cycle(-1) end, 'squeal: previous tab')
+  end
+  map({ 'n', 'i', 'x' }, '<D-w>', function() tabs.close() end, 'squeal: close tab')
   for _, d in ipairs({ 'h', 'j', 'k', 'l' }) do
     local desc = 'squeal: window or pane ' .. d
     map({ 'n' }, '<C-w>' .. d, wincmd_or_pane(d), desc)
@@ -184,6 +199,7 @@ function M.setup(subs)
     callback = grid_write,
   })
   require('squeal.scratch').watch()
+  require('squeal.tabs').watch()
   require('squeal.cmdline').setup()
   require('squeal.colors').setup()
   require('squeal.compat').apply()

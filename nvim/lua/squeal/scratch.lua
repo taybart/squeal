@@ -39,6 +39,7 @@ function M.open(path, only_if_free, temp_conn)
     vim.bo[buf].swapfile = false
     vim.bo[buf].filetype = 'sql'
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { '-- squeal: ' .. temp_conn, '' })
+    require('squeal.tabs').mark_clean(buf)
   end
   vim.api.nvim_set_current_buf(buf)
 end

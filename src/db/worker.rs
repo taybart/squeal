@@ -21,11 +21,12 @@ pub enum Job {
     /// `source`: the table a simple select reads from; its columns come back
     /// too, so the grid can decide whether the result is editable.
     /// `max_rows`: keep only the first rows of a big result.
-    Execute { conn: Connection, sql: String, source: Option<TableRef>, max_rows: Option<usize> },
+    /// `tab`: the nvim buffer it ran from (its results go to that tab), as is.
+    Execute { conn: Connection, sql: String, source: Option<TableRef>, max_rows: Option<usize>, tab: Option<i64> },
     /// Several statements run in order on one connection (so `begin … commit`
     /// is one transaction), each reported as `Executed`; stops at the first
     /// error. `ScriptDone` comes last.
-    Script { conn: Connection, statements: Vec<String>, max_rows: Option<usize> },
+    Script { conn: Connection, statements: Vec<String>, max_rows: Option<usize>, tab: Option<i64> },
     Tables { conn: Connection },
     Describe { conn: Connection, table: TableRef, to: DescribeFor },
     /// Grid edits, applied in one transaction.
@@ -49,6 +50,8 @@ pub enum JobResult {
         source: Option<(TableRef, Result<Vec<ColumnInfo>, String>)>,
         /// Part of a script (`ScriptDone` ends it), not a single run.
         script: bool,
+        /// The job's `tab`.
+        tab: Option<i64>,
     },
     /// A script finished. `rolled_back`: it left a transaction open (failed
     /// inside one, or never committed), which was rolled back; Err if even
@@ -154,8 +157,8 @@ async fn test(conn: &Connection, cache: &Cache) -> Result<String, String> {
 }
 
 async fn run(job: Job, cache: &Cache, emit: &(dyn Fn(JobResult) + Send + Sync)) {
-    if let Job::Script { conn, statements, max_rows } = job {
-        return script(conn, statements, max_rows, cache, emit).await;
+    if let Job::Script { conn, statements, max_rows, tab } = job {
+        return script(conn, statements, max_rows, tab, cache, emit).await;
     }
     emit(run_one(job, cache).await);
 }
@@ -164,6 +167,7 @@ async fn script(
     conn: Connection,
     statements: Vec<String>,
     max_rows: Option<usize>,
+    tab: Option<i64>,
     cache: &Cache,
     emit: &(dyn Fn(JobResult) + Send + Sync),
 ) {
@@ -171,12 +175,12 @@ async fn script(
         Ok(d) => d,
         Err(e) => {
             let sql = statements.into_iter().next().unwrap_or_default();
-            emit(JobResult::Executed { conn: conn.name.clone(), sql, result: Err(e), source: None, script: true });
+            emit(JobResult::Executed { conn: conn.name.clone(), sql, result: Err(e), source: None, script: true, tab });
             return emit(JobResult::ScriptDone { conn: conn.name, rolled_back: Ok(false) });
         }
     };
     let name = conn.name.clone();
-    let each = move |sql: &str, result| emit(JobResult::Executed { conn: name.clone(), sql: sql.to_string(), result, source: None, script: true });
+    let each = move |sql: &str, result| emit(JobResult::Executed { conn: name.clone(), sql: sql.to_string(), result, source: None, script: true, tab });
     let rolled_back = d.script(&statements, max_rows, &each).await;
     emit(JobResult::ScriptDone { conn: conn.name, rolled_back });
 }
@@ -184,10 +188,10 @@ async fn script(
 async fn run_one(job: Job, cache: &Cache) -> JobResult {
     match job {
         Job::Script { .. } => unreachable!("handled by run"),
-        Job::Execute { conn, sql, source, max_rows } => {
+        Job::Execute { conn, sql, source, max_rows, tab } => {
             let d = match driver(&conn, cache).await {
                 Ok(d) => d,
-                Err(e) => return JobResult::Executed { conn: conn.name, sql, result: Err(e), source: None, script: false },
+                Err(e) => return JobResult::Executed { conn: conn.name, sql, result: Err(e), source: None, script: false, tab },
             };
             // A lone `begin` would leave a pooled connection inside a
             // transaction for whatever runs next on it: run it as a
@@ -198,7 +202,7 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
                 let result = got.into_inner().unwrap().unwrap_or_else(|| rolled_back.clone().map(|_| QueryResult::default()));
                 return match rolled_back {
                     Ok(true) => JobResult::RolledBack { conn: conn.name },
-                    _ => JobResult::Executed { conn: conn.name, sql, result, source: None, script: false },
+                    _ => JobResult::Executed { conn: conn.name, sql, result, source: None, script: false, tab },
                 };
             }
             let result = d.query(&sql, max_rows).await;
@@ -209,7 +213,7 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
                 }
                 _ => None,
             };
-            JobResult::Executed { conn: conn.name, sql, result, source, script: false }
+            JobResult::Executed { conn: conn.name, sql, result, source, script: false, tab }
         }
         Job::Tables { conn } => {
             let result = match driver(&conn, cache).await {

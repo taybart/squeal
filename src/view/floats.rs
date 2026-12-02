@@ -1,5 +1,6 @@
-//! Things drawn over the panes: the connection form (with the window
-//! dimmed behind it) and an open nvim field's window.
+//! Things drawn over the panes: the connection form or the launcher (with
+//! the window dimmed behind it), the right-click menu, and an open nvim
+//! field's window.
 
 use super::{NvimView, PAD};
 use crate::render::{CellMetrics, ResolvedFont};
@@ -55,6 +56,27 @@ impl NvimView {
             _ => None,
         }
         .or(launcher);
+        let menu = match (&self.ws.menu, &self.frame) {
+            (Some(m), Some(fr)) => {
+                let (m, font, t) = (m.clone(), font.clone(), theme::Theme::from_frame(fr));
+                Some(
+                    div().absolute().left(px(0.0)).top(px(0.0)).size_full().child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, cx| {
+                                let (x, y, _, _) = m.rect;
+                                let origin = bounds.origin
+                                    + gpui::point(px(PAD) + metrics.cell_w * x as f32, px(PAD) + metrics.cell_h * y as f32);
+                                m.paint(&panes::Painter { font: &font, m: metrics, origin }, window, cx, &t);
+                            },
+                        )
+                        .size_full(),
+                    ),
+                )
+            }
+            _ => None,
+        };
+        let form = form.or(menu);
 
         // A grid cell open in an nvim field: nvim's window, drawn over the cell.
         let field = match (self.frame.clone(), self.ws.field_rect()) {

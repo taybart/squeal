@@ -38,10 +38,10 @@
 
 # UI
 - [x] put status in title bar or in a new bottom most bar (gpui status bar: connection state, edits, query time; title starts with the connection)
-- [ ] tabs (one per script or table)
-- [ ] a row inspector panel
+- [x] tabs (one per script or table): listed buffers in a bar over the editor, badges, prod in red, a results grid per tab, table tabs from the explorer
+- [x] a row inspector panel
 - [x] organize connections into folders (nested tables; launcher folder column, menu submenus, form folder row)
-- [ ] checkbox to toggle between uri and connection by parts (username, database, host, port, etc)
+- [x] checkbox to toggle between uri and connection by parts (username, database, host, port, etc)
 - [x] instead of starting on neovim with connection as a sidebar. fuzzy search connections with conn info aside from the name in the results. hitting `:` would start how we currently start (the user is likely trying to edit a file or the settings)
 - [ ] maybe allow panels to be their own windows
 - [x] allow temp hiding of panels that aren't useful all the time like schema panel (⌘B explorer, ⌘J results)
@@ -53,7 +53,7 @@
 
 # etc, smaller rough edges (from the README)
 - [ ] no ime or dead keys
-- [ ] no right-click menu
+- [x] no right-click menu (grid, explorer, editor)
 - [x] pane sizes aren't remembered between launches
 - [ ] font ligatures are turned off
 - [x] long cmdlines are clipped rather than scrolled

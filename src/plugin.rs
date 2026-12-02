@@ -14,6 +14,7 @@ const FILES: &[(&str, &str)] = &[
     ("lua/squeal/settings.lua", include_str!("../nvim/lua/squeal/settings.lua")),
     ("lua/squeal/colors.lua", include_str!("../nvim/lua/squeal/colors.lua")),
     ("lua/squeal/scratch.lua", include_str!("../nvim/lua/squeal/scratch.lua")),
+    ("lua/squeal/tabs.lua", include_str!("../nvim/lua/squeal/tabs.lua")),
     ("lua/squeal/cell.lua", include_str!("../nvim/lua/squeal/cell.lua")),
     ("lua/squeal/field.lua", include_str!("../nvim/lua/squeal/field.lua")),
     ("lua/squeal/cmdline.lua", include_str!("../nvim/lua/squeal/cmdline.lua")),

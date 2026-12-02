@@ -33,9 +33,14 @@ pub struct App {
     pub tables_seq: u64,
     /// Bumped on every settings load, so the explorer and menu rebuild.
     pub settings_seq: u64,
-    /// Latest query result for the grid, bumped `results_seq` on each.
+    /// Latest query result, bumped `results_seq` on each.
     pub results: Option<Arc<ResultSet>>,
     pub results_seq: u64,
+    /// Results not yet handed to their tab's grid, oldest first (the workspace takes them).
+    pub arrived: Vec<Arc<ResultSet>>,
+    /// The tab bar: nvim's listed buffers (squeal/tabs.lua), bumped `tabs_seq` on each change.
+    pub tabs: crate::tabs::Tabs,
+    pub tabs_seq: u64,
     /// A pane the last command asked to focus (`:Squeal explorer`).
     pub focus_request: Option<Focus>,
     /// Open the connection launcher (startup, `:Squeal connect` with no name).
@@ -46,8 +51,8 @@ pub struct App {
     pub save_request: Option<SaveRequest>,
     /// `:Squeal copy <format>`; the grid builds the text.
     pub copy_request: Option<Format>,
-    /// Bumped when a save fails, so the grid takes edits again.
-    pub save_failed_seq: u64,
+    /// Saves that failed, by the tab whose grid sent them, so it takes edits again.
+    pub save_failed: Vec<Option<i64>>,
     /// Columns/indexes loaded for the explorer tree, for the workspace to hand over.
     pub tree_infos: Vec<(TableRef, Result<db::TableInfo, String>)>,
     /// Cell values written from nvim (`:w` in a cell buffer): (id, text).
@@ -70,13 +75,14 @@ pub struct App {
     /// Where it went, for the form: a reference, None if cancelled, or an error.
     pub secret_stored: Option<Result<Option<String>, String>>,
     /// Statements for a production connection, waiting for its dialog.
-    pending_run: Option<(Connection, Vec<String>)>,
+    pending_run: Option<(Connection, Vec<String>, Option<i64>)>,
     /// `:Squeal connection save`: open the form for this connection.
     pub form_request: Option<String>,
     /// Fields closed in nvim: (id, action, text; None when cancelled).
     pub field_events: Vec<(String, String, Option<String>)>,
-    /// What produced the grid's result, to refresh it after a save.
-    last_query: Option<(String, String, Option<TableRef>)>,
+    /// Saves in flight, by (connection, table label): the query to re-run
+    /// afterwards and the tab it goes to.
+    refresh_after_save: HashMap<(String, String), Refresh>,
     worker: Worker,
     /// Palette descriptions for `:Squeal` subcommands and their arguments.
     pub descriptions: Arc<HashMap<String, String>>,
@@ -94,6 +100,13 @@ pub struct App {
     table_cache: HashMap<String, Vec<TableRef>>,
     /// Queries sent and not back yet, and when the first of them went.
     in_flight: std::cell::Cell<(usize, Option<std::time::Instant>)>,
+}
+
+/// A grid's query, to run again into its tab once its edits are saved.
+struct Refresh {
+    sql: String,
+    source: Option<TableRef>,
+    tab: Option<i64>,
 }
 
 /// Where the active connection is, as far as squeal knows: it connects to
@@ -115,12 +128,15 @@ impl App {
             settings_seq: 0,
             results: None,
             results_seq: 0,
+            arrived: Vec::new(),
+            tabs: Default::default(),
+            tabs_seq: 0,
             focus_request: None,
             launcher_request: false,
             toggle_request: None,
             save_request: None,
             copy_request: None,
-            save_failed_seq: 0,
+            save_failed: Vec::new(),
             cell_writes: Vec::new(),
             field_events: Vec::new(),
             tests: Vec::new(),
@@ -135,7 +151,7 @@ impl App {
             pending_run: None,
             secret_stored: None,
             tree_infos: Vec::new(),
-            last_query: None,
+            refresh_after_save: HashMap::new(),
             worker,
             nvim,
             scripts: Scripts::from_env(),
@@ -293,10 +309,16 @@ impl App {
         self.in_flight.set((n, if n == 0 { None } else { since }));
     }
 
+    /// Open a table in its own tab (squeal/tabs.lua): a buffer holding its
+    /// select, run when the tab is new. An open one is just switched to.
     pub fn select(&self, t: &TableRef) {
         if let Some(conn) = self.active_conn() {
             let limit = self.settings.row_cap().unwrap_or(crate::settings::DEFAULT_MAX_ROWS);
-            self.run_on(conn, format!("select * from {} limit {limit}", t.quoted()), Some(t.clone()));
+            let sql = format!("select * from {} limit {limit}", t.quoted());
+            self.nvim.exec_lua(
+                "require('squeal.tabs').open_table(...)",
+                vec![Value::from(conn.name.as_str()), Value::from(t.label()), Value::from(sql)],
+            );
         }
     }
 
@@ -337,24 +359,25 @@ impl App {
         }
     }
 
-    fn execute(&self, conn: &Connection, sql: String) {
+    fn execute(&self, conn: &Connection, sql: String, tab: Option<i64>) {
         // Editability needs the table list, which is the active connection's.
         let source = if self.active.as_deref() == Some(conn.name.as_str()) { self.source_table(&sql) } else { None };
-        self.run_on(conn, sql, source);
+        self.run_on(conn, sql, source, tab);
     }
 
-    fn run_statements(&self, conn: &Connection, mut stmts: Vec<String>) {
+    /// `tab`: the buffer they came from, whose grid shows the results.
+    fn run_statements(&self, conn: &Connection, mut stmts: Vec<String>, tab: Option<i64>) {
         match stmts.len() {
             0 => {}
-            1 => self.execute(conn, stmts.remove(0)),
-            _ => self.run_script(conn, stmts),
+            1 => self.execute(conn, stmts.remove(0), tab),
+            _ => self.run_script(conn, stmts, tab),
         }
     }
 
     /// A production connection: say what's about to change and ask (nvim's
     /// `confirm()`, Cancel by default). The answer comes back as
     /// `:Squeal run_confirmed|run_cancelled`.
-    fn confirm_run(&mut self, conn: Connection, stmts: Vec<String>) {
+    fn confirm_run(&mut self, conn: Connection, stmts: Vec<String>, tab: Option<i64>) {
         let writes: Vec<&String> = stmts.iter().filter(|s| crate::sql::changes_data(s)).collect();
         let n = writes.len();
         let mut msg = format!(
@@ -371,7 +394,7 @@ impl App {
         if n > 3 {
             msg.push_str(&format!("\n  …and {} more", n - 3));
         }
-        self.pending_run = Some((conn, stmts));
+        self.pending_run = Some((conn, stmts, tab));
         self.nvim.exec_lua(
             "local msg = ...
              vim.schedule(function()
@@ -388,16 +411,16 @@ impl App {
     }
 
     /// Several statements, in order; the grid ends on the last result.
-    fn run_script(&self, conn: &Connection, statements: Vec<String>) {
+    fn run_script(&self, conn: &Connection, statements: Vec<String>, tab: Option<i64>) {
         let max_rows = self.settings.row_cap();
         self.query_started();
-        self.worker.submit(Job::Script { conn: conn.clone(), statements, max_rows });
+        self.worker.submit(Job::Script { conn: conn.clone(), statements, max_rows, tab });
     }
 
-    fn run_on(&self, conn: &Connection, sql: String, source: Option<TableRef>) {
+    fn run_on(&self, conn: &Connection, sql: String, source: Option<TableRef>, tab: Option<i64>) {
         let max_rows = self.settings.row_cap();
         self.query_started();
-        self.worker.submit(Job::Execute { conn: conn.clone(), sql, source, max_rows });
+        self.worker.submit(Job::Execute { conn: conn.clone(), sql, source, max_rows, tab });
     }
 
     /// The known table a simple single-table select reads from.
@@ -415,12 +438,22 @@ impl App {
         hits.next().cloned()
     }
 
-    /// Write grid edits to the connection the result came from.
-    pub fn apply(&self, conn: &str, table: TableRef, edits: Vec<Edit>) {
-        match self.settings.connection(conn) {
-            Some(c) => self.worker.submit(Job::Apply { conn: c.clone(), table, edits }),
-            None => self.nvim.echo(&format!("squeal: connection '{conn}' is gone"), "ErrorMsg"),
+    /// Write grid edits to the connection `set` came from; once saved, its
+    /// query runs again into `tab`'s grid.
+    pub fn apply(&mut self, set: &ResultSet, tab: Option<i64>, table: TableRef, edits: Vec<Edit>) {
+        match self.settings.connection(&set.conn) {
+            Some(c) => {
+                let key = (set.conn.clone(), table.label());
+                self.refresh_after_save.insert(key, Refresh { sql: set.sql.clone(), source: set.table.clone(), tab });
+                self.worker.submit(Job::Apply { conn: c.clone(), table, edits });
+            }
+            None => self.nvim.echo(&format!("squeal: connection '{}' is gone", set.conn), "ErrorMsg"),
         }
+    }
+
+    /// Switch nvim to tab `buf` (a click on the tab bar).
+    pub fn show_tab(&self, buf: i64) {
+        self.nvim.exec_lua("require('squeal.tabs').switch(...)", vec![Value::from(buf)]);
     }
 
     /// Open a cell's value in a floating nvim buffer; `:w` sends it back

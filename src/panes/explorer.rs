@@ -112,11 +112,19 @@ impl ExplorerView {
     }
 
     /// The table under the cursor (a column's or index's table too).
-    fn selected(&self) -> Option<&TableRef> {
+    pub fn selected(&self) -> Option<&TableRef> {
         self.visible().get(self.cursor).map(Row::table)
     }
 
-    fn on_table_row(&self) -> bool {
+    /// A right-click on pane row `row`: the cursor goes there, nothing opens.
+    pub fn point(&mut self, row: usize) {
+        if row < self.body_rows && self.top + row < self.visible().len() {
+            self.filtering = false;
+            self.go((self.top + row) as isize);
+        }
+    }
+
+    pub fn on_table_row(&self) -> bool {
         matches!(self.visible().get(self.cursor), Some(Row::Table(_)))
     }
 
@@ -342,7 +350,7 @@ impl ExplorerView {
         }
         if vis.is_empty() && status_row > 0 {
             let msg = match (&self.conn, self.tables.is_empty()) {
-                (None, _) => "no connection (- or ⌘P)",
+                (None, _) => "no connection (- or ⌘O)",
                 (Some(_), true) => "no tables",
                 (Some(_), false) => "no match",
             };

@@ -1,5 +1,6 @@
 //! Mouse input: clicks and drags routed by pane (nvim gets editor clicks
-//! and drags as `nvim_input_mouse`), pane border resizing, and the wheel.
+//! and drags as `nvim_input_mouse`), pane border resizing, the wheel, and
+//! the right-click menu.
 
 use super::{NvimView, PAD, SIDE_STEP};
 use crate::panes::Focus;
@@ -16,6 +17,13 @@ impl NvimView {
     }
 
     pub(super) fn on_mouse_down(&mut self, ev: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.ws.menu.is_some() {
+            // An item, or anywhere else just closes it.
+            let (col, row) = self.cell_at(ev.position).unwrap_or((usize::MAX, usize::MAX));
+            let action = self.ws.menu_click(col, row, &mut self.app);
+            self.run_action(action, cx);
+            return;
+        }
         if self.ws.launcher.is_some() {
             if let Some((col, row)) = self.cell_at(ev.position) {
                 if let crate::workspace::Action::Feed(keys) = self.ws.launcher_click(col, row, &mut self.app) {
@@ -59,6 +67,16 @@ impl NvimView {
             cx.notify();
             return;
         }
+        // A tab: show it (nvim switches; the bar follows).
+        if let Some(tab) = self.ws.tab_at(col, row) {
+            if let Some(buf) = tab {
+                self.app.show_tab(buf);
+                self.ws.set_focus(Focus::Editor);
+                self.report_focus();
+            }
+            cx.notify();
+            return;
+        }
         if let Some(r) = self.ws.inspector_row(col, row) {
             self.ws.inspector_click(r);
             self.report_focus();
@@ -96,7 +114,37 @@ impl NvimView {
         }
     }
 
+    /// Right-click: the pane's menu, with its cursor moved there first (in
+    /// the editor, unless there's a visual selection to act on).
+    pub(super) fn on_right_down(&mut self, ev: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some((col, row)) = self.cell_at(ev.position) else { return };
+        if self.ws.form.is_some() || self.ws.launcher.is_some() || row >= self.ws.layout.rows {
+            return;
+        }
+        if self.ws.field_open() {
+            self.app.commit_field();
+        }
+        let visual = self.frame.as_ref().is_some_and(|f| f.visual);
+        if let Some((crate::panes::Focus::Editor, c, r)) = self.ws.hit(col, row) {
+            if !visual {
+                self.nvim.input_mouse("left", "press", "", r as u64, c as u64);
+                self.nvim.input_mouse("left", "release", "", r as u64, c as u64);
+            }
+        }
+        self.ws.open_menu(col, row, visual);
+        self.report_focus();
+        cx.notify();
+    }
+
     pub(super) fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.ws.menu.is_some() {
+            if let Some((col, row)) = self.cell_at(ev.position) {
+                if self.ws.menu_hover(col, row) {
+                    cx.notify();
+                }
+            }
+            return;
+        }
         if ev.pressed_button != Some(MouseButton::Left) {
             return;
         }
@@ -138,6 +186,10 @@ impl NvimView {
     pub(super) fn on_scroll(&mut self, ev: &ScrollWheelEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.metrics else { return };
         if self.ws.form.is_some() {
+            return;
+        }
+        if self.ws.menu.take().is_some() {
+            cx.notify();
             return;
         }
         if self.ws.launcher.is_some() {

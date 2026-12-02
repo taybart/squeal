@@ -201,6 +201,12 @@ impl NvimView {
             self.nvim.input(&input);
             return;
         }
+        // The right-click menu has every key while it's open.
+        if self.ws.menu.is_some() {
+            let action = self.ws.menu_key(&input, &mut self.app);
+            self.run_action(action, cx);
+            return;
+        }
         if self.ws.form.is_some() {
             if self.ws.field_open() {
                 self.field_key(&input, cx);
@@ -226,8 +232,9 @@ impl NvimView {
             return;
         }
         // ⌘↵ / ⇧⌘↵ run from nvim's buffer whichever pane has focus; ⌘E opens
-        // the scratch pad, ⌘B / ⌘J show or hide the explorer / results.
-        if self.ws.focus != Focus::Editor && matches!(input.as_str(), "<D-CR>" | "<D-S-CR>" | "<D-e>" | "<D-b>" | "<D-j>") {
+        // the scratch pad, ⌘B / ⌘J show or hide the explorer / results, and
+        // the tab keys (squeal/tabs.lua) switch or close tabs.
+        if self.ws.focus != Focus::Editor && (matches!(input.as_str(), "<D-CR>" | "<D-S-CR>" | "<D-e>" | "<D-b>" | "<D-j>") || is_tab_key(&input)) {
             self.nvim.input(&input);
             return;
         }
@@ -240,18 +247,8 @@ impl NvimView {
             return;
         }
         if self.ws.focus != Focus::Editor {
-            match self.ws.pane_key(&input, &mut self.app) {
-                Action::None => {}
-                Action::Yank(text) => self.yank(text, cx),
-                Action::Feed(keys) => self.nvim.input(&keys),
-                Action::Paste => {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        self.ws.paste(&text);
-                    }
-                }
-            }
-            self.report_focus();
-            cx.notify();
+            let action = self.ws.pane_key(&input, &mut self.app);
+            self.run_action(action, cx);
             return;
         }
         self.lat.borrow_mut().on_key(Instant::now());
@@ -292,6 +289,7 @@ impl NvimView {
 
     /// Run a menu action, then optionally move focus, and redraw.
     fn menu_then(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self), focus: Option<Focus>) {
+        self.ws.menu = None;
         f(self);
         // Anything else from the menu (or its keys) leaves the launcher.
         if focus.is_some() || self.ws.form.is_some() {
@@ -301,6 +299,27 @@ impl NvimView {
             self.ws.set_focus(to);
         }
         self.ws.sync(&mut self.app);
+        self.report_focus();
+        cx.notify();
+    }
+
+    /// Do what a pane key (or a right-click menu item) asked for.
+    pub(super) fn run_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        match action {
+            Action::None => {}
+            Action::Yank(text) => self.yank(text, cx),
+            Action::Feed(keys) => self.nvim.input(&keys),
+            Action::Paste => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    self.ws.paste(&text);
+                }
+            }
+        }
+        // A menu's "copy as" comes back through sync.
+        self.ws.sync(&mut self.app);
+        if let Some(text) = self.ws.take_yank() {
+            self.yank(text, cx);
+        }
         self.report_focus();
         cx.notify();
     }
@@ -450,6 +469,8 @@ impl Render for NvimView {
         let (cols, rows) = (layout.editor.cols.max(1) as u64, layout.editor.rows.max(1) as u64);
         // The editor box: nvim's grid plus PAD on each side, like the whole window used to be.
         let ed_left = metrics.cell_w * layout.editor.col as f32;
+        // Below the tab bar, when there is one.
+        let ed_top = metrics.cell_h * layout.editor.row as f32;
         let vp = size(metrics.cell_w * cols as f32 + px(2.0 * PAD), metrics.cell_h * rows as f32 + px(2.0 * PAD));
         if !self.attached {
             self.nvim.ui_attach(cols, rows, self.ext, std::env::var("SQUEAL_MULTIGRID").as_deref() != Ok("0"));
@@ -502,6 +523,7 @@ impl Render for NvimView {
         let show_cursor = self.ws.focus == Focus::Editor
             && self.ws.form.is_none()
             && self.ws.launcher.is_none()
+            && self.ws.menu.is_none()
             && !self.frame.as_ref().is_some_and(|f| overlay::cmdline_active(f));
         let panes = match &self.frame {
             Some(f) => self.ws.elements(&font, metrics, PAD, theme::Theme::from_frame(f)),
@@ -519,6 +541,8 @@ impl Render for NvimView {
             .relative()
             .bg(rgb(bg))
             .track_focus(&self.focus)
+            // ⌘O opens the launcher, except in the form (`menu::bind_keys`).
+            .key_context(if self.ws.form.is_some() { "form" } else { "workspace" })
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|v, _: &menu::OpenSettings, _, cx| v.menu_then(cx, |v| v.app.open_settings(), Some(Focus::Editor))))
             .on_action(cx.listener(|v, _: &menu::NewConnection, _, cx| v.menu_then(cx, |v| v.ws.open_new_form(&v.app, &[]), None)))
@@ -534,12 +558,13 @@ impl Render for NvimView {
             }))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .children(panes)
             .child(
-                div().absolute().left(ed_left).top(px(0.0)).w(vp.width).h(vp.height).child(
+                div().absolute().left(ed_left).top(ed_top).w(vp.width).h(vp.height).child(
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), window, cx| {
@@ -560,8 +585,14 @@ impl Render for NvimView {
             .children(status_bar)
             .children(form)
             .children(field)
-            .child(div().absolute().left(ed_left).top(px(0.0)).w(vp.width).h(vp.height).children(overlays))
+            .child(div().absolute().left(ed_left).top(ed_top).w(vp.width).h(vp.height).children(overlays))
     }
+}
+
+/// ⌘1…⌘9, ⇧⌘] / ⇧⌘[, <C-Tab> / <C-S-Tab> and ⌘W (nvim/lua/squeal/init.lua).
+fn is_tab_key(input: &str) -> bool {
+    matches!(input, "<D-}>" | "<D-{>" | "<D-S-]>" | "<D-S-[>" | "<C-Tab>" | "<C-S-Tab>" | "<D-w>")
+        || input.strip_prefix("<D-").and_then(|r| r.strip_suffix('>')).is_some_and(|d| matches!(d, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
 }
 
 pub fn env_flag(name: &str) -> bool {

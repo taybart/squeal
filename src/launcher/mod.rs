@@ -1,5 +1,5 @@
 //! The connection launcher: a fuzzy finder over your connections, shown at
-//! startup and on ⌘P (or Connection → Show Connections, `:Squeal connect`
+//! startup and on ⌘O (or Connection → Show Connections, `:Squeal connect`
 //! with no name). Typing filters by name, folder, badge and what it points
 //! at (host, database, path); ↵ connects and opens its scratch pad. `:` closes
 //! it into nvim's cmdline (editing a file, the settings), `<Esc>` closes it
@@ -255,7 +255,7 @@ impl Launcher {
         }
         match key {
             "<CR>" => return self.accept(),
-            "<Esc>" | "<C-c>" | "<D-p>" => return LauncherOutcome::Close,
+            "<Esc>" | "<C-c>" | "<D-o>" => return LauncherOutcome::Close,
             ":" => return LauncherOutcome::Cmdline,
             "<Down>" | "<C-n>" | "<C-j>" | "<Tab>" => self.go(1),
             "<Up>" | "<C-p>" | "<C-k>" | "<S-Tab>" => self.go(-1),

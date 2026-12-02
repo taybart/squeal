@@ -9,6 +9,14 @@ use crate::panes::results::{EditInfo, ResultSet};
 use std::sync::Arc;
 
 impl App {
+    /// A result for the grid of its tab (the showing one when `tab` is None).
+    fn push_result(&mut self, set: ResultSet) {
+        let set = Arc::new(set);
+        self.arrived.push(set.clone());
+        self.results = Some(set);
+        self.results_seq += 1;
+    }
+
     /// Append to the query log; a failure is reported and turns logging off.
     fn log(&mut self, text: String) {
         let Some(p) = &self.log_path else { return };
@@ -33,7 +41,7 @@ impl App {
             JobResult::OpItems(result) => self.on_op_items(result),
             JobResult::OpFields { title, result } => self.on_op_fields(title, result),
             JobResult::Stored(result) => self.secret_stored = Some(result.map(Some)),
-            JobResult::Executed { conn, sql, result: Ok(result), source, .. } => {
+            JobResult::Executed { conn, sql, result: Ok(result), source, tab, .. } => {
                 let table = source.as_ref().map(|(t, _)| t.clone());
                 let edit = match source {
                     None => Err("not a single-table select of a known table".to_string()),
@@ -44,9 +52,7 @@ impl App {
                     let n = result.rows.len();
                     self.nvim.echo(&format!("squeal: showing the first {n} rows (max_rows in settings.lua)"), "WarningMsg");
                 }
-                self.last_query = Some((conn.clone(), sql.clone(), table.clone()));
-                self.results = Some(Arc::new(ResultSet { conn, sql, result, edit, table }));
-                self.results_seq += 1;
+                self.push_result(ResultSet { conn, sql, result, edit, table, tab });
             }
             JobResult::Executed { conn, result: Err(e), .. } => {
                 self.nvim.echo(&format!("{conn}: {e}"), "ErrorMsg");
@@ -92,23 +98,24 @@ impl App {
                 let result = db::describe_result(&info);
                 let sql = format!("describe {}", table.label());
                 let edit = Err("describe output".to_string());
-                self.results = Some(Arc::new(ResultSet { conn, sql, result, edit, table: Some(table) }));
-                self.results_seq += 1;
+                // The tab that's showing (None).
+                self.push_result(ResultSet { conn, sql, result, edit, table: Some(table), tab: None });
             }
             JobResult::Described { conn, result: Err(e), .. } => {
                 self.nvim.echo(&format!("{conn}: {e}"), "ErrorMsg");
             }
-            JobResult::Applied { conn, result: Err(e), .. } => {
+            JobResult::Applied { conn, table, result: Err(e) } => {
                 self.nvim.echo(&format!("{conn}: {e}"), "ErrorMsg");
-                self.save_failed_seq += 1;
+                let tab = self.refresh_after_save.remove(&(conn, table.label())).and_then(|r| r.tab);
+                self.save_failed.push(tab);
             }
             JobResult::Applied { conn, table, result: Ok(n) } => {
                 self.nvim.echo(&format!("{conn}: saved {n} row{} in {}", if n == 1 { "" } else { "s" }, table.label()), "Normal");
-                // Refresh the grid from the database.
-                if let Some((qconn, sql, source)) = self.last_query.clone() {
-                    match self.settings.connection(&qconn) {
-                        Some(c) => self.run_on(c, sql, source),
-                        None => self.save_failed_seq += 1,
+                // Refresh that tab's grid from the database.
+                if let Some(r) = self.refresh_after_save.remove(&(conn.clone(), table.label())) {
+                    match self.settings.connection(&conn) {
+                        Some(c) => self.run_on(c, r.sql, r.source, r.tab),
+                        None => self.save_failed.push(r.tab),
                     }
                 }
             }

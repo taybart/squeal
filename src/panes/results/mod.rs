@@ -39,6 +39,8 @@ pub struct ResultSet {
     pub edit: Result<EditInfo, String>,
     /// The table a simple select reads from (for copy as INSERT).
     pub table: Option<TableRef>,
+    /// The tab (nvim buffer) it belongs to; None: whichever tab is showing.
+    pub tab: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -362,18 +364,49 @@ impl ResultsView {
         }
         let r = self.top + row - 1;
         self.press_row = Some(r.min(self.rows().saturating_sub(1)));
-        let mut x = self.gutter();
-        for c in self.left..self.cols() {
-            x += self.widths[c] + 2;
-            if col < x {
-                self.move_to(r, c);
-                if count >= 2 {
-                    return self.begin_edit(true, false);
-                }
-                return Outcome::Handled;
+        if let Some(c) = self.col_at(col) {
+            self.move_to(r, c);
+            if count >= 2 {
+                return self.begin_edit(true, false);
             }
         }
         Outcome::Handled
+    }
+
+    /// The column at pane col `col`, if there's one there.
+    fn col_at(&self, col: usize) -> Option<usize> {
+        let mut x = self.gutter();
+        (self.left..self.cols()).find(|c| {
+            x += self.widths[*c] + 2;
+            col < x
+        })
+    }
+
+    /// A right-click at pane cell (row, col): the cursor goes there (on the
+    /// header, just to the column), but a click inside the row selection
+    /// keeps it, for the menu to act on.
+    pub fn point(&mut self, row: usize, col: usize) {
+        self.confirm_delete = None;
+        if self.rows() == 0 || row > self.body_rows {
+            return;
+        }
+        let c = self.col_at(col).unwrap_or(self.cursor.1);
+        if row == 0 {
+            return self.move_to(self.cursor.0, c);
+        }
+        let r = (self.top + row - 1).min(self.rows() - 1);
+        if let Some(a) = self.visual {
+            if (a.min(self.cursor.0)..=a.max(self.cursor.0)).contains(&r) {
+                return;
+            }
+            self.visual = None;
+        }
+        self.move_to(r, c);
+    }
+
+    /// Rows are selected (V).
+    pub fn selecting(&self) -> bool {
+        self.visual.is_some()
     }
 
     fn shown(&self, row: usize, col: usize) -> Option<Shown<'_>> {

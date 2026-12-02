@@ -125,7 +125,57 @@ fn edit_fills_in_and_replaces() {
         database: Some("d".into()),
         ..saved
     };
-    assert_eq!(ConnForm::edit(&pg, vec![]).url, "postgres://u@h:5433/d");
+    // Saved by parts: edited by parts, and saved that way again.
+    let f = ConnForm::edit(&pg, vec![]);
+    assert!(f.parts && f.url.is_empty());
+    assert_eq!([f.host.as_str(), &f.port, &f.user, &f.database], ["h", "5433", "u", "d"]);
+    let c = f.connection(false);
+    assert_eq!((c.url, c.host.as_deref(), c.port, c.user.as_deref(), c.database.as_deref()), (None, Some("h"), Some(5433), Some("u"), Some("d")));
+}
+
+#[test]
+fn separate_fields() {
+    let mut f = form();
+    type_in(&mut f, Row::Name, "pg");
+    type_in(&mut f, Row::Target, "postgres://deploy:hunter2@db:5433/app");
+    f.row = Row::Target;
+    assert_eq!(f.key("x"), FormOutcome::None);
+    // The url's password moves to the password row.
+    assert!(f.parts && f.url.is_empty());
+    assert_eq!([f.host.as_str(), &f.port, &f.user, &f.database, &f.password], ["db", "5433", "deploy", "app", "hunter2"]);
+    assert_eq!(f.rows()[3..7], [Row::Host, Row::Port, Row::User, Row::Database]);
+    assert!(f.problems().is_empty(), "{:?}", f.problems());
+    // Each part is a field where it's drawn; clicks land on the right one.
+    type_in(&mut f, Row::Port, "nope");
+    assert_eq!(f.problems()[0].row, Row::Port);
+    type_in(&mut f, Row::Port, "");
+    type_in(&mut f, Row::User, "op://Eng/db/username");
+    let (x, y) = (10 + f.field_x(Row::Database) + 1, 2 + paint::row_y(Row::Database));
+    assert!(matches!(f.click(x, y), FormOutcome::OpenField { id, .. } if id == "form:database"));
+    f.field = None;
+    let (x, y) = (10 + f.field_x(Row::Port) + 1, 2 + paint::row_y(Row::Port));
+    assert!(matches!(f.click(x, y), FormOutcome::OpenField { id, .. } if id == "form:port"));
+    f.field = None;
+    let c = f.connection(false);
+    assert_eq!((c.url, c.host.as_deref(), c.port, c.user), (None, Some("db"), None, None));
+    assert_eq!(c.secrets.iter().map(|s| s.field).collect::<Vec<_>>(), ["user"]);
+    // A reference can't go back into a url.
+    f.row = Row::Host;
+    assert!(matches!(f.key("x"), FormOutcome::Notify(m) if m.contains("can't go in a url")));
+    type_in(&mut f, Row::User, "deploy");
+    f.row = Row::Host;
+    f.key("x");
+    assert_eq!((f.parts, f.url.as_str()), (false, "postgres://deploy@db/app"));
+    // Options the parts can't hold stay in the url.
+    type_in(&mut f, Row::Target, "postgres://db/app?sslmode=require");
+    assert!(matches!(f.key("x"), FormOutcome::Notify(m) if m.contains("options")));
+    assert!(!f.parts);
+    // Clicking the checkbox toggles; a url pasted into a part fills them all.
+    f.url.clear();
+    f.click(10 + paint::PARTS_X + 1, 2 + paint::row_y(Row::Type));
+    assert!(f.parts);
+    type_in(&mut f, Row::Host, "postgres://me@h/x");
+    assert_eq!([f.host.as_str(), &f.user, &f.database], ["h", "me", "x"]);
 }
 
 #[test]

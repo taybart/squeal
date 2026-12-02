@@ -16,6 +16,7 @@
 
 mod app;
 mod commands;
+mod context_menu;
 mod db;
 mod ext;
 mod form;
@@ -37,6 +38,7 @@ mod secrets;
 mod settings;
 mod sql;
 mod statusbar;
+mod tabs;
 mod theme;
 mod view;
 mod workspace;

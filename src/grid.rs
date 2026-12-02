@@ -82,6 +82,8 @@ pub struct Frame {
     pub default_sp: u32,
     pub cursor: (usize, usize),
     pub mode: ModeInfo,
+    /// In visual (or select) mode: a right-click keeps the selection.
+    pub visual: bool,
     pub busy: bool,
     pub guifont: Option<String>,
     pub linespace: i64,
@@ -102,6 +104,7 @@ pub struct UiState {
     cursor: (u64, usize, usize),
     modes: Vec<ModeInfo>,
     mode_idx: usize,
+    visual: bool,
     busy: bool,
     guifont: Option<String>,
     linespace: i64,
@@ -120,6 +123,7 @@ impl Default for UiState {
             cursor: (GLOBAL, 0, 0),
             modes: Vec::new(),
             mode_idx: 0,
+            visual: false,
             busy: false,
             guifont: None,
             linespace: 0,
@@ -177,6 +181,7 @@ impl UiState {
                     "mode_info_set" => self.mode_info_set(&args),
                     "mode_change" => {
                         self.mode_idx = u(&args[1]);
+                        self.visual = args[0].as_str().is_some_and(|m| m.starts_with("visual") || m == "select");
                         // A confirm() prompt is answered: nvim leaves its
                         // message up (no msg_clear) but changes mode.
                         self.ext.messages.retain(|m| !m.kind.starts_with("confirm"));
@@ -247,6 +252,7 @@ impl UiState {
             default_sp: self.default_sp,
             cursor,
             mode: self.modes.get(self.mode_idx).copied().unwrap_or_default(),
+            visual: self.visual,
             busy: self.busy,
             guifont: self.guifont.clone(),
             linespace: self.linespace,

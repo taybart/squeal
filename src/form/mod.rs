@@ -10,10 +10,15 @@
 //! and the file gets the reference. Or use an `op://` / `keychain:` reference
 //! directly, or leave it empty for ~/.pgpass / PGPASSWORD. The url (or sqlite
 //! path) can be a reference too.
+//!
+//! A postgres connection is a url or, with "separate fields" checked (`x`),
+//! host / port / user / database, saved as those keys; each can be a
+//! reference on its own.
 
 mod onepassword;
 mod url;
 pub use url::split_url;
+use url::join_url;
 #[cfg(test)]
 use url::UrlParts;
 mod paint;
@@ -43,6 +48,12 @@ pub enum Row {
     Folder,
     /// url (postgres) or path (sqlite).
     Target,
+    /// Postgres by parts (`parts`): host and port share the url's line,
+    /// user and database the line under it.
+    Host,
+    Port,
+    User,
+    Database,
     /// Over ssh: a host from ~/.ssh/config, or user@host:port.
     Ssh,
     Password,
@@ -59,6 +70,10 @@ impl Row {
             Row::Name => "name",
             Row::Folder => "folder",
             Row::Target => "target",
+            Row::Host => "host",
+            Row::Port => "port",
+            Row::User => "user",
+            Row::Database => "database",
             Row::Ssh => "ssh",
             Row::Password => "password",
             Row::Badge => "badge",
@@ -68,13 +83,35 @@ impl Row {
     }
 
     fn from_key(k: &str) -> Option<Row> {
-        [Row::Type, Row::Name, Row::Folder, Row::Target, Row::Ssh, Row::Password, Row::Badge, Row::Color, Row::Production]
-            .into_iter()
+        [
+            Row::Type,
+            Row::Name,
+            Row::Folder,
+            Row::Target,
+            Row::Host,
+            Row::Port,
+            Row::User,
+            Row::Database,
+            Row::Ssh,
+            Row::Password,
+            Row::Badge,
+            Row::Color,
+            Row::Production,
+        ]
+        .into_iter()
             .find(|r| r.key() == k)
     }
 
     fn is_text(self) -> bool {
-        matches!(self, Row::Name | Row::Folder | Row::Target | Row::Ssh | Row::Password | Row::Badge)
+        matches!(
+            self,
+            Row::Name | Row::Folder | Row::Target | Row::Host | Row::Port | Row::User | Row::Database | Row::Ssh | Row::Password | Row::Badge
+        )
+    }
+
+    /// A row of the postgres target, either way it's shown.
+    fn is_target(self) -> bool {
+        matches!(self, Row::Target | Row::Host | Row::Port | Row::User | Row::Database)
     }
 }
 
@@ -121,6 +158,12 @@ pub struct ConnForm {
     /// `work/prod`.
     pub folder: String,
     pub url: String,
+    /// "separate fields": host / port / user / database instead of `url`.
+    pub parts: bool,
+    pub host: String,
+    pub port: String,
+    pub user: String,
+    pub database: String,
     pub path: String,
     pub password: String,
     /// `host`, `user@host` or `user@host:port`; empty connects directly.
@@ -159,6 +202,11 @@ impl ConnForm {
             name: String::new(),
             folder: String::new(),
             url: String::new(),
+            parts: false,
+            host: String::new(),
+            port: String::new(),
+            user: String::new(),
+            database: String::new(),
             path: String::new(),
             password: String::new(),
             ssh: String::new(),
@@ -187,14 +235,14 @@ impl ConnForm {
         f.folder = c.folder.join("/");
         let secret = |field: &str| c.secrets.iter().find(|s| s.field == field).map(|s| s.reference.clone());
         f.path = c.path.clone().or_else(|| secret("path")).unwrap_or_default();
-        f.url = c.url.clone().or_else(|| secret("url")).unwrap_or_else(|| {
-            // Host/port/user/database entries become one URL.
-            let Some(host) = &c.host else { return String::new() };
-            let user = c.user.as_ref().map(|u| format!("{u}@")).unwrap_or_default();
-            let port = c.port.map(|p| format!(":{p}")).unwrap_or_default();
-            let db = c.database.as_ref().map(|d| format!("/{d}")).unwrap_or_default();
-            format!("postgres://{user}{host}{port}{db}")
-        });
+        f.url = c.url.clone().or_else(|| secret("url")).unwrap_or_default();
+        // Saved by parts (no url): edited by parts.
+        let part = |v: &Option<String>, field: &str| v.clone().or_else(|| secret(field)).unwrap_or_default();
+        f.host = part(&c.host, "host");
+        f.port = part(&c.port.map(|p| p.to_string()), "port");
+        f.user = part(&c.user, "user");
+        f.database = part(&c.database, "database");
+        f.parts = c.kind == DbKind::Postgres && f.url.is_empty() && !f.parts_empty();
         f.password = secret("password").or_else(|| c.password.clone()).unwrap_or_default();
         f.label = c.label.clone().unwrap_or_default();
         f.ssh = c.ssh.as_ref().map(settings::uri::ssh_target).unwrap_or_default();
@@ -213,6 +261,7 @@ impl ConnForm {
         f.editing = None;
         let (url, pw) = settings::uri::split_password(&f.url);
         f.url = url;
+        f.parts = false;
         if let Some(pw) = pw.filter(|_| f.password.is_empty()) {
             f.password = pw;
         }
@@ -225,7 +274,13 @@ impl ConnForm {
 
     /// Rows in order; sqlite has no password.
     pub fn rows(&self) -> Vec<Row> {
-        let mut v = vec![Row::Type, Row::Name, Row::Folder, Row::Target, Row::Ssh];
+        let mut v = vec![Row::Type, Row::Name, Row::Folder];
+        if self.by_parts() {
+            v.extend([Row::Host, Row::Port, Row::User, Row::Database]);
+        } else {
+            v.push(Row::Target);
+        }
+        v.push(Row::Ssh);
         if self.kind == DbKind::Postgres {
             v.push(Row::Password);
         }
@@ -239,6 +294,10 @@ impl ConnForm {
             Row::Folder => &self.folder,
             Row::Target if self.kind == DbKind::Sqlite => &self.path,
             Row::Target => &self.url,
+            Row::Host => &self.host,
+            Row::Port => &self.port,
+            Row::User => &self.user,
+            Row::Database => &self.database,
             Row::Ssh => &self.ssh,
             Row::Password => &self.password,
             Row::Badge => &self.label,
@@ -246,7 +305,9 @@ impl ConnForm {
         }
     }
 
-    fn set_text(&mut self, r: Row, v: String) {
+    /// Set a row's text. A url pasted into a part that can't be split says
+    /// why (it stays in the url instead).
+    fn set_text(&mut self, r: Row, v: String) -> FormOutcome {
         let v = v.trim().to_string();
         match r {
             Row::Name => self.name = v,
@@ -258,6 +319,7 @@ impl ConnForm {
                     self.path = p.to_string();
                 } else if split_url(&v).is_some() {
                     self.kind = DbKind::Postgres;
+                    self.parts = false;
                     self.url = v;
                 } else if self.kind == DbKind::Sqlite {
                     self.path = v;
@@ -265,6 +327,20 @@ impl ConnForm {
                     self.url = v;
                 }
             }
+            // A url pasted into a part fills them all in.
+            Row::Host | Row::Port | Row::User | Row::Database if split_url(&v).is_some() => {
+                self.url = v;
+                self.parts = false;
+                let note = self.toggle_parts();
+                if !self.parts {
+                    self.test = TestState::Idle;
+                    return note;
+                }
+            }
+            Row::Host => self.host = v,
+            Row::Port => self.port = v,
+            Row::User => self.user = v,
+            Row::Database => self.database = v,
             Row::Ssh => self.ssh = v,
             Row::Password => self.password = v,
             Row::Badge => self.label = v,
@@ -272,23 +348,104 @@ impl ConnForm {
         }
         // Edits make an old test result stale.
         self.test = TestState::Idle;
+        FormOutcome::None
+    }
+
+    /// Postgres, edited as host / port / user / database.
+    pub fn by_parts(&self) -> bool {
+        self.parts && self.kind == DbKind::Postgres
+    }
+
+    fn parts_empty(&self) -> bool {
+        [&self.host, &self.port, &self.user, &self.database].iter().all(|s| s.is_empty())
+    }
+
+    /// The "separate fields" checkbox: carries the url over to the parts or
+    /// back. Says why when it can't (a url read from 1Password, or with
+    /// options the parts can't hold).
+    pub fn toggle_parts(&mut self) -> FormOutcome {
+        if self.kind != DbKind::Postgres {
+            return FormOutcome::Notify("separate fields are for postgres; sqlite has a path".into());
+        }
+        if self.parts {
+            if let Some(p) = [&self.host, &self.port, &self.user, &self.database].into_iter().find(|p| Self::is_op(p)) {
+                return FormOutcome::Notify(format!("{p} is read when connecting, so it can't go in a url; clear it first"));
+            }
+            self.url = join_url(&self.host, &self.port, &self.user, &self.database);
+            self.parts = false;
+            return FormOutcome::None;
+        }
+        if self.url.is_empty() {
+            self.parts = true;
+            return FormOutcome::None;
+        }
+        if Self::is_op(&self.url) {
+            return FormOutcome::Notify("the url is read when connecting, so it can't be split; clear it first".into());
+        }
+        let Some(parts) = split_url(&self.url) else {
+            return FormOutcome::Notify("that isn't a postgres:// url, so it can't be split".into());
+        };
+        if self.url.contains(['?', '#']) {
+            return FormOutcome::Notify("the url has options (?sslmode=…) that separate fields can't hold".into());
+        }
+        if parts.password {
+            let (url, pw) = settings::uri::split_password(&self.url);
+            if !self.password.is_empty() {
+                return FormOutcome::Notify("the url has a password and so does the password row; remove one first".into());
+            }
+            self.url = url;
+            self.password = pw.unwrap_or_default();
+        }
+        self.host = parts.host;
+        self.port = parts.port.unwrap_or_default();
+        self.user = parts.user.unwrap_or_default();
+        self.database = parts.database.unwrap_or_default();
+        self.url.clear();
+        self.parts = true;
+        FormOutcome::None
     }
 
     /// Width of a row's text field, in cells.
     pub fn field_width(&self, r: Row) -> usize {
-        let inner = self.rect.2.saturating_sub(paint::FIELD_X + 4).max(8);
+        let inner = self.inner();
         match r {
             Row::Name | Row::Folder => inner.min(28),
             Row::Badge => 12.min(inner),
+            Row::Port => paint::PORT_W,
+            Row::Host => self.field_x(Row::Port).saturating_sub(paint::FIELD_X + 2 + "port".len() + 2),
+            Row::User => (inner.saturating_sub("database".len() + 4) / 2).max(4),
+            Row::Database => (paint::FIELD_X + inner).saturating_sub(self.field_x(Row::Database)),
             _ => inner,
         }
+    }
+
+    /// Room inside a full-width field box.
+    fn inner(&self) -> usize {
+        self.rect.2.saturating_sub(paint::FIELD_X + 4).max(8)
+    }
+
+    /// Column (in the form) where a row's field box starts. Port and
+    /// database sit after host and user, ending where a full-width box does.
+    pub fn field_x(&self, r: Row) -> usize {
+        match r {
+            Row::Port => paint::FIELD_X + self.inner() - paint::PORT_W,
+            Row::Database => paint::FIELD_X + self.field_width(Row::User) + 2 + "database".len() + 2,
+            _ => paint::FIELD_X,
+        }
+    }
+
+    /// The row whose label or field is at form cell (x, y).
+    fn row_at(&self, x: usize, y: usize) -> Option<Row> {
+        let on_line: Vec<Row> = self.rows().into_iter().filter(|r| paint::row_y(*r) == y).collect();
+        // The later of two on a line owns everything from its label on.
+        on_line.iter().rev().find(|r| x + paint::label(**r).len() + 1 >= self.field_x(**r)).or(on_line.first()).copied()
     }
 
     /// Where the open field's text goes, in window cells: (col, row, width).
     pub fn field_rect(&self) -> Option<(usize, usize, usize)> {
         let r = self.field?;
         let (x, y, _, _) = self.rect;
-        Some((x + paint::FIELD_X + 1, y + paint::row_y(r), self.field_width(r)))
+        Some((x + self.field_x(r) + 1, y + paint::row_y(r), self.field_width(r)))
     }
 
     /// An `op://` or `keychain:` reference, not a value.
@@ -315,7 +472,16 @@ impl ConnForm {
             let file = if *src == Source::Settings { "settings.lua" } else { "connections.lua" };
             err(Row::Name, format!("{file} already has \"{}\"; pick another name", self.name));
         }
+        if self.by_parts() {
+            if self.host.is_empty() {
+                err(Row::Host, "a host is required (a name, an ip, or /a/socket/dir)".into());
+            }
+            if !self.port.is_empty() && !Self::is_op(&self.port) && self.port.parse::<u16>().is_err() {
+                err(Row::Port, format!("\"{}\" isn't a port", self.port));
+            }
+        }
         match self.kind {
+            DbKind::Postgres if self.by_parts() => {}
             DbKind::Sqlite if self.path.is_empty() => err(Row::Target, "a path to the database file is required".into()),
             DbKind::Postgres if self.url.is_empty() => err(Row::Target, "a url is required: postgres://user@host:5432/db".into()),
             DbKind::Postgres if Self::is_op(&self.url) => {}
@@ -352,9 +518,24 @@ impl ConnForm {
             DbKind::Postgres => ("url", &self.url),
         };
         let target_op = Self::is_op(target.1);
-        if target_op {
+        if target_op && !self.by_parts() {
             secrets.push(SecretRef { field: target.0, reference: target.1.clone(), account: self.account_of(target.1) });
         }
+        // By parts: each is a value, a reference, or left out.
+        let mut part = |field: &'static str, v: &str| -> Option<String> {
+            if !self.by_parts() || v.is_empty() {
+                None
+            } else if Self::is_op(v) {
+                secrets.push(SecretRef { field, reference: v.to_string(), account: self.account_of(v) });
+                None
+            } else {
+                Some(v.to_string())
+            }
+        };
+        let host = part("host", &self.host);
+        let port = part("port", &self.port).and_then(|p| p.parse().ok());
+        let user = part("user", &self.user);
+        let database = part("database", &self.database);
         let label = Some(self.label.clone()).filter(|l| !l.is_empty());
         Connection {
             // A test runs under its own name so it never reuses a cached pool.
@@ -365,12 +546,12 @@ impl ConnForm {
             path: (self.kind == DbKind::Sqlite && !target_op).then(|| {
                 if for_test && self.ssh.is_empty() { settings::expand(&self.path) } else { self.path.clone() }
             }),
-            url: (self.kind == DbKind::Postgres && !target_op).then(|| self.url.clone()),
-            host: None,
-            port: None,
-            user: None,
+            url: (self.kind == DbKind::Postgres && !self.by_parts() && !target_op).then(|| self.url.clone()),
+            host,
+            port,
+            user,
             password,
-            database: None,
+            database,
             ssh: settings::uri::parse_ssh(&self.ssh).map(|s| settings::Ssh { key: self.ssh_key.clone(), ..s }),
             color: label.as_ref().map(|_| COLORS[self.color].to_string()),
             label,
@@ -383,6 +564,7 @@ impl ConnForm {
     fn can_test(&self) -> bool {
         match self.kind {
             DbKind::Sqlite => !self.path.is_empty(),
+            DbKind::Postgres if self.by_parts() => !self.host.is_empty(),
             DbKind::Postgres => split_url(&self.url).is_some() || Self::is_op(&self.url),
         }
     }
@@ -390,7 +572,11 @@ impl ConnForm {
     fn start_test(&mut self) -> FormOutcome {
         if !self.can_test() {
             self.saving = false;
-            let what = if self.kind == DbKind::Sqlite { "a path" } else { "a postgres:// url" };
+            let what = match self.kind {
+                DbKind::Sqlite => "a path",
+                _ if self.by_parts() => "a host",
+                _ => "a postgres:// url",
+            };
             return FormOutcome::Notify(format!("{what} first, then test"));
         }
         self.token += 1;
@@ -406,14 +592,15 @@ impl ConnForm {
         }
         if self.plain_password() {
             // Store it first; `stored` comes back here with the reference.
-            let parts = split_url(&self.url);
-            self.picking = true;
-            return FormOutcome::StorePassword {
-                conn: self.name.clone(),
-                user: parts.as_ref().and_then(|p| p.user.clone()),
-                host: parts.map(|p| p.host).filter(|h| !h.is_empty()),
-                password: self.password.clone(),
+            let (user, host) = if self.by_parts() {
+                let plain = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty() && !Self::is_op(s));
+                (plain(&self.user), plain(&self.host))
+            } else {
+                let parts = split_url(&self.url);
+                (parts.as_ref().and_then(|p| p.user.clone()), parts.map(|p| p.host).filter(|h| !h.is_empty()))
             };
+            self.picking = true;
+            return FormOutcome::StorePassword { conn: self.name.clone(), user, host, password: self.password.clone() };
         }
         self.saving = true;
         self.start_test()
@@ -494,6 +681,7 @@ impl ConnForm {
             "<D-t>" => return self.start_test(),
             "<D-CR>" => return self.save(),
             "<D-o>" => return self.start_pick(),
+            "x" if self.row == Row::Type || self.row.is_target() => return self.toggle_parts(),
             "<Esc>" | "q" => return FormOutcome::Cancel,
             _ => {}
         }
@@ -507,10 +695,17 @@ impl ConnForm {
         if self.field == Some(r) {
             self.field = None;
         }
-        if let Some(t) = text {
-            self.set_text(r, t);
-        }
         self.row = r;
+        if let Some(t) = text {
+            let note = self.set_text(r, t);
+            if note != FormOutcome::None {
+                return note;
+            }
+            // A url pasted into a part moved the cursor to its row.
+            if !self.rows().contains(&self.row) {
+                self.row = if self.by_parts() { Row::Host } else { Row::Target };
+            }
+        }
         match action {
             "down" | "right" => self.step(1),
             "up" | "left" => self.step(-1),
@@ -546,9 +741,10 @@ impl ConnForm {
             }
             return FormOutcome::None;
         }
-        let Some(r) = self.rows().into_iter().find(|r| paint::row_y(*r) == y) else { return FormOutcome::None };
+        let Some(r) = self.row_at(x, y) else { return FormOutcome::None };
         self.row = r;
         match r {
+            Row::Type if self.kind == DbKind::Postgres && x >= paint::PARTS_X => return self.toggle_parts(),
             Row::Type => {
                 let want = if x < paint::FIELD_X + paint::TYPE_PG_W { DbKind::Postgres } else { DbKind::Sqlite };
                 if x >= paint::FIELD_X && want != self.kind {
@@ -569,7 +765,7 @@ impl ConnForm {
                     }
                 }
             }
-            r if r.is_text() && x >= paint::FIELD_X => return self.open_field("a"),
+            r if r.is_text() && x >= self.field_x(r) => return self.open_field("a"),
             _ => {}
         }
         FormOutcome::None

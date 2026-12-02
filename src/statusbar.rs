@@ -49,8 +49,9 @@ impl StatusBar {
             unsaved: c.source == Source::Temp,
         });
         let state = if conn.is_some() { app.conn_state.clone() } else { ConnState::Idle };
-        let last = app.results.as_ref().map(|r| {
-            let res = &r.result;
+        // The showing tab's last result.
+        let last = ws.results.as_ref().map(|r| {
+            let res = &r.set.result;
             let what = match res.rows_affected {
                 Some(n) if res.columns.is_empty() => format!("{n} affected"),
                 _ => {
@@ -117,7 +118,7 @@ impl StatusBar {
         p.text(window, cx, 0, 1, dot, TextStyle::fg(dot_fg));
         let mut x = 3;
         let Some(c) = &self.conn else {
-            p.text(window, cx, 0, x, &clip("not connected   ⌘P connects", room(x)), TextStyle { fg: muted, italic: true, ..Default::default() });
+            p.text(window, cx, 0, x, &clip("not connected   ⌘O connects", room(x)), TextStyle { fg: muted, italic: true, ..Default::default() });
             return;
         };
         let name = clip(&c.name, room(x));

@@ -12,6 +12,9 @@ use gpui::{point, px, size, App, Bounds, Window};
 /// Column where field boxes start (labels are right-aligned before it).
 pub const FIELD_X: usize = 12;
 pub const TYPE_PG_W: usize = 10;
+/// The "separate fields" checkbox on the type row (postgres), after sqlite.
+pub const PARTS_X: usize = FIELD_X + TYPE_PG_W + 10;
+pub const PORT_W: usize = 6;
 pub const SWATCH_W: usize = 3;
 /// The production toggle: ` off ` then ` on `.
 pub const TOGGLE_OFF_W: usize = 6;
@@ -27,7 +30,8 @@ pub fn row_y(r: Row) -> usize {
         Row::Type => 2,
         Row::Name => 3,
         Row::Folder => 4,
-        Row::Target => 5,
+        Row::Target | Row::Host | Row::Port => 5,
+        Row::User | Row::Database => 6,
         Row::Ssh => 7,
         Row::Password => 9,
         Row::Badge => 11,
@@ -50,6 +54,25 @@ pub fn buttons(w: usize) -> Vec<(usize, usize, &'static str)> {
             b
         })
         .collect()
+}
+
+/// A row's label: left of the box, or before it for port and database.
+pub fn label(r: Row) -> &'static str {
+    match r {
+        Row::Type => "type",
+        Row::Name => "name",
+        Row::Folder => "folder",
+        Row::Target => "url",
+        Row::Host => "host",
+        Row::Port => "port",
+        Row::User => "user",
+        Row::Database => "database",
+        Row::Ssh => "ssh",
+        Row::Password => "password",
+        Row::Badge => "badge",
+        Row::Color => "color",
+        Row::Production => "prod",
+    }
 }
 
 fn button_label(action: &str) -> &'static str {
@@ -91,19 +114,28 @@ impl ConnForm {
         let problem_on = |r: Row| problems.iter().any(|pr| pr.row == r);
         let label = |window: &mut Window, cx: &mut App, r: Row, text: &str| {
             let on = r == self.row;
-            let x = FIELD_X.saturating_sub(text.chars().count() + 2);
+            let x = self.field_x(r).saturating_sub(text.chars().count() + if self.field_x(r) == FIELD_X { 2 } else { 1 });
             let st = TextStyle { fg: if on { t.title } else { muted }, bold: on, ..Default::default() };
             p.text(window, cx, row_y(r), x, text, st);
         };
         let field_box = |window: &mut Window, cx: &mut App, r: Row, text: &str, fg: u32| {
-            let y = row_y(r);
+            let (y, x) = (row_y(r), self.field_x(r));
             let fw = self.field_width(r);
-            p.fill(window, y, FIELD_X, fw + 2, t.bg);
+            p.fill(window, y, x, fw + 2, t.bg);
             let color = if problem_on(r) { t.error } else if r == self.row { t.title } else { edge };
-            Self::outline(p, window, y, FIELD_X, fw + 2, color);
+            Self::outline(p, window, y, x, fw + 2, color);
             // The view draws nvim's field window here while it's open.
             if self.field != Some(r) {
-                p.text(window, cx, y, FIELD_X + 1, &clip(text, fw), TextStyle::fg(fg));
+                p.text(window, cx, y, x + 1, &clip(text, fw), TextStyle::fg(fg));
+            }
+        };
+        // A part's box: references in their color, a placeholder when empty.
+        let part_box = |window: &mut Window, cx: &mut App, r: Row, text: &str, empty: &str| {
+            label(window, cx, r, super::paint::label(r));
+            let op = crate::secrets::is_reference(text);
+            field_box(window, cx, r, text, if op { t.directory } else { t.fg });
+            if text.is_empty() && self.field != Some(r) {
+                p.text(window, cx, row_y(r), self.field_x(r) + 1, &clip(empty, self.field_width(r)), TextStyle::fg(muted));
             }
         };
 
@@ -120,6 +152,13 @@ impl ConnForm {
                 p.text(window, cx, y, x, name, TextStyle::fg(t.fg));
             }
         }
+        if self.kind == DbKind::Postgres && PARTS_X + 4 < w {
+            let y = row_y(Row::Type);
+            let (box_, fg) = if self.parts { ("[x]", t.title) } else { ("[ ]", t.fg) };
+            p.text(window, cx, y, PARTS_X, box_, TextStyle { fg, bold: self.parts, ..Default::default() });
+            let text = if self.row == Row::Type || self.row.is_target() { "separate fields  x" } else { "separate fields" };
+            p.text(window, cx, y, PARTS_X + 4, &clip(text, w.saturating_sub(PARTS_X + 6)), TextStyle::fg(muted));
+        }
 
         // name
         label(window, cx, Row::Name, "name");
@@ -135,7 +174,12 @@ impl ConnForm {
         // url / path, and what it means
         let parts_y = row_y(Row::Target) + 1;
         let x0 = FIELD_X + 1;
-        if self.kind == DbKind::Postgres {
+        if self.by_parts() {
+            part_box(window, cx, Row::Host, &self.host, "db.example.com");
+            part_box(window, cx, Row::Port, &self.port, "5432");
+            part_box(window, cx, Row::User, &self.user, "$USER");
+            part_box(window, cx, Row::Database, &self.database, "same as user");
+        } else if self.kind == DbKind::Postgres {
             label(window, cx, Row::Target, "url");
             let op = crate::secrets::is_reference(&self.url);
             field_box(window, cx, Row::Target, &self.url, if op { t.directory } else { t.fg });

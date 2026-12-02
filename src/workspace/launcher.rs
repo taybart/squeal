@@ -1,4 +1,4 @@
-//! The connection launcher in the workspace: opening it (startup, ⌘P, the
+//! The connection launcher in the workspace: opening it (startup, ⌘O, the
 //! menu, `:Squeal connect`), where it sits, and what its outcomes do.
 
 use super::{Action, Workspace};
@@ -14,7 +14,7 @@ impl Workspace {
         self.place_launcher();
     }
 
-    /// ⌘P / Show Connections: open it, or close it if it's open.
+    /// ⌘O / Show Connections: open it, or close it if it's open.
     pub fn toggle_launcher(&mut self, app: &App) {
         if self.launcher.take().is_none() && self.form.is_none() {
             self.open_launcher(app);

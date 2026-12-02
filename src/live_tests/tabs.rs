@@ -1,0 +1,87 @@
+//! Tabs (squeal/tabs.lua): the list nvim sends, ⌘1…⌘9 / <C-Tab> to move,
+//! ⌘W to close (windows stay; unsaved text asks first).
+
+use super::Live;
+use crate::tabs::Tabs;
+use std::time::Duration;
+
+/// Run `lua` (a function body) in nvim and get what it returns, as a string.
+fn eval(nv: &Live, lua: &str) -> String {
+    nv.nvim.exec_lua(
+        &format!("vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', {{ sub = '__eval', args = {{ tostring((function() {lua} end)()) }} }})"),
+        vec![],
+    );
+    loop {
+        let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("eval result");
+        if c.sub == "__eval" {
+            return c.args[0].clone();
+        }
+    }
+}
+
+/// Tab lists until one satisfies `pred`.
+fn tabs_until(nv: &Live, what: &str, pred: impl Fn(&Tabs) -> bool) -> Tabs {
+    let mut last = None;
+    loop {
+        let Ok(c) = nv.tabs.recv_timeout(Duration::from_secs(5)) else { panic!("no tab list where {what}; last: {last:?}") };
+        let t = Tabs::parse(&c.args[0]).expect("tab list");
+        if pred(&t) {
+            return t;
+        }
+        last = Some(t);
+    }
+}
+
+fn current_name(t: &Tabs) -> Option<&str> {
+    let cur = t.current?;
+    t.list.iter().find(|x| x.buf == cur).map(|x| x.name.as_str())
+}
+
+#[test]
+fn tab_keys_switch_and_close() {
+    let Some(nv) = Live::start() else {
+        eprintln!("nvim not found, skipping");
+        return;
+    };
+    nv.bootstrap();
+    let dir = std::env::temp_dir().join(format!("squeal-tabs-{}", std::process::id()));
+    for n in ["a.sql", "b.sql", "c.sql"] {
+        nv.nvim.exec_lua("vim.cmd.badd(...)", vec![dir.join(n).to_string_lossy().as_ref().into()]);
+    }
+    let t = tabs_until(&nv, "three files listed", |t| t.list.len() == 4);
+    let names: Vec<&str> = t.list.iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(names, ["", "a.sql", "b.sql", "c.sql"]);
+
+    nv.nvim.input("<D-2>");
+    tabs_until(&nv, "⌘2 on a.sql", |t| current_name(t) == Some("a.sql"));
+    nv.nvim.input("<D-9>");
+    tabs_until(&nv, "⌘9 on the last", |t| current_name(t) == Some("c.sql"));
+    nv.nvim.input("<C-Tab>");
+    tabs_until(&nv, "<C-Tab> wraps to the first", |t| current_name(t) == Some(""));
+    nv.nvim.input("<C-S-Tab>");
+    tabs_until(&nv, "<C-S-Tab> back to the last", |t| current_name(t) == Some("c.sql"));
+
+    // ⌘W with c.sql in both halves of a split: the split stays, on b.sql.
+    nv.nvim.exec_lua("vim.cmd('vsplit')", vec![]);
+    nv.nvim.input("<D-w>");
+    let t = tabs_until(&nv, "c.sql closed", |t| t.list.len() == 3);
+    assert_eq!(current_name(&t), Some("b.sql"));
+    assert_eq!(eval(&nv, "return vim.fn.winnr('$')"), "2");
+    assert_eq!(eval(&nv, "return vim.api.nvim_buf_get_name(vim.fn.winbufnr(1)) == vim.api.nvim_buf_get_name(vim.fn.winbufnr(2))"), "true");
+
+    // A table tab with edits asks first: Cancel keeps it, Discard closes it.
+    nv.nvim.exec_lua("require('squeal.tabs').open_table('lite', 'things', 'select 1')", vec![]);
+    let t = tabs_until(&nv, "the table tab", |t| current_name(t) == Some("things"));
+    let table = t.current.unwrap();
+    assert!(t.list.iter().any(|x| x.buf == table && x.table && x.conn.as_deref() == Some("lite")));
+    nv.nvim.exec_lua("vim.api.nvim_buf_set_lines(0, 1, 2, false, { 'select 2' })", vec![]);
+    tabs_until(&nv, "the table tab is modified", |t| t.list.iter().any(|x| x.buf == table && x.modified));
+    nv.nvim.input("<D-w>");
+    nv.nvim.input("c");
+    assert_eq!(eval(&nv, &format!("return vim.bo[{table}].buflisted")), "true", "cancelled");
+    nv.nvim.input("<D-w>");
+    nv.nvim.input("d");
+    let t = tabs_until(&nv, "the table tab closed", |t| !t.contains(table));
+    assert_eq!(t.list.len(), 3);
+    assert_eq!(eval(&nv, &format!("return vim.api.nvim_buf_is_valid({table})")), "false", "unwritten buffers are wiped");
+}

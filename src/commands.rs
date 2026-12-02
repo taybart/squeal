@@ -53,7 +53,7 @@ pub const SUBS: &[Sub] = &[
     Sub { name: "copy", desc: "copy the selected rows (V) or all as tsv/csv/json/insert/markdown", arg: Some("formats"), buffer: false },
     Sub { name: "save", desc: "save the grid's pending edits", arg: None, buffer: false },
     Sub { name: "log", desc: "open the query log (every statement run)", arg: None, buffer: false },
-    Sub { name: "connect", desc: "switch connection (no name: the launcher, ⌘P), or connect to a postgres:// / sqlite: uri (unsaved)", arg: Some("connections"), buffer: false },
+    Sub { name: "connect", desc: "switch connection (no name: the launcher, ⌘O), or connect to a postgres:// / sqlite: uri (unsaved)", arg: Some("connections"), buffer: false },
     Sub { name: "connection", desc: "connection save [name]: save an unsaved (uri) connection with the form", arg: Some("connection_subs"), buffer: false },
     Sub { name: "scratch", desc: "open a connection's scratch pad (⌘E: the active one's)", arg: Some("connections"), buffer: false },
     Sub { name: "settings", desc: "edit settings.lua (saving reloads it)", arg: None, buffer: false },
@@ -102,6 +102,8 @@ pub struct AppCommand {
     pub range: Option<(usize, usize)>,
     /// The connection the buffer's `-- squeal: <name>` header names.
     pub conn: Option<String>,
+    /// The buffer it ran in (its tab), for buffer commands.
+    pub buf: Option<i64>,
 }
 
 fn strs(v: &Value) -> Vec<String> {
@@ -128,6 +130,7 @@ pub fn parse(params: &[Value]) -> Option<AppCommand> {
             "cursor" => c.cursor = pair(v).unwrap_or_default(),
             "range" => c.range = pair(v),
             "conn" => c.conn = v.as_str().map(str::to_string),
+            "buf" => c.buf = v.as_i64(),
             _ => {}
         }
     }

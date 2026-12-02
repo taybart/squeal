@@ -8,12 +8,15 @@
 
 mod form;
 mod launcher;
+mod menu;
 
 use crate::app::{App, SaveRequest};
 use crate::layout::{Border, Layout, Rect, Splits};
 use crate::panes::explorer::ExplorerView;
 use crate::panes::results::ResultsView;
+use crate::db::TableRef;
 use crate::panes::{Badge, Focus, Outcome, Painter};
+use crate::tabs::TabBar;
 use std::collections::HashMap;
 use crate::render::{hsla, CellMetrics, ResolvedFont};
 use crate::settings::DbKind;
@@ -21,6 +24,7 @@ use crate::theme::Theme;
 use gpui::{canvas, div, fill, point, prelude::*, px, size, AnyElement, Bounds, CursorStyle};
 
 /// What the view should do after a pane key.
+#[derive(Debug, PartialEq)]
 pub enum Action {
     None,
     Yank(String),
@@ -34,8 +38,21 @@ pub struct Workspace {
     pub focus: Focus,
     pub explorer: ExplorerView,
     pub explorer_open: bool,
+    /// The showing tab's grid.
     pub results: Option<ResultsView>,
     pub results_open: bool,
+    /// Every other tab's grid, by buffer: switching tabs swaps them in and
+    /// out, unsaved edits and all.
+    stash: HashMap<i64, ResultsView>,
+    /// The tab `results` belongs to (None until nvim names one).
+    shown_tab: Option<i64>,
+    /// The tab bar (laid out in `compute`).
+    pub tabbar: TabBar,
+    tabs_visible: bool,
+    /// A table opened from the explorer: focus the grid once its results show.
+    focus_table: Option<(String, TableRef)>,
+    /// Grids made so far, so each gets its own `seq`.
+    views_made: u64,
     pub layout: Layout,
     /// Pane sizes set by dragging a border.
     splits: Splits,
@@ -43,8 +60,6 @@ pub struct Workspace {
     splits_path: Option<std::path::PathBuf>,
     tables_seq: u64,
     settings_seq: u64,
-    results_seq: u64,
-    save_failed_seq: u64,
     reported_editor_focus: bool,
     /// Text for the clipboard from `:Squeal copy`; the view takes it.
     yanked: Option<String>,
@@ -56,6 +71,8 @@ pub struct Workspace {
     pub form: Option<crate::form::ConnForm>,
     /// The connection launcher, when open (modal too).
     pub launcher: Option<crate::launcher::Launcher>,
+    /// The right-click menu, when open (modal: keys and clicks go to it).
+    pub menu: Option<crate::context_menu::ContextMenu>,
 }
 
 impl Workspace {
@@ -66,19 +83,24 @@ impl Workspace {
             explorer_open: true,
             results: None,
             results_open: false,
+            stash: HashMap::new(),
+            shown_tab: None,
+            tabbar: TabBar::default(),
+            tabs_visible: false,
+            focus_table: None,
+            views_made: 0,
             layout: Layout::default(),
             splits: Splits::default(),
             splits_path: None,
             tables_seq: 0,
             settings_seq: 0,
-            results_seq: 0,
-            save_failed_seq: 0,
             reported_editor_focus: true,
             yanked: None,
             badges: HashMap::new(),
             field_commit: false,
             form: None,
             launcher: None,
+            menu: None,
         }
     }
 
@@ -111,33 +133,30 @@ impl Workspace {
         for (t, info) in std::mem::take(&mut app.tree_infos) {
             self.explorer.set_info(t, info);
         }
-        if app.results_seq != self.results_seq {
-            self.results_seq = app.results_seq;
-            if let Some(set) = &app.results {
-                let mut next = ResultsView::new(set.clone(), app.results_seq);
-                if let Some(old) = &self.results {
-                    next.carry_inspect(old);
-                    if old.dirty() > 0 && !old.saving {
-                        let n = old.dirty();
-                        app.nvim.echo(&format!("squeal: discarded {n} unsaved change{}", if n == 1 { "" } else { "s" }), "WarningMsg");
-                    }
-                    // Same query again (e.g. the refresh after saving): stay put.
-                    if old.set.sql == set.sql && old.set.conn == set.conn {
-                        next.carry_position(old);
-                    }
-                }
+        self.sync_tabs(app);
+        for set in std::mem::take(&mut app.arrived) {
+            self.views_made += 1;
+            let target = set.tab.or(self.shown_tab);
+            let showing = self.shown_tab.is_none() || target == self.shown_tab;
+            let old = if showing { self.results.take() } else { target.and_then(|t| self.stash.remove(&t)) };
+            let next = Self::next_view(old, set, self.views_made, app);
+            if showing {
                 self.results = Some(next);
                 self.results_open = true;
+                self.shown_tab = target;
+                self.focus_opened_table();
+            } else if let Some(t) = target {
+                self.stash.insert(t, next);
             }
         }
-        if app.save_failed_seq != self.save_failed_seq {
-            self.save_failed_seq = app.save_failed_seq;
-            if let Some(r) = self.results.as_mut() {
+        for tab in std::mem::take(&mut app.save_failed) {
+            if let Some(r) = self.view_for(tab) {
                 r.save_failed();
             }
         }
         for (id, text) in std::mem::take(&mut app.cell_writes) {
-            let applied = self.results.as_mut().is_some_and(|r| r.set_from_nvim(&id, &text));
+            // The cell's tab may not be showing any more.
+            let applied = self.results.iter_mut().chain(self.stash.values_mut()).any(|r| r.set_from_nvim(&id, &text));
             if !applied {
                 app.nvim.echo("squeal: that cell's result is gone; edit not applied", "WarningMsg");
             }
@@ -185,6 +204,9 @@ impl Workspace {
             }
         }
         if let Some(fmt) = app.copy_request.take() {
+            if self.results.is_none() {
+                app.nvim.echo("squeal: no results to copy", "WarningMsg");
+            }
             if let Some(r) = self.results.as_mut() {
                 let kind = app.settings.connection(&r.set.conn).map_or(DbKind::Sqlite, |c| c.kind.clone());
                 match r.export(fmt, kind) {
@@ -203,6 +225,88 @@ impl Workspace {
         if let Some(p) = app.toggle_request.take() {
             self.toggle_pane(p, app);
         }
+    }
+
+    /// The grid for `set`, replacing `old` (that tab's previous grid).
+    fn next_view(old: Option<ResultsView>, set: std::sync::Arc<crate::panes::results::ResultSet>, seq: u64, app: &App) -> ResultsView {
+        let mut next = ResultsView::new(set.clone(), seq);
+        if let Some(old) = &old {
+            next.carry_inspect(old);
+            if old.dirty() > 0 && !old.saving {
+                let n = old.dirty();
+                app.nvim.echo(&format!("squeal: discarded {n} unsaved change{}", if n == 1 { "" } else { "s" }), "WarningMsg");
+            }
+            // Same query again (e.g. the refresh after saving): stay put.
+            if old.set.sql == set.sql && old.set.conn == set.conn {
+                next.carry_position(old);
+            }
+        }
+        next
+    }
+
+    /// A tab's grid, showing or not (None: the showing one).
+    fn view_for(&mut self, tab: Option<i64>) -> Option<&mut ResultsView> {
+        match tab {
+            Some(t) if Some(t) != self.shown_tab => self.stash.get_mut(&t),
+            _ => self.results.as_mut(),
+        }
+    }
+
+    /// Follow nvim's buffers: rebuild the bar, show the current tab's grid,
+    /// and drop the grids of tabs that closed.
+    fn sync_tabs(&mut self, app: &mut App) {
+        let tabs = &app.tabs;
+        self.tabs_visible = tabs.visible();
+        let badges = &self.badges;
+        self.tabbar = TabBar::new(tabs, |c| badges.get(c).cloned(), |c| app.is_production(c));
+        if let Some(r) = self.layout.tabs {
+            self.tabbar.place(r.cols);
+        }
+        if let Some(cur) = tabs.current.filter(|&c| Some(c) != self.shown_tab) {
+            self.show_tab(cur);
+        }
+        // Only once nvim has listed some: a tab's results can come in
+        // before the list that has it.
+        if !tabs.list.is_empty() {
+            let gone: Vec<i64> = self.stash.keys().copied().filter(|b| !tabs.contains(*b)).collect();
+            for b in gone {
+                let n = self.stash.remove(&b).map_or(0, |v| v.dirty());
+                if n > 0 {
+                    app.nvim.echo(&format!("squeal: discarded {n} unsaved change{} with that tab", if n == 1 { "" } else { "s" }), "WarningMsg");
+                }
+            }
+        }
+    }
+
+    /// Put the showing grid away and bring out `tab`'s (none if it has no results).
+    fn show_tab(&mut self, tab: i64) {
+        // Results from before nvim named a tab belong to the first one.
+        if let Some(old) = self.shown_tab {
+            if let Some(r) = self.results.take() {
+                self.stash.insert(old, r);
+            }
+            self.results = self.stash.remove(&tab);
+        }
+        self.shown_tab = Some(tab);
+        if self.focus == Focus::Results && self.results.is_none() {
+            self.focus = Focus::Editor;
+        }
+        self.focus_opened_table();
+    }
+
+    /// The grid is showing the table the explorer just opened: focus it.
+    fn focus_opened_table(&mut self) {
+        let Some((conn, t)) = &self.focus_table else { return };
+        if self.results.as_ref().is_some_and(|r| &r.set.conn == conn && r.set.table.as_ref() == Some(t)) {
+            self.focus_table = None;
+            self.set_focus(Focus::Results);
+        }
+    }
+
+    /// The tab under grid cell (col, row) on the tab bar.
+    pub fn tab_at(&self, col: usize, row: usize) -> Option<Option<i64>> {
+        let r = self.layout.tabs.filter(|r| r.contains(col, row))?;
+        Some(self.tabbar.hit(col - r.col))
     }
 
     /// Clipboard text a command produced (`:Squeal copy`).
@@ -274,6 +378,17 @@ impl Workspace {
         if results && self.results.as_ref().is_some_and(|r| r.inspecting()) {
             l = l.with_inspector();
         }
+        if self.tabs_visible {
+            l = l.with_tabs();
+        }
+        if let Some(r) = l.tabs {
+            // A ● on tabs whose grid has unsaved edits.
+            for item in &mut self.tabbar.items {
+                let view = if Some(item.buf) == self.shown_tab { self.results.as_ref() } else { self.stash.get(&item.buf) };
+                item.grid_edits = view.is_some_and(|v| v.dirty() > 0);
+            }
+            self.tabbar.place(r.cols);
+        }
         if let Some(v) = self.results.as_mut() {
             let (w, h) = l.inspector.map_or((0, 0), |r| (r.cols, r.rows));
             v.layout_inspector(w, h);
@@ -322,8 +437,10 @@ impl Workspace {
             Outcome::Focus(f) => self.set_focus(f),
             Outcome::Yank(s) => return Action::Yank(s),
             Outcome::Select(t) => {
+                // Its tab opens (or comes forward); the grid takes focus once it shows.
+                self.focus_table = app.active.clone().map(|c| (c, t.clone()));
                 app.select(&t);
-                self.focus = Focus::Results;
+                self.focus_opened_table();
             }
             Outcome::Describe(t) => app.describe(&t),
             Outcome::Expand(t) => app.expand(&t),
@@ -342,8 +459,8 @@ impl Workspace {
             }
             Outcome::OpenField { id, text, width, start } => app.open_field(&id, &text, width, start),
             Outcome::Save { table, edits } => {
-                if let Some(r) = &self.results {
-                    app.apply(&r.set.conn, table, edits);
+                if let Some(set) = self.results.as_ref().map(|r| r.set.clone()) {
+                    app.apply(&set, self.shown_tab, table, edits);
                 }
             }
             Outcome::Close => {
@@ -510,6 +627,24 @@ impl Workspace {
             Some(Badge { label: label.clone(), color: t.badge_color(color.as_deref()) })
         };
         let mut out = Vec::new();
+        if let Some(r) = self.layout.tabs {
+            let bar = self.tabbar.clone();
+            let font = font.clone();
+            out.push(
+                place(r)
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |b, (), window, cx| {
+                                let p = Painter { font: &font, m, origin: b.origin };
+                                bar.paint(&p, window, cx, r.cols, &t);
+                            },
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element(),
+            );
+        }
         if let Some(r) = self.layout.explorer {
             let (view, font, focused) = (self.explorer.clone(), font.clone(), self.focus == Focus::Explorer);
             let badge = badge(view.conn.as_deref());

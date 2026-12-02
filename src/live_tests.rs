@@ -13,6 +13,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 mod colors;
+mod context_menu;
 mod form;
 mod grid_edit;
 mod keys;
@@ -20,6 +21,7 @@ mod multigrid;
 mod onepassword;
 mod production;
 mod scratch;
+mod tabs;
 mod uri;
 mod watcher;
 
@@ -30,6 +32,8 @@ struct Live {
     /// `buffer` events (entering a buffer with a header), kept apart so
     /// they don't land where a test waits for its `:Squeal` command.
     buffers: mpsc::Receiver<commands::AppCommand>,
+    /// `tabs` lists (squeal/tabs.lua), apart for the same reason.
+    tabs: mpsc::Receiver<commands::AppCommand>,
     settings: mpsc::Receiver<Loaded>,
     _child: std::process::Child,
 }
@@ -45,6 +49,7 @@ impl Live {
         let (ctx, crx) = mpsc::channel();
         let (stx, srx) = mpsc::channel();
         let (btx, brx) = mpsc::channel();
+        let (ttx, trx) = mpsc::channel();
         let n = nvim.clone();
         std::thread::spawn(move || {
             let mut ui = UiState::default();
@@ -64,14 +69,18 @@ impl Live {
                         let _ = stx.send(settings::parse(&p));
                     } else if m == "squeal_cmd" {
                         if let Some(c) = commands::parse(&p) {
-                            let _ = if c.sub == "buffer" { btx.send(c) } else { ctx.send(c) };
+                            let _ = match c.sub.as_str() {
+                                "buffer" => btx.send(c),
+                                "tabs" => ttx.send(c),
+                                _ => ctx.send(c),
+                            };
                         }
                     }
                 }
             });
         });
         nvim.ui_attach(80, 24, true, multigrid);
-        Some(Self { nvim, frames: rx, cmds: crx, buffers: brx, settings: srx, _child: child })
+        Some(Self { nvim, frames: rx, cmds: crx, buffers: brx, tabs: trx, settings: srx, _child: child })
     }
 
     /// Define `:Squeal` and wait until nvim has run it. `nvim_input` is a
@@ -423,10 +432,49 @@ fn run_and_select_end_to_end() {
     assert!(ws.results.is_some() && ws.results_open);
     assert_eq!(ws.focus, crate::panes::Focus::Editor); // running doesn't steal focus
 
-    // :Squeal select <table> uses the fetched table list.
+    // The tab list (squeal/tabs.lua) until `pred` holds.
+    let tabs_until = |app: &mut app::App, what: &str, pred: &dyn Fn(&crate::tabs::Tabs) -> bool| loop {
+        let cmd = nv.tabs.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| panic!("no tab list where {what}: {:?}", app.tabs));
+        app.handle(&cmd);
+        if pred(&app.tabs) {
+            break;
+        }
+    };
+    tabs_until(&mut app, "a buffer is current", &|t| t.current.is_some());
+    let script = app.tabs.current.unwrap();
+    ws.sync(&mut app);
+
+    // :Squeal select <table> (from the fetched table list) opens the table
+    // in a tab of its own, which runs its select into its own grid.
     run(&mut app, ":Squeal select things<CR>");
+    let cmd = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("the table tab's run");
+    assert_eq!((cmd.sub.as_str(), cmd.conn.as_deref()), ("run", Some("lite")));
+    let table_tab = cmd.buf.expect("run from a tab");
+    assert_ne!(table_tab, script);
+    app.handle(&cmd);
     app.on_db(drx.recv_timeout(Duration::from_secs(10)).unwrap());
-    assert_eq!(app.results.as_ref().unwrap().sql, "select * from \"things\" limit 1000");
+    let set = app.results.clone().unwrap();
+    assert_eq!((set.sql.as_str(), set.tab), ("select * from \"things\" limit 1000", Some(table_tab)));
+    assert!(set.edit.is_ok(), "a table tab's grid is editable: {:?}", set.edit);
+    tabs_until(&mut app, "the table tab is current", &|t| t.current == Some(table_tab));
+    let tab = app.tabs.list.iter().find(|t| t.buf == table_tab).unwrap();
+    assert_eq!((tab.name.as_str(), tab.table, tab.conn.as_deref()), ("things", true, Some("lite")));
+    ws.sync(&mut app);
+    let shown = |ws: &crate::workspace::Workspace| ws.results.as_ref().map(|r| r.set.sql.clone()).unwrap_or_default();
+    assert_eq!(shown(&ws), "select * from \"things\" limit 1000");
+
+    // Back on the script, its own grid comes back.
+    nv.nvim.exec_lua("require('squeal.tabs').go(1)", vec![]);
+    tabs_until(&mut app, "the script is current", &|t| t.current == Some(script));
+    ws.sync(&mut app);
+    assert_eq!(shown(&ws), "select id, name from things order by id;");
+    // Selecting an open table just goes to its tab (no new run).
+    run(&mut app, ":Squeal select things<CR>");
+    tabs_until(&mut app, "the table tab is current again", &|t| t.current == Some(table_tab));
+    ws.sync(&mut app);
+    assert_eq!(shown(&ws), "select * from \"things\" limit 1000");
+    assert!(nv.cmds.try_recv().is_err(), "not run again");
+    assert_eq!(app.tabs.list.len(), 2);
 
     // :Squeal connect with no name opens the launcher; `:` there goes on to
     // nvim's cmdline.

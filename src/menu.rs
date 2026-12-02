@@ -1,6 +1,6 @@
 //! The macOS menu bar: squeal → Settings… (⌘,) and Quit, and a Connection
 //! menu with every connection (the active one checked), New/Edit, Reload
-//! Settings and Show Connections (⌘P: the launcher). Rebuilt when settings reload or the
+//! Settings and Show Connections (⌘O: the launcher). Rebuilt when settings reload or the
 //! active connection changes. The view handles the actions.
 
 use crate::settings::{Connection, Settings};
@@ -19,12 +19,14 @@ pub struct Connect {
 }
 
 /// Call once at startup. Keybindings run before the view's key handler, so
-/// these keys never reach nvim.
+/// these keys never reach nvim. ⌘O is the launcher's only outside the
+/// connection form (the view's key context is `form` there, `workspace`
+/// otherwise), where it picks from 1Password.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-shift-n", NewConnection, None),
-        KeyBinding::new("cmd-p", ShowConnections, None),
+        KeyBinding::new("cmd-o", ShowConnections, Some("workspace")),
         KeyBinding::new("cmd-q", Quit, None),
     ]);
 }

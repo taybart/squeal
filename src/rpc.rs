@@ -71,7 +71,7 @@ impl Nvim {
         );
     }
 
-    /// `ext`: externalize cmdline, popupmenu and messages (we draw them natively).
+    /// `ext`: externalize cmdline, popupmenu, messages and the tabline (we draw them natively).
     /// `multigrid`: one grid per window (`grid::multi` composites them).
     pub fn ui_attach(&self, cols: u64, rows: u64, ext: bool, multigrid: bool) {
         let opts = Value::Map(vec![
@@ -81,6 +81,8 @@ impl Nvim {
             (Value::from("ext_cmdline"), Value::from(ext)),
             (Value::from("ext_popupmenu"), Value::from(ext)),
             (Value::from("ext_messages"), Value::from(ext)),
+            // squeal draws its own tab bar (`tabs.rs`); nvim's tabline would repeat it.
+            (Value::from("ext_tabline"), Value::from(ext)),
         ]);
         self.notify(
             "nvim_ui_attach",

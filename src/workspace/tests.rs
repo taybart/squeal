@@ -44,7 +44,7 @@ fn inspector_column_follows_the_results() {
         rows: vec![vec![Cell::Int(1)]],
         ..Default::default()
     };
-    let set = ResultSet { conn: "c".into(), sql: "select".into(), result, edit: Err("x".into()), table: None };
+    let set = ResultSet { conn: "c".into(), sql: "select".into(), result, edit: Err("x".into()), table: None, tab: None };
     ws.results = Some(ResultsView::new(std::sync::Arc::new(set), 1));
     ws.results_open = true;
     assert_eq!(ws.compute(160, 40).inspector, None);

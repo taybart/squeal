@@ -27,6 +27,8 @@ pub struct Layout {
     pub results: Option<Rect>,
     /// The row inspector, full height on the right (a gap column before it).
     pub inspector: Option<Rect>,
+    /// The tab bar: the row above the editor, as wide as it.
+    pub tabs: Option<Rect>,
     /// The whole grid, in cells.
     pub cols: usize,
     pub rows: usize,
@@ -80,6 +82,7 @@ impl Splits {
             editor,
             results: (res > 0).then_some(Rect { col: editor.col, row: editor.rows, cols: right, rows: res }),
             inspector: None,
+            tabs: None,
             cols,
             rows,
         }
@@ -147,6 +150,17 @@ impl Layout {
             r.cols = left;
         }
         self.inspector = Some(Rect { col: self.editor.col + left + 1, row: 0, cols: w, rows: self.rows });
+        self
+    }
+
+    /// Take the editor's top row for the tab bar (when it has rows to spare).
+    pub fn with_tabs(mut self) -> Layout {
+        if self.editor.rows < MIN_PANE_ROWS + 1 {
+            return self;
+        }
+        self.tabs = Some(Rect { rows: 1, ..self.editor });
+        self.editor.row += 1;
+        self.editor.rows -= 1;
         self
     }
 
@@ -220,6 +234,17 @@ mod tests {
         assert_eq!(with.border_at(110.0, 24.0), None, "not over the inspector");
         let no_results = Splits::default().layout(120, 40, true, false);
         assert_eq!(no_results.border_at(60.0, 24.0), None);
+    }
+
+    #[test]
+    fn tab_bar_sits_over_the_editor() {
+        let l = Splits::default().layout(120, 40, true, true).with_inspector().with_tabs();
+        let e = l.editor;
+        assert_eq!(l.tabs, Some(Rect { col: e.col, row: 0, cols: e.cols, rows: 1 }));
+        assert_eq!((e.row, e.rows), (1, 23));
+        assert_eq!(l.results.unwrap().row, 24, "the results don't move");
+        let tiny = Splits::default().layout(120, 4, false, false).with_tabs();
+        assert_eq!((tiny.tabs, tiny.editor.row), (None, 0));
     }
 
     #[test]

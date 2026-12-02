@@ -229,7 +229,7 @@ fn worker_round_trip_and_reopen_on_config_change() {
     assert_eq!(conn, "lite");
     assert_eq!(result.unwrap().len(), 2);
 
-    w.submit(Job::Execute { conn: c.clone(), sql: "select count(*) as n from things".into(), source: None, max_rows: None });
+    w.submit(Job::Execute { conn: c.clone(), sql: "select count(*) as n from things".into(), source: None, max_rows: None, tab: None });
     let JobResult::Executed { result, sql, source, .. } = recv() else { panic!() };
     assert!(source.is_none());
     assert_eq!(sql, "select count(*) as n from things");
@@ -237,11 +237,11 @@ fn worker_round_trip_and_reopen_on_config_change() {
 
     // Same name, different config (settings.lua edited): the pool is reopened.
     let moved = Connection { path: Some("/definitely/not/here.db".into()), ..c.clone() };
-    w.submit(Job::Execute { conn: c.clone(), sql: "select * from things".into(), source: Some(things()), max_rows: None });
+    w.submit(Job::Execute { conn: c.clone(), sql: "select * from things".into(), source: Some(things()), max_rows: None, tab: None });
     let JobResult::Executed { source: Some((t, cols)), .. } = recv() else { panic!("expected source columns") };
     assert_eq!((t.name.as_str(), cols.unwrap().len()), ("things", 5));
 
-    w.submit(Job::Execute { conn: moved, sql: "select 1".into(), source: None, max_rows: None });
+    w.submit(Job::Execute { conn: moved, sql: "select 1".into(), source: None, max_rows: None, tab: None });
     let JobResult::Executed { result, .. } = recv() else { panic!() };
     assert!(result.unwrap_err().contains("no such file"));
 
@@ -322,7 +322,7 @@ fn worker_script_runs_in_order_and_stops_at_an_error() {
         let _ = tx.send(r);
     });
     let statements = ["insert into things (id) values (3)", "select count(*) from things", "selec 1", "delete from things"];
-    w.submit(Job::Script { conn: c.clone(), statements: statements.map(String::from).to_vec(), max_rows: None });
+    w.submit(Job::Script { conn: c.clone(), statements: statements.map(String::from).to_vec(), max_rows: None, tab: None });
     let mut got = Vec::new();
     while let Ok(JobResult::Executed { sql, result, script: true, .. }) = rx.recv_timeout(std::time::Duration::from_secs(10)) {
         let failed = result.is_err();
@@ -336,10 +336,10 @@ fn worker_script_runs_in_order_and_stops_at_an_error() {
     assert!(rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "nothing runs after the error");
 
     // A lone `begin` (⌘↵ on it) can't stay open on a pooled connection.
-    w.submit(Job::Execute { conn: c.clone(), sql: "begin".into(), source: None, max_rows: None });
+    w.submit(Job::Execute { conn: c.clone(), sql: "begin".into(), source: None, max_rows: None, tab: None });
     let r = rx.recv_timeout(std::time::Duration::from_secs(10));
     assert!(matches!(r, Ok(JobResult::RolledBack { .. })), "{r:?}");
-    w.submit(Job::Execute { conn: c.clone(), sql: "insert into things (id) values (50)".into(), source: None, max_rows: None });
+    w.submit(Job::Execute { conn: c.clone(), sql: "insert into things (id) values (50)".into(), source: None, max_rows: None, tab: None });
     assert!(matches!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(JobResult::Executed { result: Ok(_), .. })));
     let fresh = rt().block_on(open(&c)).unwrap();
     let n = rt().block_on(fresh.query("select count(*) from things where id = 50", None)).unwrap();

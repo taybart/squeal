@@ -19,14 +19,14 @@ impl App {
                 }
                 // A production connection asks before anything that changes data.
                 if conn.production && stmts.iter().any(|s| crate::sql::changes_data(s)) {
-                    return self.confirm_run(conn, stmts);
+                    return self.confirm_run(conn, stmts, cmd.buf);
                 }
-                self.run_statements(&conn, stmts);
+                self.run_statements(&conn, stmts, cmd.buf);
             }
             // Internal: the production dialog's answer.
             "run_confirmed" => {
-                if let Some((conn, stmts)) = self.pending_run.take() {
-                    self.run_statements(&conn, stmts);
+                if let Some((conn, stmts, tab)) = self.pending_run.take() {
+                    self.run_statements(&conn, stmts, tab);
                 }
             }
             "run_cancelled" => {
@@ -57,8 +57,7 @@ impl App {
                 })
             }
             "copy" => match Format::parse(cmd.args.first().map_or("tsv", String::as_str)) {
-                Some(f) if self.results.is_some() => self.copy_request = Some(f),
-                Some(_) => nvim.echo("squeal: no results to copy", "WarningMsg"),
+                Some(f) => self.copy_request = Some(f),
                 None => nvim.echo(&format!("squeal: copy as one of {}", Format::NAMES.join(", ")), "ErrorMsg"),
             },
             // Internal: a cell buffer was written (see nvim/lua/squeal/cell.lua).
@@ -121,10 +120,21 @@ impl App {
             },
             // Internal: entered a buffer with a `-- squeal: <name>` header (squeal/scratch.lua).
             "buffer" => self.buffer_entered(&cmd.args.join(" ")),
+            // Internal: the listed buffers changed (squeal/tabs.lua).
+            "tabs" => match cmd.args.first().map(|a| crate::tabs::Tabs::parse(a)) {
+                Some(Ok(t)) => {
+                    if t != self.tabs {
+                        self.tabs = t;
+                        self.tabs_seq += 1;
+                    }
+                }
+                Some(Err(e)) => eprintln!("squeal: bad tab list from nvim: {e}"),
+                None => {}
+            },
             // Internal: <C-w>h/j/k/l past nvim's last window (squeal/init.lua).
             "focus" => match cmd.args.first().map(String::as_str) {
                 Some("h") => self.focus_request = Some(Focus::Explorer),
-                Some("j") if self.results.is_some() => self.focus_request = Some(Focus::Results),
+                Some("j") => self.focus_request = Some(Focus::Results),
                 _ => {}
             },
             "scratch" => {
