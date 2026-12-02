@@ -270,8 +270,10 @@ impl ResultsView {
             (_, "y") => return self.yank_cell(),
             (_, "Y") => return self.yank_row(),
             // Editing.
-            (_, "i" | "I") => return self.begin_edit(false, false),
-            (_, "a" | "A" | "<CR>") => return self.begin_edit(true, false),
+            // `i` lands at the end like `a`: a cell has no cursor position to insert
+            // before, and the end is where you almost always want to be.
+            (_, "I") => return self.begin_edit(false, false),
+            (_, "i" | "a" | "A" | "<CR>") => return self.begin_edit(true, false),
             (_, "c" | "s" | "S") => return self.begin_edit(true, true),
             (_, "x") => return self.set_current(Cell::Null),
             (_, "o" | "O") => {

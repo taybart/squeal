@@ -147,6 +147,13 @@ fn edit_cells_and_save() {
     keys(&mut v, &["l"]);
     let Outcome::OpenField { id, text, start, .. } = keys(&mut v, &["a"]) else { panic!() };
     assert_eq!((text.as_str(), start), ("12", "a"));
+    v.field_done(&id, "cancel", None);
+    // `i` lands at the end too; only `I` starts at the beginning.
+    let Outcome::OpenField { id, start, .. } = keys(&mut v, &["i"]) else { panic!() };
+    assert_eq!(start, "a");
+    v.field_done(&id, "cancel", None);
+    let Outcome::OpenField { id, start, .. } = keys(&mut v, &["I"]) else { panic!() };
+    assert_eq!(start, "i");
     v.field_done(&id, "stay", Some("12".into()));
     assert_eq!(v.dirty(), 1);
     // NULL out (0,2), delete row 2, add a row with c1 set.

@@ -99,7 +99,7 @@ A result is editable when it's a plain `select <*|columns> from <one table>` (wh
 
 | keys | does |
 | --- | --- |
-| `i` / `a` `<CR>` / `c` `s`, double click | edit the cell in a one-line nvim field drawn over it (insert mode, cursor at start / end / empty). It's a real nvim buffer, so your mappings (`jk`), motions and undo work |
+| `I` / `i` `a` `A` `<CR>` / `c` `s`, double click | edit the cell in a one-line nvim field drawn over it (insert mode, cursor at start / end / empty). It's a real nvim buffer, so your mappings (`jk`), motions and undo work |
 | in the field: `<Esc>` in normal mode keeps, `<CR>` keeps and goes down, `<Tab>` `<S-Tab>` `<Up>` `<Down>` keep and move, `⌘s` keeps and saves, `<C-c>` / `:q` cancel, `⌘v` pastes; in the connection form `⌘t` / `⌘↵` keep and test / save; other ⌘ keys are never typed into a field; clicking elsewhere keeps | |
 | `E` | open the value in an nvim float (json filetype when it looks like json); `:w` writes it back to the cell. Read-only results open read-only |
 | `x` | set NULL |

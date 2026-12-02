@@ -49,7 +49,7 @@
 
 # bugs
 - [x] when the results table is saved, it scrolls to the bottom right instead of staying where it is
-- [ ] when in a result cell hittin "i" puts you at the start of the line
+- [x] when in a result cell hitting "i" puts you at the start of the line
 
 # etc, smaller rough edges (from the README)
 - [x] no right-click menu (grid, explorer, editor)
