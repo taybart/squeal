@@ -31,7 +31,9 @@ pub fn line_text(line: &Line) -> String {
 
 /// Parse `[[attr, text, hl_id?], ...]` where attr is an id or an attr map.
 pub fn parse_line(v: &Value) -> Line {
-    let Value::Array(chunks) = v else { return Vec::new() };
+    let Value::Array(chunks) = v else {
+        return Vec::new();
+    };
     chunks
         .iter()
         .filter_map(|c| {
@@ -158,7 +160,10 @@ impl ExtState {
             "cmdline_special_char" => {
                 let level = args.get(2).and_then(Value::as_u64).unwrap_or(1);
                 if let Some(c) = self.cmdlines.iter_mut().find(|c| c.level == level) {
-                    c.special = Some((s(args.first()), args.get(1).and_then(Value::as_bool).unwrap_or(false)));
+                    c.special = Some((
+                        s(args.first()),
+                        args.get(1).and_then(Value::as_bool).unwrap_or(false),
+                    ));
                 }
             }
             "cmdline_hide" => {
@@ -187,7 +192,11 @@ impl ExtState {
                         .iter()
                         .map(|it| {
                             let a = it.as_array().map(Vec::as_slice).unwrap_or(&[]);
-                            PumItem { word: s(a.first()), kind: s(a.get(1)), menu: s(a.get(2)) }
+                            PumItem {
+                                word: s(a.first()),
+                                kind: s(a.get(1)),
+                                menu: s(a.get(2)),
+                            }
                         })
                         .collect(),
                     _ => Vec::new(),
@@ -224,7 +233,12 @@ impl ExtState {
                     let append = a.get(2).and_then(Value::as_bool).unwrap_or(false);
                     match history.last_mut() {
                         Some(last) if append => last.content.extend(content),
-                        _ => history.push(Message { id: String::new(), kind: s(a.first()), content, seq: 0 }),
+                        _ => history.push(Message {
+                            id: String::new(),
+                            kind: s(a.first()),
+                            content,
+                            seq: 0,
+                        }),
                     }
                 }
                 self.history = history;
@@ -256,12 +270,24 @@ impl ExtState {
             }
         }
         match self.messages.last_mut() {
-            Some(last) if replace_last => *last = Message { id, kind, content, seq },
+            Some(last) if replace_last => {
+                *last = Message {
+                    id,
+                    kind,
+                    content,
+                    seq,
+                }
+            }
             Some(last) if append => {
                 last.content.extend(content);
                 last.seq = seq;
             }
-            _ => self.messages.push(Message { id, kind, content, seq }),
+            _ => self.messages.push(Message {
+                id,
+                kind,
+                content,
+                seq,
+            }),
         }
     }
 }
@@ -283,7 +309,15 @@ mod tests {
     fn cmdline_levels_and_hide() {
         let mut e = ExtState::default();
         let show = |lvl: u64, text: &str| {
-            vec![chunks(&[(0, text)]), Value::from(text.len()), Value::from(":"), Value::from(""), Value::from(0), Value::from(lvl), Value::from(0)]
+            vec![
+                chunks(&[(0, text)]),
+                Value::from(text.len()),
+                Value::from(":"),
+                Value::from(""),
+                Value::from(0),
+                Value::from(lvl),
+                Value::from(0),
+            ]
         };
         e.apply("cmdline_show", &show(1, "echo "));
         e.apply("cmdline_show", &show(2, "1+1"));
@@ -311,17 +345,36 @@ mod tests {
     fn messages_replace_append_and_id() {
         let mut e = ExtState::default();
         let msg = |kind: &str, text: &str, replace: bool, append: bool, id: Value| {
-            vec![Value::from(kind), chunks(&[(0, text)]), Value::from(replace), Value::from(true), Value::from(append), id]
+            vec![
+                Value::from(kind),
+                chunks(&[(0, text)]),
+                Value::from(replace),
+                Value::from(true),
+                Value::from(append),
+                id,
+            ]
         };
         e.apply("msg_show", &msg("echo", "a", false, false, Value::from(1)));
         e.apply("msg_show", &msg("echo", "b", false, false, Value::from(2)));
         e.apply("msg_show", &msg("echo", "c", true, false, Value::from(3)));
-        assert_eq!(e.messages.iter().map(|m| line_text(&m.content)).collect::<Vec<_>>(), vec!["a", "c"]);
+        assert_eq!(
+            e.messages
+                .iter()
+                .map(|m| line_text(&m.content))
+                .collect::<Vec<_>>(),
+            vec!["a", "c"]
+        );
         e.apply("msg_show", &msg("echo", "+", false, true, Value::from(4)));
         assert_eq!(line_text(&e.messages[1].content), "c+");
         // Same id updates in place (progress messages).
-        e.apply("msg_show", &msg("progress", "50%", false, false, Value::from("lsp")));
-        e.apply("msg_show", &msg("progress", "90%", false, false, Value::from("lsp")));
+        e.apply(
+            "msg_show",
+            &msg("progress", "50%", false, false, Value::from("lsp")),
+        );
+        e.apply(
+            "msg_show",
+            &msg("progress", "90%", false, false, Value::from("lsp")),
+        );
         assert_eq!(e.messages.len(), 3);
         assert_eq!(line_text(&e.messages[2].content), "90%");
         e.apply("msg_show", &msg("empty", "", false, false, Value::from(9)));
@@ -334,7 +387,13 @@ mod tests {
         let item = |w: &str| Value::Array(vec![w.into(), "v".into(), "[buf]".into(), "".into()]);
         e.apply(
             "popupmenu_show",
-            &[Value::Array(vec![item("select"), item("set")]), 0.into(), 3.into(), 4.into(), Value::from(-1)],
+            &[
+                Value::Array(vec![item("select"), item("set")]),
+                0.into(),
+                3.into(),
+                4.into(),
+                Value::from(-1),
+            ],
         );
         let p = e.pum.as_ref().unwrap();
         assert_eq!((p.items.len(), p.selected, p.grid), (2, 0, -1));

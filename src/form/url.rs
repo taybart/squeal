@@ -12,7 +12,9 @@ pub struct UrlParts {
 
 /// `postgres://user:pw@host:port/db?x` → its parts. None if it isn't one.
 pub fn split_url(url: &str) -> Option<UrlParts> {
-    let rest = url.strip_prefix("postgres://").or_else(|| url.strip_prefix("postgresql://"))?;
+    let rest = url
+        .strip_prefix("postgres://")
+        .or_else(|| url.strip_prefix("postgresql://"))?;
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
     let (auth, hostpath) = match rest.rsplit_once('@') {
         Some((a, h)) => (Some(a), h),
@@ -32,7 +34,13 @@ pub fn split_url(url: &str) -> Option<UrlParts> {
         Some(None) => (auth.map(str::to_string), false),
         None => (None, false),
     };
-    Some(UrlParts { user: user.filter(|u| !u.is_empty()), password, host: host.to_string(), port, database: db })
+    Some(UrlParts {
+        user: user.filter(|u| !u.is_empty()),
+        password,
+        host: host.to_string(),
+        port,
+        database: db,
+    })
 }
 
 /// Separate fields → `postgres://user@host:port/db`; empty if they all are.
@@ -40,8 +48,20 @@ pub fn join_url(host: &str, port: &str, user: &str, database: &str) -> String {
     if [host, port, user, database].iter().all(|s| s.is_empty()) {
         return String::new();
     }
-    let user = if user.is_empty() { String::new() } else { format!("{user}@") };
-    let port = if port.is_empty() { String::new() } else { format!(":{port}") };
-    let db = if database.is_empty() { String::new() } else { format!("/{database}") };
+    let user = if user.is_empty() {
+        String::new()
+    } else {
+        format!("{user}@")
+    };
+    let port = if port.is_empty() {
+        String::new()
+    } else {
+        format!(":{port}")
+    };
+    let db = if database.is_empty() {
+        String::new()
+    } else {
+        format!("/{database}")
+    };
     format!("postgres://{user}{host}{port}{db}")
 }

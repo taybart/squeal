@@ -9,26 +9,50 @@ use gpui::{canvas, div, prelude::*, px, AnyElement};
 
 impl NvimView {
     /// (the form, the open field), each if there is one. The field goes on top.
-    pub(super) fn floats(&self, font: &ResolvedFont, metrics: CellMetrics) -> (Option<AnyElement>, Option<AnyElement>) {
+    pub(super) fn floats(
+        &self,
+        font: &ResolvedFont,
+        metrics: CellMetrics,
+    ) -> (Option<AnyElement>, Option<AnyElement>) {
         // The connection form: the window dimmed, the form over the editor.
         // Or the launcher, the same way.
         let launcher = match (&self.ws.launcher, &self.frame) {
             (Some(l), Some(fr)) => {
                 let (l, font, t) = (l.clone(), font.clone(), theme::Theme::from_frame(fr));
                 Some(
-                    div().absolute().left(px(0.0)).top(px(0.0)).size_full().child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, (), window, cx| {
-                                window.paint_quad(gpui::fill(bounds, gpui::black().opacity(0.45)));
-                                let (x, y, _, _) = l.rect;
-                                let origin = bounds.origin
-                                    + gpui::point(px(PAD) + metrics.cell_w * x as f32, px(PAD) + metrics.cell_h * y as f32);
-                                l.paint(&panes::Painter { font: &font, m: metrics, origin }, window, cx, &t);
-                            },
-                        )
-                        .size_full(),
-                    ),
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(0.0))
+                        .size_full()
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, (), window, cx| {
+                                    window.paint_quad(gpui::fill(
+                                        bounds,
+                                        gpui::black().opacity(0.45),
+                                    ));
+                                    let (x, y, _, _) = l.rect;
+                                    let origin = bounds.origin
+                                        + gpui::point(
+                                            px(PAD) + metrics.cell_w * x as f32,
+                                            px(PAD) + metrics.cell_h * y as f32,
+                                        );
+                                    l.paint(
+                                        &panes::Painter {
+                                            font: &font,
+                                            m: metrics,
+                                            origin,
+                                        },
+                                        window,
+                                        cx,
+                                        &t,
+                                    );
+                                },
+                            )
+                            .size_full(),
+                        ),
                 )
             }
             _ => None,
@@ -38,19 +62,39 @@ impl NvimView {
             (Some(f), Some(fr)) if !f.picking => {
                 let (f, font, t) = (f.clone(), font.clone(), theme::Theme::from_frame(fr));
                 Some(
-                    div().absolute().left(px(0.0)).top(px(0.0)).size_full().child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, (), window, cx| {
-                                window.paint_quad(gpui::fill(bounds, gpui::black().opacity(0.45)));
-                                let (x, y, _, _) = f.rect;
-                                let origin = bounds.origin
-                                    + gpui::point(px(PAD) + metrics.cell_w * x as f32, px(PAD) + metrics.cell_h * y as f32);
-                                f.paint(&panes::Painter { font: &font, m: metrics, origin }, window, cx, &t);
-                            },
-                        )
-                        .size_full(),
-                    ),
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(0.0))
+                        .size_full()
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, (), window, cx| {
+                                    window.paint_quad(gpui::fill(
+                                        bounds,
+                                        gpui::black().opacity(0.45),
+                                    ));
+                                    let (x, y, _, _) = f.rect;
+                                    let origin = bounds.origin
+                                        + gpui::point(
+                                            px(PAD) + metrics.cell_w * x as f32,
+                                            px(PAD) + metrics.cell_h * y as f32,
+                                        );
+                                    f.paint(
+                                        &panes::Painter {
+                                            font: &font,
+                                            m: metrics,
+                                            origin,
+                                        },
+                                        window,
+                                        cx,
+                                        &t,
+                                    );
+                                },
+                            )
+                            .size_full(),
+                        ),
                 )
             }
             _ => None,
@@ -61,18 +105,35 @@ impl NvimView {
             (Some(m), Some(fr)) if m.window.is_none() => {
                 let (m, font, t) = (m.clone(), font.clone(), theme::Theme::from_frame(fr));
                 Some(
-                    div().absolute().left(px(0.0)).top(px(0.0)).size_full().child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, (), window, cx| {
-                                let (x, y, _, _) = m.rect;
-                                let origin = bounds.origin
-                                    + gpui::point(px(PAD) + metrics.cell_w * x as f32, px(PAD) + metrics.cell_h * y as f32);
-                                m.paint(&panes::Painter { font: &font, m: metrics, origin }, window, cx, &t);
-                            },
-                        )
-                        .size_full(),
-                    ),
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(0.0))
+                        .size_full()
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, (), window, cx| {
+                                    let (x, y, _, _) = m.rect;
+                                    let origin = bounds.origin
+                                        + gpui::point(
+                                            px(PAD) + metrics.cell_w * x as f32,
+                                            px(PAD) + metrics.cell_h * y as f32,
+                                        );
+                                    m.paint(
+                                        &panes::Painter {
+                                            font: &font,
+                                            m: metrics,
+                                            origin,
+                                        },
+                                        window,
+                                        cx,
+                                        &t,
+                                    );
+                                },
+                            )
+                            .size_full(),
+                        ),
                 )
             }
             _ => None,
@@ -96,7 +157,16 @@ impl NvimView {
                                 |_, _, _| (),
                                 move |bounds, (), window, cx| {
                                     let Some(g) = &f.field else { return };
-                                    render::paint_rows(&f, &g.rows, g.cursor, &font, &metrics, bounds.origin, window, cx);
+                                    render::paint_rows(
+                                        &f,
+                                        &g.rows,
+                                        g.cursor,
+                                        &font,
+                                        &metrics,
+                                        bounds.origin,
+                                        window,
+                                        cx,
+                                    );
                                 },
                             )
                             .size_full(),
@@ -105,6 +175,9 @@ impl NvimView {
             }
             _ => None,
         };
-        (form.map(|e| e.into_any_element()), field.map(|e| e.into_any_element()))
+        (
+            form.map(|e| e.into_any_element()),
+            field.map(|e| e.into_any_element()),
+        )
     }
 }

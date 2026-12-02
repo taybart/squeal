@@ -64,9 +64,12 @@ impl Latency {
 
     pub fn on_paint(&mut self, start: Instant, end: Instant) {
         self.paint.push(ms(end - start));
-        let Some((key, kf, woke)) = self.awaiting_paint.take() else { return };
+        let Some((key, kf, woke)) = self.awaiting_paint.take() else {
+            return;
+        };
         self.key_flush.push(ms(kf));
-        self.wake_paint.push(ms(start.saturating_duration_since(woke)));
+        self.wake_paint
+            .push(ms(start.saturating_duration_since(woke)));
         self.key_paint.push(ms(end - key));
         self.since_report += 1;
         if self.since_report >= REPORT_EVERY {

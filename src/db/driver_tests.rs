@@ -32,7 +32,10 @@ pub(crate) fn conn(name: &str, kind: DbKind) -> Connection {
 }
 
 fn rt() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
 }
 
 /// A fresh sqlite file with a mixed-type table.
@@ -50,7 +53,10 @@ pub(crate) fn sqlite_fixture(tag: &str) -> Connection {
         .await
         .unwrap();
     });
-    Connection { path: Some(path.to_string_lossy().into_owned()), ..conn("lite", DbKind::Sqlite) }
+    Connection {
+        path: Some(path.to_string_lossy().into_owned()),
+        ..conn("lite", DbKind::Sqlite)
+    }
 }
 
 #[test]
@@ -64,18 +70,34 @@ fn sqlite_typed_rows_commands_tables_errors() {
         assert_eq!(names, ["id", "name", "score", "data", "note"]);
         assert_eq!(
             r.rows[0],
-            vec![Cell::Int(1), Cell::Text("a;b".into()), Cell::Float(1.5), Cell::Bytes(vec![0, 255]), Cell::Null]
+            vec![
+                Cell::Int(1),
+                Cell::Text("a;b".into()),
+                Cell::Float(1.5),
+                Cell::Bytes(vec![0, 255]),
+                Cell::Null
+            ]
         );
         assert_eq!(r.rows[1][2], Cell::Null);
 
         // The row cap.
-        let r = d.query("select * from things order by id", Some(1)).await.unwrap();
+        let r = d
+            .query("select * from things order by id", Some(1))
+            .await
+            .unwrap();
         assert_eq!((r.rows.len(), r.truncated), (1, true));
         let r = d.query("select * from things", Some(2)).await.unwrap();
-        assert_eq!((r.rows.len(), r.truncated), (2, false), "exactly the cap isn't truncated");
+        assert_eq!(
+            (r.rows.len(), r.truncated),
+            (2, false),
+            "exactly the cap isn't truncated"
+        );
 
         // Columns are known even with zero rows.
-        let r = d.execute("select id, name from things where 0").await.unwrap();
+        let r = d
+            .execute("select id, name from things where 0")
+            .await
+            .unwrap();
         assert_eq!(r.columns.len(), 2);
         assert!(r.rows.is_empty());
 
@@ -84,21 +106,50 @@ fn sqlite_typed_rows_commands_tables_errors() {
         assert!(r.columns.is_empty());
 
         // RETURNING comes back as rows.
-        let r = d.execute("insert into things (name) values ('three') returning id").await.unwrap();
+        let r = d
+            .execute("insert into things (name) values ('three') returning id")
+            .await
+            .unwrap();
         assert_eq!(r.rows, vec![vec![Cell::Int(3)]]);
 
-        let t: Vec<String> = d.tables().await.unwrap().iter().map(TableRef::label).collect();
+        let t: Vec<String> = d
+            .tables()
+            .await
+            .unwrap()
+            .iter()
+            .map(TableRef::label)
+            .collect();
         assert_eq!(t, ["named", "things"]);
 
         // Every table's columns at once, for completion; views included.
         let s = d.schema().await.unwrap();
-        let got: Vec<(String, Vec<String>)> =
-            s.iter().map(|(t, cols)| (t.label(), cols.iter().map(|c| format!("{} {}", c.name, c.type_name)).collect())).collect();
+        let got: Vec<(String, Vec<String>)> = s
+            .iter()
+            .map(|(t, cols)| {
+                (
+                    t.label(),
+                    cols.iter()
+                        .map(|c| format!("{} {}", c.name, c.type_name))
+                        .collect(),
+                )
+            })
+            .collect();
         assert_eq!(
             got,
             [
                 ("named".to_string(), vec!["name TEXT".to_string()]),
-                ("things".to_string(), ["id INTEGER", "name TEXT", "score REAL", "data BLOB", "note TEXT"].map(String::from).to_vec()),
+                (
+                    "things".to_string(),
+                    [
+                        "id INTEGER",
+                        "name TEXT",
+                        "score REAL",
+                        "data BLOB",
+                        "note TEXT"
+                    ]
+                    .map(String::from)
+                    .to_vec()
+                ),
             ]
         );
 
@@ -109,11 +160,17 @@ fn sqlite_typed_rows_commands_tables_errors() {
 }
 
 fn kv(pairs: &[(&str, Cell)]) -> Vec<(String, Cell)> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
 }
 
 fn things() -> TableRef {
-    TableRef { schema: None, name: "things".into() }
+    TableRef {
+        schema: None,
+        name: "things".into(),
+    }
 }
 
 #[test]
@@ -121,8 +178,12 @@ fn sqlite_describe() {
     let c = sqlite_fixture("describe");
     rt().block_on(async {
         let d = open(&c).await.unwrap();
-        d.execute("create unique index things_name on things (name)").await.unwrap();
-        d.execute("create index things_lower on things (lower(note))").await.unwrap();
+        d.execute("create unique index things_name on things (name)")
+            .await
+            .unwrap();
+        d.execute("create index things_lower on things (lower(note))")
+            .await
+            .unwrap();
 
         let info = d.describe(&things()).await.unwrap();
         let names: Vec<&str> = info.columns.iter().map(|c| c.name.as_str()).collect();
@@ -132,8 +193,11 @@ fn sqlite_describe() {
         assert!(info.columns[1].nullable);
 
         // The rowid alias is listed as the primary key, then real indexes by name.
-        let idx: Vec<(&str, String, bool, bool)> =
-            info.indexes.iter().map(|i| (i.name.as_str(), i.columns.join(","), i.unique, i.primary)).collect();
+        let idx: Vec<(&str, String, bool, bool)> = info
+            .indexes
+            .iter()
+            .map(|i| (i.name.as_str(), i.columns.join(","), i.unique, i.primary))
+            .collect();
         assert_eq!(
             idx,
             [
@@ -142,12 +206,28 @@ fn sqlite_describe() {
                 ("things_name", "name".into(), true, false),
             ]
         );
-        assert!(info.indexes[2].definition.as_deref().unwrap().contains("UNIQUE INDEX"));
+        assert!(info.indexes[2]
+            .definition
+            .as_deref()
+            .unwrap()
+            .contains("UNIQUE INDEX"));
 
         // Views describe too (no key, no indexes); missing tables are an error.
-        let v = d.describe(&TableRef { schema: None, name: "named".into() }).await.unwrap();
+        let v = d
+            .describe(&TableRef {
+                schema: None,
+                name: "named".into(),
+            })
+            .await
+            .unwrap();
         assert!(v.primary_key().is_empty() && v.indexes.is_empty());
-        let e = d.describe(&TableRef { schema: None, name: "nope".into() }).await.unwrap_err();
+        let e = d
+            .describe(&TableRef {
+                schema: None,
+                name: "nope".into(),
+            })
+            .await
+            .unwrap_err();
         assert!(e.contains("no table nope"), "{e}");
 
         let r = describe_result(&info);
@@ -170,20 +250,38 @@ fn sqlite_apply_is_all_or_nothing() {
             .apply(
                 &things(),
                 &[
-                    Edit::Update { key: id(1), set: kv(&[("name", "renamed".into()), ("score", Cell::Null)]) },
-                    Edit::Insert { values: kv(&[("name", "new".into()), ("data", Cell::Bytes(vec![1, 2]))]) },
+                    Edit::Update {
+                        key: id(1),
+                        set: kv(&[("name", "renamed".into()), ("score", Cell::Null)]),
+                    },
+                    Edit::Insert {
+                        values: kv(&[("name", "new".into()), ("data", Cell::Bytes(vec![1, 2]))]),
+                    },
                     Edit::Delete { key: id(2) },
                 ],
             )
             .await
             .unwrap();
         assert_eq!(n, 3);
-        let r = d.execute("select id, name, score, data from things order by id").await.unwrap();
+        let r = d
+            .execute("select id, name, score, data from things order by id")
+            .await
+            .unwrap();
         assert_eq!(
             r.rows,
             vec![
-                vec![Cell::Int(1), "renamed".into(), Cell::Null, Cell::Bytes(vec![0, 255])],
-                vec![Cell::Int(3), "new".into(), Cell::Null, Cell::Bytes(vec![1, 2])],
+                vec![
+                    Cell::Int(1),
+                    "renamed".into(),
+                    Cell::Null,
+                    Cell::Bytes(vec![0, 255])
+                ],
+                vec![
+                    Cell::Int(3),
+                    "new".into(),
+                    Cell::Null,
+                    Cell::Bytes(vec![1, 2])
+                ],
             ]
         );
 
@@ -192,7 +290,10 @@ fn sqlite_apply_is_all_or_nothing() {
             .apply(
                 &things(),
                 &[
-                    Edit::Update { key: id(1), set: kv(&[("name", "nope".into())]) },
+                    Edit::Update {
+                        key: id(1),
+                        set: kv(&[("name", "nope".into())]),
+                    },
                     Edit::Delete { key: id(2) },
                 ],
             )
@@ -204,18 +305,29 @@ fn sqlite_apply_is_all_or_nothing() {
             .apply(
                 &things(),
                 &[
-                    Edit::Update { key: id(1), set: kv(&[("name", "nope".into())]) },
-                    Edit::Insert { values: kv(&[("id", Cell::Int(3))]) },
+                    Edit::Update {
+                        key: id(1),
+                        set: kv(&[("name", "nope".into())]),
+                    },
+                    Edit::Insert {
+                        values: kv(&[("id", Cell::Int(3))]),
+                    },
                 ],
             )
             .await
             .unwrap_err();
         assert!(e.contains("insert 2 of 2") && e.contains("UNIQUE"), "{e}");
-        let r = d.execute("select name from things where id = 1").await.unwrap();
+        let r = d
+            .execute("select name from things where id = 1")
+            .await
+            .unwrap();
         assert_eq!(r.rows, vec![vec!["renamed".into()]]);
 
         // Bad edits are refused before anything runs.
-        let e = d.apply(&things(), &[Edit::Delete { key: vec![] }]).await.unwrap_err();
+        let e = d
+            .apply(&things(), &[Edit::Delete { key: vec![] }])
+            .await
+            .unwrap_err();
         assert!(e.contains("no row key"), "{e}");
     });
     let _ = std::fs::remove_file(c.path.unwrap());
@@ -223,7 +335,10 @@ fn sqlite_apply_is_all_or_nothing() {
 
 #[test]
 fn sqlite_missing_file_is_a_clear_error() {
-    let c = Connection { path: Some("/definitely/not/here.db".into()), ..conn("gone", DbKind::Sqlite) };
+    let c = Connection {
+        path: Some("/definitely/not/here.db".into()),
+        ..conn("gone", DbKind::Sqlite)
+    };
     let e = rt().block_on(open(&c)).err().unwrap();
     assert!(e.contains("no such file"), "{e}");
 }
@@ -238,33 +353,87 @@ fn worker_round_trip_and_reopen_on_config_change() {
     let recv = || rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
 
     w.submit(Job::Tables { conn: c.clone() });
-    let JobResult::Tables { conn, result } = recv() else { panic!() };
+    let JobResult::Tables { conn, result } = recv() else {
+        panic!()
+    };
     assert_eq!(conn, "lite");
     assert_eq!(result.unwrap().len(), 2);
 
-    w.submit(Job::Execute { conn: c.clone(), sql: "select count(*) as n from things".into(), source: None, max_rows: None, tab: None });
-    let JobResult::Executed { result, sql, source, .. } = recv() else { panic!() };
+    w.submit(Job::Execute {
+        conn: c.clone(),
+        sql: "select count(*) as n from things".into(),
+        source: None,
+        max_rows: None,
+        tab: None,
+    });
+    let JobResult::Executed {
+        result,
+        sql,
+        source,
+        ..
+    } = recv()
+    else {
+        panic!()
+    };
     assert!(source.is_none());
     assert_eq!(sql, "select count(*) as n from things");
     assert_eq!(result.unwrap().rows, vec![vec![Cell::Int(2)]]);
 
     // Same name, different config (config.lua edited): the pool is reopened.
-    let moved = Connection { path: Some("/definitely/not/here.db".into()), ..c.clone() };
-    w.submit(Job::Execute { conn: c.clone(), sql: "select * from things".into(), source: Some(things()), max_rows: None, tab: None });
-    let JobResult::Executed { source: Some((t, cols)), .. } = recv() else { panic!("expected source columns") };
+    let moved = Connection {
+        path: Some("/definitely/not/here.db".into()),
+        ..c.clone()
+    };
+    w.submit(Job::Execute {
+        conn: c.clone(),
+        sql: "select * from things".into(),
+        source: Some(things()),
+        max_rows: None,
+        tab: None,
+    });
+    let JobResult::Executed {
+        source: Some((t, cols)),
+        ..
+    } = recv()
+    else {
+        panic!("expected source columns")
+    };
     assert_eq!((t.name.as_str(), cols.unwrap().len()), ("things", 5));
 
-    w.submit(Job::Execute { conn: moved, sql: "select 1".into(), source: None, max_rows: None, tab: None });
-    let JobResult::Executed { result, .. } = recv() else { panic!() };
+    w.submit(Job::Execute {
+        conn: moved,
+        sql: "select 1".into(),
+        source: None,
+        max_rows: None,
+        tab: None,
+    });
+    let JobResult::Executed { result, .. } = recv() else {
+        panic!()
+    };
     assert!(result.unwrap_err().contains("no such file"));
 
-    w.submit(Job::Describe { conn: c.clone(), table: things(), to: super::worker::DescribeFor::Tree });
-    let JobResult::Described { result, .. } = recv() else { panic!() };
+    w.submit(Job::Describe {
+        conn: c.clone(),
+        table: things(),
+        to: super::worker::DescribeFor::Tree,
+    });
+    let JobResult::Described { result, .. } = recv() else {
+        panic!()
+    };
     assert_eq!(result.unwrap().primary_key(), ["id"]);
 
-    let edits = vec![Edit::Update { key: kv(&[("id", Cell::Int(2))]), set: kv(&[("note", "w".into())]) }];
-    w.submit(Job::Apply { conn: c.clone(), table: things(), edits });
-    let JobResult::Applied { result, table, .. } = recv() else { panic!() };
+    let edits = vec![Edit::Update {
+        key: kv(&[("id", Cell::Int(2))]),
+        set: kv(&[("note", "w".into())]),
+    }];
+    w.submit(Job::Apply {
+        conn: c.clone(),
+        table: things(),
+        edits,
+    });
+    let JobResult::Applied { result, table, .. } = recv() else {
+        panic!()
+    };
     assert_eq!((result, table.name.as_str()), (Ok(1), "things"));
 
     let _ = std::fs::remove_file(c.path.unwrap());
@@ -275,7 +444,12 @@ fn worker_round_trip_and_reopen_on_config_change() {
 /// the pooled connection is clean. `fresh` is a second connection to the
 /// same database: what it sees is what was really committed.
 pub(crate) async fn check_transactions(d: &dyn Driver, fresh: &dyn Driver, table: &str) {
-    let script = |stmts: &[&str]| stmts.iter().map(|s| s.replace("T", table)).collect::<Vec<_>>();
+    let script = |stmts: &[&str]| {
+        stmts
+            .iter()
+            .map(|s| s.replace("T", table))
+            .collect::<Vec<_>>()
+    };
     let got = std::sync::Mutex::new(Vec::new());
     let each = |sql: &str, r: DbResult<QueryResult>| got.lock().unwrap().push((sql.to_string(), r));
     let count = |id: i64| {
@@ -289,19 +463,52 @@ pub(crate) async fn check_transactions(d: &dyn Driver, fresh: &dyn Driver, table
     };
 
     // Never committed: seen inside, rolled back after.
-    let rolled = d.script(&script(&["begin", "insert into T (id) values (100)", "select count(*) from T where id = 100"]), None, &each).await;
+    let rolled = d
+        .script(
+            &script(&[
+                "begin",
+                "insert into T (id) values (100)",
+                "select count(*) from T where id = 100",
+            ]),
+            None,
+            &each,
+        )
+        .await;
     assert_eq!(rolled, Ok(true));
-    assert_eq!(got.lock().unwrap()[2].1.as_ref().unwrap().rows[0][0], Cell::Int(1), "visible inside the transaction");
+    assert_eq!(
+        got.lock().unwrap()[2].1.as_ref().unwrap().rows[0][0],
+        Cell::Int(1),
+        "visible inside the transaction"
+    );
     assert_eq!(count(100).await, 0, "rolled back");
 
     // Committed.
     got.lock().unwrap().clear();
-    assert_eq!(d.script(&script(&["begin", "insert into T (id) values (101)", "commit"]), None, &each).await, Ok(false));
+    assert_eq!(
+        d.script(
+            &script(&["begin", "insert into T (id) values (101)", "commit"]),
+            None,
+            &each
+        )
+        .await,
+        Ok(false)
+    );
     assert_eq!(count(101).await, 1);
 
     // An error inside: stops there, and nothing before it in the transaction stays.
     got.lock().unwrap().clear();
-    let r = d.script(&script(&["begin", "insert into T (id) values (102)", "selec 1", "insert into T (id) values (103)"]), None, &each).await;
+    let r = d
+        .script(
+            &script(&[
+                "begin",
+                "insert into T (id) values (102)",
+                "selec 1",
+                "insert into T (id) values (103)",
+            ]),
+            None,
+            &each,
+        )
+        .await;
     assert_eq!(r, Ok(true));
     let ran: Vec<bool> = got.lock().unwrap().iter().map(|(_, r)| r.is_ok()).collect();
     assert_eq!(ran, [true, true, false], "stops at the error");
@@ -309,12 +516,26 @@ pub(crate) async fn check_transactions(d: &dyn Driver, fresh: &dyn Driver, table
 
     // No transaction: each statement commits on its own, even if a later one fails.
     got.lock().unwrap().clear();
-    assert_eq!(d.script(&script(&["insert into T (id) values (104)", "selec 1"]), None, &each).await, Ok(false));
+    assert_eq!(
+        d.script(
+            &script(&["insert into T (id) values (104)", "selec 1"]),
+            None,
+            &each
+        )
+        .await,
+        Ok(false)
+    );
     assert_eq!(count(104).await, 1);
 
     // And the connection went back clean: a plain write commits.
-    d.query(&format!("insert into {table} (id) values (105)"), None).await.unwrap();
-    assert_eq!(count(105).await, 1, "a later query isn't stuck in an open transaction");
+    d.query(&format!("insert into {table} (id) values (105)"), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        count(105).await,
+        1,
+        "a later query isn't stuck in an open transaction"
+    );
 }
 
 #[test]
@@ -334,10 +555,26 @@ fn worker_script_runs_in_order_and_stops_at_an_error() {
     let w = Worker::spawn(move |r| {
         let _ = tx.send(r);
     });
-    let statements = ["insert into things (id) values (3)", "select count(*) from things", "selec 1", "delete from things"];
-    w.submit(Job::Script { conn: c.clone(), statements: statements.map(String::from).to_vec(), max_rows: None, tab: None });
+    let statements = [
+        "insert into things (id) values (3)",
+        "select count(*) from things",
+        "selec 1",
+        "delete from things",
+    ];
+    w.submit(Job::Script {
+        conn: c.clone(),
+        statements: statements.map(String::from).to_vec(),
+        max_rows: None,
+        tab: None,
+    });
     let mut got = Vec::new();
-    while let Ok(JobResult::Executed { sql, result, script: true, .. }) = rx.recv_timeout(std::time::Duration::from_secs(10)) {
+    while let Ok(JobResult::Executed {
+        sql,
+        result,
+        script: true,
+        ..
+    }) = rx.recv_timeout(std::time::Duration::from_secs(10))
+    {
         let failed = result.is_err();
         got.push((sql, result));
         if failed {
@@ -345,18 +582,52 @@ fn worker_script_runs_in_order_and_stops_at_an_error() {
         }
     }
     let done = rx.recv_timeout(std::time::Duration::from_secs(10));
-    assert!(matches!(done, Ok(JobResult::ScriptDone { rolled_back: Ok(false), .. })), "{done:?}");
-    assert!(rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "nothing runs after the error");
+    assert!(
+        matches!(
+            done,
+            Ok(JobResult::ScriptDone {
+                rolled_back: Ok(false),
+                ..
+            })
+        ),
+        "{done:?}"
+    );
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(300))
+            .is_err(),
+        "nothing runs after the error"
+    );
 
     // A lone `begin` (⌘↵ on it) can't stay open on a pooled connection.
-    w.submit(Job::Execute { conn: c.clone(), sql: "begin".into(), source: None, max_rows: None, tab: None });
+    w.submit(Job::Execute {
+        conn: c.clone(),
+        sql: "begin".into(),
+        source: None,
+        max_rows: None,
+        tab: None,
+    });
     let r = rx.recv_timeout(std::time::Duration::from_secs(10));
     assert!(matches!(r, Ok(JobResult::RolledBack { .. })), "{r:?}");
-    w.submit(Job::Execute { conn: c.clone(), sql: "insert into things (id) values (50)".into(), source: None, max_rows: None, tab: None });
-    assert!(matches!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(JobResult::Executed { result: Ok(_), .. })));
+    w.submit(Job::Execute {
+        conn: c.clone(),
+        sql: "insert into things (id) values (50)".into(),
+        source: None,
+        max_rows: None,
+        tab: None,
+    });
+    assert!(matches!(
+        rx.recv_timeout(std::time::Duration::from_secs(10)),
+        Ok(JobResult::Executed { result: Ok(_), .. })
+    ));
     let fresh = rt().block_on(open(&c)).unwrap();
-    let n = rt().block_on(fresh.query("select count(*) from things where id = 50", None)).unwrap();
-    assert_eq!(n.rows[0][0], Cell::Int(1), "committed: the begin didn't leave its connection in a transaction");
+    let n = rt()
+        .block_on(fresh.query("select count(*) from things where id = 50", None))
+        .unwrap();
+    assert_eq!(
+        n.rows[0][0],
+        Cell::Int(1),
+        "committed: the begin didn't leave its connection in a transaction"
+    );
     let sqls: Vec<_> = got.iter().map(|(s, _)| s.as_str()).collect();
     assert_eq!(sqls, &statements[..3], "stops after the failing statement");
     assert_eq!(got[1].1.as_ref().unwrap().rows, vec![vec![Cell::Int(3)]]);
@@ -381,14 +652,27 @@ fn tested(c: Connection) -> Result<String, String> {
 fn worker_test_job_summarises_or_explains() {
     let c = sqlite_fixture("testjob");
     let s = tested(c.clone()).unwrap();
-    assert!(s.starts_with("SQLite 3.") && s.ends_with(" ms · 2 tables"), "{s}");
-    let gone = Connection { path: Some("/definitely/not/here.db".into()), ..c.clone() };
+    assert!(
+        s.starts_with("SQLite 3.") && s.ends_with(" ms · 2 tables"),
+        "{s}"
+    );
+    let gone = Connection {
+        path: Some("/definitely/not/here.db".into()),
+        ..c.clone()
+    };
     assert!(tested(gone).is_err());
     let _ = std::fs::remove_file(c.path.unwrap());
     if let Ok(url) = std::env::var("SQUEAL_TEST_PG") {
-        let s = tested(Connection { url: Some(url), ..conn("pg", DbKind::Postgres) }).unwrap();
+        let s = tested(Connection {
+            url: Some(url),
+            ..conn("pg", DbKind::Postgres)
+        })
+        .unwrap();
         assert!(s.starts_with("PostgreSQL "), "{s}");
-        let refused = Connection { url: Some("postgres://nobody@127.0.0.1:1/x".into()), ..conn("pg", DbKind::Postgres) };
+        let refused = Connection {
+            url: Some("postgres://nobody@127.0.0.1:1/x".into()),
+            ..conn("pg", DbKind::Postgres)
+        };
         assert!(tested(refused).is_err());
     }
 }
@@ -399,7 +683,10 @@ fn postgres_when_available() {
         eprintln!("SQUEAL_TEST_PG not set, skipping postgres test");
         return;
     };
-    let c = Connection { url: Some(url), ..conn("pg", DbKind::Postgres) };
+    let c = Connection {
+        url: Some(url),
+        ..conn("pg", DbKind::Postgres)
+    };
     rt().block_on(async {
         let d = open(&c).await.unwrap();
         d.execute("drop table if exists squeal_t").await.unwrap();

@@ -41,7 +41,11 @@ pub fn readable(c: u32, bg: u32) -> bool {
 /// `fg` if it reads on `bg`, else `alt` (the editor's background, say, for
 /// text on a bright fill).
 pub fn text_on(fg: u32, alt: u32, bg: u32) -> u32 {
-    if readable(fg, bg) || (luma(fg) - luma(bg)).abs() >= (luma(alt) - luma(bg)).abs() { fg } else { alt }
+    if readable(fg, bg) || (luma(fg) - luma(bg)).abs() >= (luma(alt) - luma(bg)).abs() {
+        fg
+    } else {
+        alt
+    }
 }
 
 /// A color for text in the first of `names` that has one readable on the
@@ -51,19 +55,28 @@ fn ink(frame: &Frame, names: &[&str]) -> Option<u32> {
     let bg = frame.default_bg;
     names.iter().find_map(|n| {
         let a = group(frame, n)?;
-        let (fg, b) = if a.reverse { (a.bg, a.fg) } else { (a.fg, a.bg) };
-        fg.filter(|c| readable(*c, bg)).or(b.filter(|c| readable(*c, bg)))
+        let (fg, b) = if a.reverse {
+            (a.bg, a.fg)
+        } else {
+            (a.fg, a.bg)
+        };
+        fg.filter(|c| readable(*c, bg))
+            .or(b.filter(|c| readable(*c, bg)))
     })
 }
 
 /// First explicitly set fg among `names`.
 pub fn fg(frame: &Frame, names: &[&str]) -> Option<u32> {
-    names.iter().find_map(|n| group(frame, n).and_then(|a| if a.reverse { a.bg } else { a.fg }))
+    names
+        .iter()
+        .find_map(|n| group(frame, n).and_then(|a| if a.reverse { a.bg } else { a.fg }))
 }
 
 /// First explicitly set bg among `names`.
 pub fn bg(frame: &Frame, names: &[&str]) -> Option<u32> {
-    names.iter().find_map(|n| group(frame, n).and_then(|a| if a.reverse { a.fg } else { a.bg }))
+    names
+        .iter()
+        .find_map(|n| group(frame, n).and_then(|a| if a.reverse { a.fg } else { a.bg }))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -115,14 +128,20 @@ impl Theme {
         Self {
             comment,
             float_bg,
-            float_border: fg(f, &["FloatBorder"]).filter(|c| readable(*c, float_bg)).unwrap_or(comment),
+            float_border: fg(f, &["FloatBorder"])
+                .filter(|c| readable(*c, float_bg))
+                .unwrap_or(comment),
             fg: f.default_fg,
             bg: f.default_bg,
             title: fg(f, &["Title", "Directory"]).unwrap_or(f.default_fg),
             dim,
             line_nr,
             cursor_line_nr: fg(f, &["CursorLineNr"]).unwrap_or(f.default_fg),
-            cursor_line: bg(f, &["CursorLine", "ColorColumn"]).unwrap_or(blend(f.default_fg, f.default_bg, 0.08)),
+            cursor_line: bg(f, &["CursorLine", "ColorColumn"]).unwrap_or(blend(
+                f.default_fg,
+                f.default_bg,
+                0.08,
+            )),
             visual: {
                 let v = group(f, "Visual");
                 let bg = bg(f, &["Visual"]).unwrap_or(blend(f.default_fg, f.default_bg, 0.25));
@@ -158,7 +177,9 @@ impl Theme {
             Some("ok" | "green") => self.diag[2],
             Some("info" | "blue") => self.diag[3],
             Some("hint") => self.diag[4],
-            Some(s) if s.starts_with('#') && s.len() == 7 => u32::from_str_radix(&s[1..], 16).unwrap_or(self.title),
+            Some(s) if s.starts_with('#') && s.len() == 7 => {
+                u32::from_str_radix(&s[1..], 16).unwrap_or(self.title)
+            }
             _ => self.title,
         }
     }
@@ -185,10 +206,28 @@ mod tests {
     #[test]
     fn badge_colors() {
         let t = Theme {
-            fg: 0, bg: 0, title: 7, dim: 0, line_nr: 0, cursor_line_nr: 0, cursor_line: 0,
-            visual: (0, 0), status: (0, 0), status_nc: (0, 0), separator: 0, directory: 0, error: 0,
-            diff_add: 0, diff_change: 0, diff_text: 0, diff_text_fg: 0, diff_delete: 0, diag: [1, 2, 3, 4, 5],
-            comment: 0, float_bg: 0, float_border: 0,
+            fg: 0,
+            bg: 0,
+            title: 7,
+            dim: 0,
+            line_nr: 0,
+            cursor_line_nr: 0,
+            cursor_line: 0,
+            visual: (0, 0),
+            status: (0, 0),
+            status_nc: (0, 0),
+            separator: 0,
+            directory: 0,
+            error: 0,
+            diff_add: 0,
+            diff_change: 0,
+            diff_text: 0,
+            diff_text_fg: 0,
+            diff_delete: 0,
+            diag: [1, 2, 3, 4, 5],
+            comment: 0,
+            float_bg: 0,
+            float_border: 0,
         };
         assert_eq!(t.badge_color(Some("error")), 1);
         assert_eq!(t.badge_color(Some("Warn")), 2);
@@ -201,15 +240,29 @@ mod tests {
     fn readable_colors_from_gruvbox_like_groups() {
         use crate::grid::UiState;
         use rmpv::Value;
-        let m = |kv: Vec<(&str, Value)>| Value::Map(kv.into_iter().map(|(k, v)| (k.into(), v)).collect());
+        let m = |kv: Vec<(&str, Value)>| {
+            Value::Map(kv.into_iter().map(|(k, v)| (k.into(), v)).collect())
+        };
         let mut ui = UiState::default();
         let ev = |name: &str, args: Vec<Value>| Value::Array(vec![name.into(), Value::Array(args)]);
         // A frame with gruvbox's colors: ErrorMsg is dark text on red, and
         // NonText is nearly the float background.
         ui.apply_redraw(vec![
             ev("grid_resize", vec![1.into(), 2.into(), 1.into()]),
-            ev("default_colors_set", vec![0xebdbb2.into(), 0x282828.into(), 0xff0000.into()]),
-            ev("hl_attr_define", vec![5.into(), m(vec![("foreground", 0x282828.into()), ("background", 0xfb4934.into())])]),
+            ev(
+                "default_colors_set",
+                vec![0xebdbb2.into(), 0x282828.into(), 0xff0000.into()],
+            ),
+            ev(
+                "hl_attr_define",
+                vec![
+                    5.into(),
+                    m(vec![
+                        ("foreground", 0x282828.into()),
+                        ("background", 0xfb4934.into()),
+                    ]),
+                ],
+            ),
             ev("hl_group_set", vec!["ErrorMsg".into(), 5.into()]),
             ev("flush", vec![]),
         ]);
@@ -218,7 +271,10 @@ mod tests {
                 ("Comment", m(vec![("fg", 0x928374.into())])),
                 ("NormalFloat", m(vec![("bg", 0x3c3836.into())])),
                 ("DiagnosticWarn", m(vec![("fg", 0xfabd2f.into())])),
-                ("DiffText", m(vec![("fg", 0x282828.into()), ("bg", 0xfabd2f.into())])),
+                (
+                    "DiffText",
+                    m(vec![("fg", 0x282828.into()), ("bg", 0xfabd2f.into())]),
+                ),
             ])])
             .unwrap();
         let t = Theme::from_frame(&f);

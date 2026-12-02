@@ -11,17 +11,17 @@ mod launcher;
 mod menu;
 
 use crate::app::{App, SaveRequest};
+use crate::db::TableRef;
 use crate::layout::{Border, Layout, Rect, Splits};
 use crate::panes::explorer::ExplorerView;
 use crate::panes::results::ResultsView;
-use crate::db::TableRef;
 use crate::panes::{Badge, Focus, Outcome, Painter, Pane};
-use crate::tabs::TabBar;
-use std::collections::HashMap;
 use crate::render::{hsla, CellMetrics, ResolvedFont};
 use crate::settings::DbKind;
+use crate::tabs::TabBar;
 use crate::theme::Theme;
 use gpui::{canvas, div, fill, point, prelude::*, px, size, AnyElement, Bounds, CursorStyle};
+use std::collections::HashMap;
 
 /// What the view should do after a pane key.
 #[derive(Debug, PartialEq)]
@@ -134,7 +134,10 @@ impl Workspace {
         }
         if app.tables_seq != self.tables_seq {
             self.tables_seq = app.tables_seq;
-            for t in self.explorer.set_tables(app.active.clone(), app.tables().to_vec()) {
+            for t in self
+                .explorer
+                .set_tables(app.active.clone(), app.tables().to_vec())
+            {
                 app.expand(&t);
             }
         }
@@ -146,7 +149,11 @@ impl Workspace {
             self.views_made += 1;
             let target = set.tab.or(self.shown_tab);
             let showing = self.shown_tab.is_none() || target == self.shown_tab;
-            let old = if showing { self.results.take() } else { target.and_then(|t| self.stash.remove(&t)) };
+            let old = if showing {
+                self.results.take()
+            } else {
+                target.and_then(|t| self.stash.remove(&t))
+            };
             let next = Self::next_view(old, set, self.views_made, app);
             if showing {
                 self.results = Some(next);
@@ -164,9 +171,16 @@ impl Workspace {
         }
         for (id, text) in std::mem::take(&mut app.cell_writes) {
             // The cell's tab may not be showing any more.
-            let applied = self.results.iter_mut().chain(self.stash.values_mut()).any(|r| r.set_from_nvim(&id, &text));
+            let applied = self
+                .results
+                .iter_mut()
+                .chain(self.stash.values_mut())
+                .any(|r| r.set_from_nvim(&id, &text));
             if !applied {
-                app.nvim.echo("squeal: that cell's result is gone; edit not applied", "WarningMsg");
+                app.nvim.echo(
+                    "squeal: that cell's result is gone; edit not applied",
+                    "WarningMsg",
+                );
             }
         }
         self.sync_form(app);
@@ -188,12 +202,20 @@ impl Workspace {
                 Some(r) => {
                     // On a production connection every save gets the dialog.
                     let production = app.is_production(&r.set.conn);
-                    let req = if req == SaveRequest::Plain && production { SaveRequest::Confirm } else { req };
+                    let req = if req == SaveRequest::Plain && production {
+                        SaveRequest::Confirm
+                    } else {
+                        req
+                    };
                     let out = match req {
                         SaveRequest::Plain => r.save(),
                         SaveRequest::Confirm => match r.save_summary() {
                             Ok(summary) => {
-                                let summary = if production { format!("'{}' is production. {summary}", r.set.conn) } else { summary };
+                                let summary = if production {
+                                    format!("'{}' is production. {summary}", r.set.conn)
+                                } else {
+                                    summary
+                                };
                                 app.confirm_save(&summary);
                                 Outcome::Handled
                             }
@@ -216,11 +238,17 @@ impl Workspace {
                 app.nvim.echo("squeal: no results to copy", "WarningMsg");
             }
             if let Some(r) = self.results.as_mut() {
-                let kind = app.settings.connection(&r.set.conn).map_or(DbKind::Sqlite, |c| c.kind.clone());
+                let kind = app
+                    .settings
+                    .connection(&r.set.conn)
+                    .map_or(DbKind::Sqlite, |c| c.kind.clone());
                 match r.export(fmt, kind) {
                     Ok((text, n)) => {
                         let what = format!("{fmt:?}").to_lowercase();
-                        app.nvim.echo(&format!("copied {n} row{} as {what}", if n == 1 { "" } else { "s" }), "Normal");
+                        app.nvim.echo(
+                            &format!("copied {n} row{} as {what}", if n == 1 { "" } else { "s" }),
+                            "Normal",
+                        );
                         self.yanked = Some(text);
                     }
                     Err(e) => app.nvim.echo(&format!("squeal: {e}"), "ErrorMsg"),
@@ -254,7 +282,10 @@ impl Workspace {
 
     /// The panes in their own window, or waiting to be (for the session).
     pub fn detached_panes(&self) -> Vec<Pane> {
-        Pane::ALL.into_iter().filter(|p| self.is_detached(*p) || self.pop_out_when_shown.contains(p)).collect()
+        Pane::ALL
+            .into_iter()
+            .filter(|p| self.is_detached(*p) || self.pop_out_when_shown.contains(p))
+            .collect()
     }
 
     /// Is `p` in its own window?
@@ -267,7 +298,9 @@ impl Workspace {
         match p {
             Pane::Explorer => self.explorer_open,
             Pane::Results => self.results_open && self.results.is_some(),
-            Pane::Inspector => self.results_open && self.results.as_ref().is_some_and(|r| r.inspecting()),
+            Pane::Inspector => {
+                self.results_open && self.results.as_ref().is_some_and(|r| r.inspecting())
+            }
         }
     }
 
@@ -323,7 +356,9 @@ impl Workspace {
 
     /// `p`'s window is `cols` × `rows` cells: size the pane to it.
     pub fn set_detached_size(&mut self, p: Pane, cols: usize, rows: usize) {
-        let Some(size) = self.detached.get_mut(&p) else { return };
+        let Some(size) = self.detached.get_mut(&p) else {
+            return;
+        };
         *size = (cols, rows);
         match p {
             Pane::Explorer => self.explorer.layout(rows),
@@ -351,13 +386,24 @@ impl Workspace {
     }
 
     /// The grid for `set`, replacing `old` (that tab's previous grid).
-    fn next_view(old: Option<ResultsView>, set: std::sync::Arc<crate::panes::results::ResultSet>, seq: u64, app: &App) -> ResultsView {
+    fn next_view(
+        old: Option<ResultsView>,
+        set: std::sync::Arc<crate::panes::results::ResultSet>,
+        seq: u64,
+        app: &App,
+    ) -> ResultsView {
         let mut next = ResultsView::new(set.clone(), seq);
         if let Some(old) = &old {
             next.carry_inspect(old);
             if old.dirty() > 0 && !old.saving {
                 let n = old.dirty();
-                app.nvim.echo(&format!("squeal: discarded {n} unsaved change{}", if n == 1 { "" } else { "s" }), "WarningMsg");
+                app.nvim.echo(
+                    &format!(
+                        "squeal: discarded {n} unsaved change{}",
+                        if n == 1 { "" } else { "s" }
+                    ),
+                    "WarningMsg",
+                );
             }
             // Same query again (e.g. the refresh after saving): stay put.
             if old.set.sql == set.sql && old.set.conn == set.conn {
@@ -391,11 +437,22 @@ impl Workspace {
         // Only once nvim has listed some: a tab's results can come in
         // before the list that has it.
         if !tabs.list.is_empty() {
-            let gone: Vec<i64> = self.stash.keys().copied().filter(|b| !tabs.contains(*b)).collect();
+            let gone: Vec<i64> = self
+                .stash
+                .keys()
+                .copied()
+                .filter(|b| !tabs.contains(*b))
+                .collect();
             for b in gone {
                 let n = self.stash.remove(&b).map_or(0, |v| v.dirty());
                 if n > 0 {
-                    app.nvim.echo(&format!("squeal: discarded {n} unsaved change{} with that tab", if n == 1 { "" } else { "s" }), "WarningMsg");
+                    app.nvim.echo(
+                        &format!(
+                            "squeal: discarded {n} unsaved change{} with that tab",
+                            if n == 1 { "" } else { "s" }
+                        ),
+                        "WarningMsg",
+                    );
                 }
             }
         }
@@ -419,8 +476,14 @@ impl Workspace {
 
     /// The grid is showing the table the explorer just opened: focus it.
     fn focus_opened_table(&mut self) {
-        let Some((conn, t)) = &self.focus_table else { return };
-        if self.results.as_ref().is_some_and(|r| &r.set.conn == conn && r.set.table.as_ref() == Some(t)) {
+        let Some((conn, t)) = &self.focus_table else {
+            return;
+        };
+        if self
+            .results
+            .as_ref()
+            .is_some_and(|r| &r.set.conn == conn && r.set.table.as_ref() == Some(t))
+        {
             self.focus_table = None;
             self.set_focus(Focus::Results);
         }
@@ -459,14 +522,18 @@ impl Workspace {
 
     /// A grid cell is open in an nvim field: keys go to nvim.
     pub fn field_open(&self) -> bool {
-        self.form.as_ref().is_some_and(|f| f.field.is_some()) || self.results.as_ref().is_some_and(|r| r.field_open())
+        self.form.as_ref().is_some_and(|f| f.field.is_some())
+            || self.results.as_ref().is_some_and(|r| r.field_open())
     }
 
     /// The open field's id (the form's, else the grid's).
     pub fn field_id(&self) -> Option<String> {
         match &self.form {
             Some(f) => f.field_id(),
-            None => self.results.as_ref().and_then(|r| r.field_id().map(str::to_string)),
+            None => self
+                .results
+                .as_ref()
+                .and_then(|r| r.field_id().map(str::to_string)),
         }
     }
 
@@ -485,7 +552,11 @@ impl Workspace {
         }
         let rect = self.layout.results?;
         let (y, x, w) = self.results.as_ref()?.field_at()?;
-        Some((rect.col + x, rect.row + y, w.min(rect.cols.saturating_sub(x))))
+        Some((
+            rect.col + x,
+            rect.row + y,
+            w.min(rect.cols.saturating_sub(x)),
+        ))
     }
 
     /// `Some(gained)` when the editor's focus changed since last asked.
@@ -501,24 +572,42 @@ impl Workspace {
     pub fn compute(&mut self, cols: usize, rows: usize) -> Layout {
         // The last session's windows, as their panes show.
         if !self.pop_out_when_shown.is_empty() {
-            let showing: Vec<Pane> = self.pop_out_when_shown.iter().copied().filter(|&p| self.is_shown(p)).collect();
+            let showing: Vec<Pane> = self
+                .pop_out_when_shown
+                .iter()
+                .copied()
+                .filter(|&p| self.is_shown(p))
+                .collect();
             self.pop_out_when_shown.retain(|p| !showing.contains(p));
             for p in showing {
                 self.detached.entry(p).or_insert((0, 0));
             }
         }
         // A pane that was hidden some other way (`q`, ⌘J, `K`) leaves its window.
-        let shown: Vec<Pane> = self.detached.keys().copied().filter(|&p| match p {
-            Pane::Explorer => self.explorer_open,
-            Pane::Results => self.results_open,
-            // Every tab's grid shows it while the window's open.
-            Pane::Inspector => true,
-        }).collect();
+        let shown: Vec<Pane> = self
+            .detached
+            .keys()
+            .copied()
+            .filter(|&p| match p {
+                Pane::Explorer => self.explorer_open,
+                Pane::Results => self.results_open,
+                // Every tab's grid shows it while the window's open.
+                Pane::Inspector => true,
+            })
+            .collect();
         self.detached.retain(|p, _| shown.contains(p));
         let results = self.results_open && self.results.is_some();
         let explorer = self.explorer_open && !self.is_detached(Pane::Explorer);
-        let mut l = self.splits.layout(cols, rows, explorer, results && !self.is_detached(Pane::Results));
-        if results && !self.is_detached(Pane::Inspector) && self.results.as_ref().is_some_and(|r| r.inspecting()) {
+        let mut l = self.splits.layout(
+            cols,
+            rows,
+            explorer,
+            results && !self.is_detached(Pane::Results),
+        );
+        if results
+            && !self.is_detached(Pane::Inspector)
+            && self.results.as_ref().is_some_and(|r| r.inspecting())
+        {
             l = l.with_inspector();
         }
         if self.tabs_visible {
@@ -527,13 +616,21 @@ impl Workspace {
         if let Some(r) = l.tabs {
             // A ● on tabs whose grid has unsaved edits.
             for item in &mut self.tabbar.items {
-                let view = if Some(item.buf) == self.shown_tab { self.results.as_ref() } else { self.stash.get(&item.buf) };
+                let view = if Some(item.buf) == self.shown_tab {
+                    self.results.as_ref()
+                } else {
+                    self.stash.get(&item.buf)
+                };
                 item.grid_edits = view.is_some_and(|v| v.dirty() > 0);
             }
             self.tabbar.place(r.cols);
         }
         let size = |p: Pane| self.detached.get(&p).copied();
-        let (ex_win, res_win, insp_win) = (size(Pane::Explorer), size(Pane::Results), size(Pane::Inspector));
+        let (ex_win, res_win, insp_win) = (
+            size(Pane::Explorer),
+            size(Pane::Results),
+            size(Pane::Inspector),
+        );
         if let Some(v) = self.results.as_mut() {
             let (w, h) = match insp_win {
                 Some(s) => {
@@ -547,13 +644,18 @@ impl Workspace {
         if let Some(rows) = l.explorer.map(|r| r.rows).or(ex_win.map(|s| s.1)) {
             self.explorer.layout(rows);
         }
-        if let (Some((c, r)), Some(v)) = (l.results.map(|r| (r.cols, r.rows)).or(res_win), self.results.as_mut()) {
+        if let (Some((c, r)), Some(v)) = (
+            l.results.map(|r| (r.cols, r.rows)).or(res_win),
+            self.results.as_mut(),
+        ) {
             v.layout(c, r);
         }
         // A hidden pane can't keep focus.
         let explorer_gone = l.explorer.is_none() && ex_win.is_none();
         let results_gone = l.results.is_none() && !(res_win.is_some() && self.results.is_some());
-        if (self.focus == Focus::Explorer && explorer_gone) || (self.focus == Focus::Results && results_gone) {
+        if (self.focus == Focus::Explorer && explorer_gone)
+            || (self.focus == Focus::Results && results_gone)
+        {
             self.focus = Focus::Editor;
         }
         self.layout = l;
@@ -590,7 +692,11 @@ impl Workspace {
             Outcome::Handled => {}
             Outcome::Ignored if key == ":" => {
                 // From the grid, `:w` saves its edits (init.lua's CmdlineLeave).
-                let from = if self.focus == Focus::Results { "results" } else { "" };
+                let from = if self.focus == Focus::Results {
+                    "results"
+                } else {
+                    ""
+                };
                 self.focus = Focus::Editor;
                 return Action::Feed(format!("<Cmd>let g:squeal_cmdline_from = '{from}'<CR>:"));
             }
@@ -608,8 +714,16 @@ impl Workspace {
             Outcome::Paste => return Action::Paste,
             Outcome::Notify(msg) => app.nvim.echo(&format!("squeal: {msg}"), "WarningMsg"),
             Outcome::EditInNvim { id, text, filetype } => {
-                let title = self.results.as_ref().map(|r| r.cursor_label()).unwrap_or_default();
-                let title = if id.is_empty() { format!("{title} (read-only)") } else { title };
+                let title = self
+                    .results
+                    .as_ref()
+                    .map(|r| r.cursor_label())
+                    .unwrap_or_default();
+                let title = if id.is_empty() {
+                    format!("{title} (read-only)")
+                } else {
+                    title
+                };
                 app.edit_cell_in_nvim(&id, &text, &filetype, &title);
                 self.set_focus(Focus::Editor);
             }
@@ -618,7 +732,12 @@ impl Workspace {
                     self.open_launcher(app);
                 }
             }
-            Outcome::OpenField { id, text, width, start } => app.open_field(&id, &text, width, start),
+            Outcome::OpenField {
+                id,
+                text,
+                width,
+                start,
+            } => app.open_field(&id, &text, width, start),
             Outcome::Save { table, edits } => {
                 if let Some(set) = self.results.as_ref().map(|r| r.set.clone()) {
                     app.apply(&set, self.shown_tab, table, edits);
@@ -703,8 +822,14 @@ impl Workspace {
     /// a grid column if a header edge was grabbed, else extend a row
     /// selection started in the grid. True if anything changed.
     pub fn drag(&mut self, col: usize, row: usize) -> bool {
-        let rect = if self.is_detached(Pane::Results) { Some(Rect::default()) } else { self.layout.results };
-        let (Some(r), Some(rect)) = (self.results.as_mut(), rect) else { return false };
+        let rect = if self.is_detached(Pane::Results) {
+            Some(Rect::default())
+        } else {
+            self.layout.results
+        };
+        let (Some(r), Some(rect)) = (self.results.as_mut(), rect) else {
+            return false;
+        };
         r.drag_to(col.saturating_sub(rect.col)) || r.drag_rows_to(row as isize - rect.row as isize)
     }
 
@@ -768,7 +893,9 @@ impl Workspace {
     pub fn toggle_pane(&mut self, pane: Focus, app: &App) {
         match pane {
             Focus::Explorer => self.explorer_open = !self.explorer_open,
-            Focus::Results if self.results.is_none() => app.nvim.echo("squeal: no results yet", "WarningMsg"),
+            Focus::Results if self.results.is_none() => {
+                app.nvim.echo("squeal: no results yet", "WarningMsg")
+            }
             Focus::Results => self.results_open = !self.results_open,
             Focus::Editor => {}
         }
@@ -777,11 +904,20 @@ impl Workspace {
     /// A connection's badge from config.lua, in theme colors.
     pub fn badge(&self, conn: &str, t: &Theme) -> Option<Badge> {
         let (label, color) = self.badges.get(conn)?;
-        Some(Badge { label: label.clone(), color: t.badge_color(color.as_deref()) })
+        Some(Badge {
+            label: label.clone(),
+            color: t.badge_color(color.as_deref()),
+        })
     }
 
     /// Canvas elements for the explorer and results panes.
-    pub fn elements(&self, font: &ResolvedFont, m: CellMetrics, pad: f32, t: Theme) -> Vec<AnyElement> {
+    pub fn elements(
+        &self,
+        font: &ResolvedFont,
+        m: CellMetrics,
+        pad: f32,
+        t: Theme,
+    ) -> Vec<AnyElement> {
         let place = |r: Rect| {
             div()
                 .absolute()
@@ -801,7 +937,11 @@ impl Workspace {
                         canvas(
                             |_, _, _| (),
                             move |b, (), window, cx| {
-                                let p = Painter { font: &font, m, origin: b.origin };
+                                let p = Painter {
+                                    font: &font,
+                                    m,
+                                    origin: b.origin,
+                                };
                                 bar.paint(&p, window, cx, r.cols, &t);
                             },
                         )
@@ -811,7 +951,11 @@ impl Workspace {
             );
         }
         if let Some(r) = self.layout.explorer {
-            let (view, font, focused) = (self.explorer.clone(), font.clone(), self.focus == Focus::Explorer);
+            let (view, font, focused) = (
+                self.explorer.clone(),
+                font.clone(),
+                self.focus == Focus::Explorer,
+            );
             let badge = badge(view.conn.as_deref());
             let total_h = m.cell_h * r.rows as f32 + px(2.0 * pad);
             out.push(
@@ -820,11 +964,27 @@ impl Workspace {
                         canvas(
                             |_, _, _| (),
                             move |b, (), window, cx| {
-                                let p = Painter { font: &font, m, origin: b.origin };
-                                view.paint(&p, window, cx, r.cols, r.rows, focused, &t, badge.as_ref());
+                                let p = Painter {
+                                    font: &font,
+                                    m,
+                                    origin: b.origin,
+                                };
+                                view.paint(
+                                    &p,
+                                    window,
+                                    cx,
+                                    r.cols,
+                                    r.rows,
+                                    focused,
+                                    &t,
+                                    badge.as_ref(),
+                                );
                                 // Separator down the middle of the gap column, edge to edge.
                                 let x = b.origin.x + m.cell_w * (r.cols as f32 + 0.5);
-                                let rule = Bounds::new(point(x, b.origin.y - px(pad)), size(px(1.0), total_h));
+                                let rule = Bounds::new(
+                                    point(x, b.origin.y - px(pad)),
+                                    size(px(1.0), total_h),
+                                );
                                 window.paint_quad(fill(rule, hsla(t.separator)));
                             },
                         )
@@ -836,11 +996,22 @@ impl Workspace {
         // Invisible handles over the borders, just for the resize cursor; the
         // view does the dragging (`border_at`).
         if let Some(r) = self.layout.explorer {
-            let gap = Rect { col: r.cols, row: 0, cols: 1, rows: r.rows };
-            out.push(place(gap).cursor(CursorStyle::ResizeLeftRight).into_any_element());
+            let gap = Rect {
+                col: r.cols,
+                row: 0,
+                cols: 1,
+                rows: r.rows,
+            };
+            out.push(
+                place(gap)
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .into_any_element(),
+            );
         }
         if let Some(r) = self.layout.results {
-            let line = place(r).top(px(pad) + m.cell_h * (r.row as f32 - 0.35)).h(m.cell_h * 0.7);
+            let line = place(r)
+                .top(px(pad) + m.cell_h * (r.row as f32 - 0.35))
+                .h(m.cell_h * 0.7);
             out.push(line.cursor(CursorStyle::ResizeUpDown).into_any_element());
         }
         if let (Some(r), Some(v)) = (self.layout.inspector, self.results.as_ref()) {
@@ -853,11 +1024,27 @@ impl Workspace {
                         canvas(
                             |_, _, _| (),
                             move |b, (), window, cx| {
-                                let p = Painter { font: &font, m, origin: b.origin };
-                                view.paint_inspector(&p, window, cx, r.cols, r.rows, focused, &t, badge.as_ref());
+                                let p = Painter {
+                                    font: &font,
+                                    m,
+                                    origin: b.origin,
+                                };
+                                view.paint_inspector(
+                                    &p,
+                                    window,
+                                    cx,
+                                    r.cols,
+                                    r.rows,
+                                    focused,
+                                    &t,
+                                    badge.as_ref(),
+                                );
                                 // Separator down the middle of the gap column, edge to edge.
                                 let x = b.origin.x - m.cell_w * 0.5;
-                                let rule = Bounds::new(point(x, b.origin.y - px(pad)), size(px(1.0), total_h));
+                                let rule = Bounds::new(
+                                    point(x, b.origin.y - px(pad)),
+                                    size(px(1.0), total_h),
+                                );
                                 window.paint_quad(fill(rule, hsla(t.separator)));
                             },
                         )
@@ -875,8 +1062,21 @@ impl Workspace {
                         canvas(
                             |_, _, _| (),
                             move |b, (), window, cx| {
-                                let p = Painter { font: &font, m, origin: b.origin };
-                                view.paint(&p, window, cx, r.cols, r.rows, focused, &t, badge.as_ref());
+                                let p = Painter {
+                                    font: &font,
+                                    m,
+                                    origin: b.origin,
+                                };
+                                view.paint(
+                                    &p,
+                                    window,
+                                    cx,
+                                    r.cols,
+                                    r.rows,
+                                    focused,
+                                    &t,
+                                    badge.as_ref(),
+                                );
                             },
                         )
                         .size_full(),

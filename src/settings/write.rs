@@ -26,7 +26,14 @@ pub fn lua_str(s: &str) -> String {
 }
 
 fn entry(c: &Connection) -> String {
-    let mut parts = vec![format!("type = {}", lua_str(if c.kind == DbKind::Sqlite { "sqlite" } else { "postgres" }))];
+    let mut parts = vec![format!(
+        "type = {}",
+        lua_str(if c.kind == DbKind::Sqlite {
+            "sqlite"
+        } else {
+            "postgres"
+        })
+    )];
     // A field is either a value or a `squeal.op(...)` / `squeal.keychain(...)` reference.
     let mut field = |key: &str, v: &Option<String>| {
         if let Some(v) = v {
@@ -65,7 +72,7 @@ fn entry(c: &Connection) -> String {
     if c.production {
         parts.push("production = true".into());
     }
-    format!("[{}] = {{ {} }},\n", lua_str(&c.name), parts.join(", "))
+    format!("[{}] = {{ {} }},\n", lua_str(c.leaf()), parts.join(", "))
 }
 
 /// A folder and a connection with the same name in the same place would be
@@ -73,11 +80,16 @@ fn entry(c: &Connection) -> String {
 pub fn folder_clash(conns: &[Connection]) -> Option<String> {
     conns.iter().find_map(|c| {
         let mut at = c.folder.clone();
-        at.push(c.name.clone());
+        at.push(c.leaf().to_string());
         conns
             .iter()
             .any(|o| o.folder.len() > c.folder.len() && o.folder.starts_with(&at))
-            .then(|| format!("'{}' would be both a connection and a folder in the same place", c.name))
+            .then(|| {
+                format!(
+                    "'{}' would be both a connection and a folder in the same place",
+                    c.leaf()
+                )
+            })
     })
 }
 
@@ -88,8 +100,11 @@ fn level(conns: &[&Connection], at: &[String], out: &mut String) {
         out.push_str(&indent);
         out.push_str(&entry(c));
     }
-    let mut subs: Vec<&String> =
-        conns.iter().filter(|c| c.folder.len() > at.len() && c.folder.starts_with(at)).map(|c| &c.folder[at.len()]).collect();
+    let mut subs: Vec<&String> = conns
+        .iter()
+        .filter(|c| c.folder.len() > at.len() && c.folder.starts_with(at))
+        .map(|c| &c.folder[at.len()])
+        .collect();
     subs.sort();
     subs.dedup();
     for s in subs {
@@ -124,10 +139,20 @@ mod tests {
             url: Some("postgres://deploy@db:5433/app".into()),
             label: Some("STAGING".into()),
             color: Some("warn".into()),
-            secrets: vec![SecretRef { field: "password", reference: "op://Eng/db/password".into(), account: None }],
+            secrets: vec![SecretRef {
+                field: "password",
+                reference: "op://Eng/db/password".into(),
+                account: None,
+            }],
             ..crate::db::driver_tests::conn("w", DbKind::Sqlite)
         };
-        let pg = Connection { kind: DbKind::Postgres, path: None, name: "it's pg".into(), production: true, ..pg };
+        let pg = Connection {
+            kind: DbKind::Postgres,
+            path: None,
+            name: "it's pg".into(),
+            production: true,
+            ..pg
+        };
         let text = connections_lua(&[pg]);
         assert!(text.contains(
             "  ['it\\'s pg'] = { type = 'postgres', url = 'postgres://deploy@db:5433/app', password = squeal.op('op://Eng/db/password'), label = 'STAGING', color = 'warn', production = true },"
@@ -135,7 +160,11 @@ mod tests {
         // Keychain references write as squeal.keychain(...).
         let kc = Connection {
             source: Source::Squeal,
-            secrets: vec![SecretRef { field: "password", reference: "keychain:squeal: kc".into(), account: None }],
+            secrets: vec![SecretRef {
+                field: "password",
+                reference: "keychain:squeal: kc".into(),
+                account: None,
+            }],
             kind: DbKind::Postgres,
             path: None,
             url: Some("postgres://h/d".into()),
@@ -148,11 +177,15 @@ mod tests {
 
     #[test]
     fn writes_folders_nested() {
-        let c = |name: &str, folder: &[&str]| Connection {
-            source: Source::Squeal,
-            path: Some(format!("/{name}.db")),
-            folder: folder.iter().map(|s| s.to_string()).collect(),
-            ..crate::db::driver_tests::conn(name, DbKind::Sqlite)
+        let c = |name: &str, folder: &[&str]| {
+            let folder: Vec<String> = folder.iter().map(|s| s.to_string()).collect();
+            Connection {
+                source: Source::Squeal,
+                path: Some(format!("/{name}.db")),
+                name: crate::settings::qualified(&folder, name),
+                folder,
+                ..crate::db::driver_tests::conn(name, DbKind::Sqlite)
+            }
         };
         let text = connections_lua(&[c("b", &["work", "prod"]), c("top", &[]), c("a", &["work"])]);
         let body = text.split_once("return {\n").unwrap().1;
@@ -166,7 +199,10 @@ mod tests {
                  },\n  \
                },\n}\n"
         );
-        assert_eq!(folder_clash(&[c("work", &[]), c("a", &["work"])]).as_deref(), Some("'work' would be both a connection and a folder in the same place"));
+        assert_eq!(
+            folder_clash(&[c("work", &[]), c("a", &["work"])]).as_deref(),
+            Some("'work' would be both a connection and a folder in the same place")
+        );
         assert_eq!(folder_clash(&[c("work", &["x"]), c("a", &["work"])]), None);
     }
 
@@ -174,7 +210,11 @@ mod tests {
     fn round_trips_through_the_parser() {
         // What's written must parse back to the same connection (as nvim would
         // send it: squeal.op() becomes a marker table, see secrets::marker).
-        let c = Connection { source: Source::Squeal, path: Some("/tmp/it's.db".into()), ..crate::db::driver_tests::conn("rt", DbKind::Sqlite) };
+        let c = Connection {
+            source: Source::Squeal,
+            path: Some("/tmp/it's.db".into()),
+            ..crate::db::driver_tests::conn("rt", DbKind::Sqlite)
+        };
         let text = connections_lua(std::slice::from_ref(&c));
         assert!(text.contains(&format!("path = {}", lua_str(c.path.as_deref().unwrap()))));
         let v = rmpv::Value::Map(vec![
@@ -185,7 +225,15 @@ mod tests {
         assert_eq!(back.path, c.path);
 
         let proxy = crate::settings::Proxy::parse("socks5://me:pw@localhost:1055").unwrap();
-        let c = Connection { url: Some("postgres://u@db/app".into()), proxy: Some(proxy), ..crate::db::driver_tests::conn("pg", DbKind::Postgres) };
-        assert!(entry(&c).contains("proxy = 'socks5://me:pw@localhost:1055'"), "{}", entry(&c));
+        let c = Connection {
+            url: Some("postgres://u@db/app".into()),
+            proxy: Some(proxy),
+            ..crate::db::driver_tests::conn("pg", DbKind::Postgres)
+        };
+        assert!(
+            entry(&c).contains("proxy = 'socks5://me:pw@localhost:1055'"),
+            "{}",
+            entry(&c)
+        );
     }
 }

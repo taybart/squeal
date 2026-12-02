@@ -4,14 +4,33 @@ use super::*;
 fn layout_splits_and_hides() {
     let mut ws = Workspace::new();
     let l = ws.compute(120, 40);
-    assert_eq!(l.explorer, Some(Rect { col: 0, row: 0, cols: 24, rows: 40 }));
-    assert_eq!(l.editor, Rect { col: 25, row: 0, cols: 95, rows: 40 });
+    assert_eq!(
+        l.explorer,
+        Some(Rect {
+            col: 0,
+            row: 0,
+            cols: 24,
+            rows: 40
+        })
+    );
+    assert_eq!(
+        l.editor,
+        Rect {
+            col: 25,
+            row: 0,
+            cols: 95,
+            rows: 40
+        }
+    );
     assert_eq!(l.results, None); // nothing to show yet
 
     // Narrow windows drop the explorer; focus falls back to the editor.
     ws.focus = Focus::Explorer;
     let l = ws.compute(50, 40);
-    assert_eq!((l.explorer, l.editor.cols, ws.focus), (None, 50, Focus::Editor));
+    assert_eq!(
+        (l.explorer, l.editor.cols, ws.focus),
+        (None, 50, Focus::Editor)
+    );
 }
 
 #[test]
@@ -40,11 +59,21 @@ fn inspector_column_follows_the_results() {
     use crate::panes::results::ResultSet;
     let mut ws = Workspace::new();
     let result = QueryResult {
-        columns: vec![ColumnMeta { name: "a".into(), type_name: "int".into() }],
+        columns: vec![ColumnMeta {
+            name: "a".into(),
+            type_name: "int".into(),
+        }],
         rows: vec![vec![Cell::Int(1)]],
         ..Default::default()
     };
-    let set = ResultSet { conn: "c".into(), sql: "select".into(), result, edit: Err("x".into()), table: None, tab: None };
+    let set = ResultSet {
+        conn: "c".into(),
+        sql: "select".into(),
+        result,
+        edit: Err("x".into()),
+        table: None,
+        tab: None,
+    };
     ws.results = Some(ResultsView::new(std::sync::Arc::new(set), 1));
     ws.results_open = true;
     assert_eq!(ws.compute(160, 40).inspector, None);

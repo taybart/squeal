@@ -49,7 +49,11 @@ enum Row<'a> {
 impl<'a> Row<'a> {
     fn table(&self) -> &'a TableRef {
         match *self {
-            Row::Table(t) | Row::Loading(t) | Row::Failed(t, _) | Row::Column(t, _) | Row::Index(t, _) => t,
+            Row::Table(t)
+            | Row::Loading(t)
+            | Row::Failed(t, _)
+            | Row::Column(t, _)
+            | Row::Index(t, _) => t,
         }
     }
 }
@@ -63,10 +67,17 @@ impl ExplorerView {
         let mut current = self.selected().cloned();
         if conn != self.conn {
             if let Some(old) = self.conn.clone() {
-                let s = Saved { expanded: std::mem::take(&mut self.expanded), cursor: current, filter: std::mem::take(&mut self.filter) };
+                let s = Saved {
+                    expanded: std::mem::take(&mut self.expanded),
+                    cursor: current,
+                    filter: std::mem::take(&mut self.filter),
+                };
                 self.saved.insert(old, s);
             }
-            let s = conn.as_ref().and_then(|c| self.saved.remove(c)).unwrap_or_default();
+            let s = conn
+                .as_ref()
+                .and_then(|c| self.saved.remove(c))
+                .unwrap_or_default();
             (self.expanded, current, self.filter) = (s.expanded, s.cursor, s.filter);
             self.filtering = false;
             self.top = 0;
@@ -76,7 +87,11 @@ impl ExplorerView {
         self.info.clear();
         self.expanded.retain(|t| self.tables.contains(t));
         self.cursor = current
-            .and_then(|t| self.visible().iter().position(|r| matches!(r, Row::Table(x) if **x == t)))
+            .and_then(|t| {
+                self.visible()
+                    .iter()
+                    .position(|r| matches!(r, Row::Table(x) if **x == t))
+            })
             .unwrap_or(0);
         self.clamp();
         self.expanded.iter().cloned().collect()
@@ -93,7 +108,11 @@ impl ExplorerView {
     fn visible(&self) -> Vec<Row<'_>> {
         let f = self.filter.to_lowercase();
         let mut out = Vec::new();
-        for t in self.tables.iter().filter(|t| f.is_empty() || t.label().to_lowercase().contains(&f)) {
+        for t in self
+            .tables
+            .iter()
+            .filter(|t| f.is_empty() || t.label().to_lowercase().contains(&f))
+        {
             out.push(Row::Table(t));
             if !self.expanded.contains(t) {
                 continue;
@@ -104,7 +123,12 @@ impl ExplorerView {
                 Some(Ok(info)) => {
                     out.extend(info.columns.iter().map(|c| Row::Column(t, c)));
                     // The primary key shows on its columns.
-                    out.extend(info.indexes.iter().filter(|i| !i.primary).map(|i| Row::Index(t, i)));
+                    out.extend(
+                        info.indexes
+                            .iter()
+                            .filter(|i| !i.primary)
+                            .map(|i| Row::Index(t, i)),
+                    );
                 }
             }
         }
@@ -152,14 +176,20 @@ impl ExplorerView {
 
     /// Move to the row of table `t`.
     fn go_to_table(&mut self, t: &TableRef) {
-        if let Some(i) = self.visible().iter().position(|r| matches!(r, Row::Table(x) if *x == t)) {
+        if let Some(i) = self
+            .visible()
+            .iter()
+            .position(|r| matches!(r, Row::Table(x) if *x == t))
+        {
             self.go(i as isize);
         }
     }
 
     /// Expand the selected table; asks for its columns the first time.
     fn expand(&mut self) -> Outcome {
-        let Some(t) = self.selected().cloned() else { return Outcome::Handled };
+        let Some(t) = self.selected().cloned() else {
+            return Outcome::Handled;
+        };
         if !self.on_table_row() || !self.expanded.insert(t.clone()) {
             return Outcome::Handled;
         }
@@ -172,7 +202,9 @@ impl ExplorerView {
 
     /// Collapse the selected table, or from a child, its parent.
     fn collapse(&mut self) {
-        let Some(t) = self.selected().cloned() else { return };
+        let Some(t) = self.selected().cloned() else {
+            return;
+        };
         if self.on_table_row() {
             self.expanded.remove(&t);
         }
@@ -243,15 +275,28 @@ impl ExplorerView {
             (_, "<Esc>") => self.filter.clear(),
             (_, "l" | "<Right>") => return self.expand(),
             // On a collapsed table (or with nothing to collapse): the launcher.
-            (_, "h" | "<Left>") if self.on_table_row() && !self.selected().is_some_and(|t| self.expanded.contains(t)) => {
+            (_, "h" | "<Left>")
+                if self.on_table_row()
+                    && !self.selected().is_some_and(|t| self.expanded.contains(t)) =>
+            {
                 return Outcome::ShowConnections
             }
             (_, "h" | "<Left>") if self.visible().is_empty() => return Outcome::ShowConnections,
             (_, "h" | "<Left>") => self.collapse(),
             (_, "-") => return Outcome::ShowConnections,
             (_, "<Tab>") => return self.toggle(),
-            (_, "<CR>" | "o") => return self.selected().cloned().map_or(Outcome::Handled, Outcome::Select),
-            (_, "K" | "d") => return self.selected().cloned().map_or(Outcome::Handled, Outcome::Describe),
+            (_, "<CR>" | "o") => {
+                return self
+                    .selected()
+                    .cloned()
+                    .map_or(Outcome::Handled, Outcome::Select)
+            }
+            (_, "K" | "d") => {
+                return self
+                    .selected()
+                    .cloned()
+                    .map_or(Outcome::Handled, Outcome::Describe)
+            }
             (_, "q") => return Outcome::Close,
             _ => return Outcome::Ignored,
         }
@@ -269,13 +314,21 @@ impl ExplorerView {
         if col <= 1 && self.on_table_row() {
             return Some(self.toggle());
         }
-        again.then(|| self.selected().cloned().map_or(Outcome::Handled, Outcome::Select))
+        again.then(|| {
+            self.selected()
+                .cloned()
+                .map_or(Outcome::Handled, Outcome::Select)
+        })
     }
 
     pub fn scroll(&mut self, lines: isize) {
         let n = self.visible().len();
-        self.top = (self.top as isize + lines).clamp(0, n.saturating_sub(self.body_rows) as isize) as usize;
-        self.cursor = self.cursor.clamp(self.top, (self.top + self.body_rows).saturating_sub(1)).min(n.saturating_sub(1));
+        self.top = (self.top as isize + lines).clamp(0, n.saturating_sub(self.body_rows) as isize)
+            as usize;
+        self.cursor = self
+            .cursor
+            .clamp(self.top, (self.top + self.body_rows).saturating_sub(1))
+            .min(n.saturating_sub(1));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -295,11 +348,21 @@ impl ExplorerView {
         // Column names line up per table.
         let name_w = |tbl: &TableRef| -> usize {
             match self.info.get(tbl) {
-                Some(Ok(i)) => i.columns.iter().map(|c| c.name.chars().count()).max().unwrap_or(0),
+                Some(Ok(i)) => i
+                    .columns
+                    .iter()
+                    .map(|c| c.name.chars().count())
+                    .max()
+                    .unwrap_or(0),
                 _ => 0,
             }
         };
-        for (i, row) in vis.iter().skip(self.top).take(self.body_rows.min(status_row)).enumerate() {
+        for (i, row) in vis
+            .iter()
+            .skip(self.top)
+            .take(self.body_rows.min(status_row))
+            .enumerate()
+        {
             let on = self.top + i == self.cursor;
             if on {
                 p.fill(window, i, 0, cols, t.cursor_line);
@@ -307,7 +370,11 @@ impl ExplorerView {
             let room = |x: usize| cols.saturating_sub(x + 1);
             match *row {
                 Row::Table(tbl) => {
-                    let arrow = if self.expanded.contains(tbl) { "▾" } else { "▸" };
+                    let arrow = if self.expanded.contains(tbl) {
+                        "▾"
+                    } else {
+                        "▸"
+                    };
                     p.text(window, cx, i, 1, arrow, TextStyle::fg(t.dim));
                     let mut x = 3;
                     let label = tbl.label();
@@ -317,12 +384,34 @@ impl ExplorerView {
                         x += s.chars().count();
                     }
                     let name = clip(&tbl.name, room(x));
-                    p.text(window, cx, i, x, &name, TextStyle { fg: t.fg, bold: on && focused, ..Default::default() });
+                    p.text(
+                        window,
+                        cx,
+                        i,
+                        x,
+                        &name,
+                        TextStyle {
+                            fg: t.fg,
+                            bold: on && focused,
+                            ..Default::default()
+                        },
+                    );
                 }
-                Row::Loading(_) => {
-                    p.text(window, cx, i, 5, "loading…", TextStyle { fg: t.dim, italic: true, ..Default::default() })
+                Row::Loading(_) => p.text(
+                    window,
+                    cx,
+                    i,
+                    5,
+                    "loading…",
+                    TextStyle {
+                        fg: t.dim,
+                        italic: true,
+                        ..Default::default()
+                    },
+                ),
+                Row::Failed(_, e) => {
+                    p.text(window, cx, i, 5, &clip(e, room(5)), TextStyle::fg(t.error))
                 }
-                Row::Failed(_, e) => p.text(window, cx, i, 5, &clip(e, room(5)), TextStyle::fg(t.error)),
                 Row::Column(tbl, c) => {
                     let w = name_w(tbl).min(room(5) / 2).max(1);
                     let name = clip(&c.name, w);
@@ -332,12 +421,34 @@ impl ExplorerView {
                     p.text(window, cx, i, x, &ty, TextStyle::fg(t.dim));
                     x += ty.chars().count() + 1;
                     if c.pk.is_some() && room(x) >= 2 {
-                        p.text(window, cx, i, x, "PK", TextStyle { fg: t.title, bold: true, ..Default::default() });
+                        p.text(
+                            window,
+                            cx,
+                            i,
+                            x,
+                            "PK",
+                            TextStyle {
+                                fg: t.title,
+                                bold: true,
+                                ..Default::default()
+                            },
+                        );
                     }
                 }
                 Row::Index(_, idx) => {
                     let name = clip(&idx.name, room(5));
-                    p.text(window, cx, i, 5, &name, TextStyle { fg: t.directory, italic: true, ..Default::default() });
+                    p.text(
+                        window,
+                        cx,
+                        i,
+                        5,
+                        &name,
+                        TextStyle {
+                            fg: t.directory,
+                            italic: true,
+                            ..Default::default()
+                        },
+                    );
                     let mut x = 5 + name.chars().count() + 1;
                     let cols_s = clip(&format!("({})", idx.columns.join(", ")), room(x));
                     p.text(window, cx, i, x, &cols_s, TextStyle::fg(t.dim));
@@ -354,7 +465,18 @@ impl ExplorerView {
                 (Some(_), true) => "no tables",
                 (Some(_), false) => "no match",
             };
-            p.text(window, cx, 0, 1, msg, TextStyle { fg: t.dim, italic: true, ..Default::default() });
+            p.text(
+                window,
+                cx,
+                0,
+                1,
+                msg,
+                TextStyle {
+                    fg: t.dim,
+                    italic: true,
+                    ..Default::default()
+                },
+            );
         }
         let left = if self.filtering || !self.filter.is_empty() {
             format!("/{}", self.filter)
@@ -364,12 +486,18 @@ impl ExplorerView {
         let right = match self.selected() {
             Some(sel) => {
                 let n = vis.iter().filter(|r| matches!(r, Row::Table(_))).count();
-                let at = vis.iter().filter(|r| matches!(r, Row::Table(_))).position(|r| r.table() == sel).unwrap_or(0);
+                let at = vis
+                    .iter()
+                    .filter(|r| matches!(r, Row::Table(_)))
+                    .position(|r| r.table() == sel)
+                    .unwrap_or(0);
                 format!("{}/{n}", at + 1)
             }
             None => String::new(),
         };
-        p.status(window, cx, status_row, cols, "", badge, &left, &right, focused, t);
+        p.status(
+            window, cx, status_row, cols, "", badge, &left, &right, focused, t,
+        );
     }
 }
 

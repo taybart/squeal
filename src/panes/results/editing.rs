@@ -20,7 +20,10 @@ impl ResultsView {
         if self.saving {
             return Err(Outcome::Notify("saving…".into()));
         }
-        self.set.edit.as_ref().map_err(|why| Outcome::Notify(format!("read-only: {why}")))
+        self.set
+            .edit
+            .as_ref()
+            .map_err(|why| Outcome::Notify(format!("read-only: {why}")))
     }
 
     /// Run a change if the result is editable.
@@ -34,7 +37,13 @@ impl ResultsView {
 
     /// The original value a typed value should look like.
     pub(super) fn like(&self, row: usize, col: usize) -> Cell {
-        self.set.result.rows.get(row).and_then(|r| r.get(col)).cloned().unwrap_or(Cell::Null)
+        self.set
+            .result
+            .rows
+            .get(row)
+            .and_then(|r| r.get(col))
+            .cloned()
+            .unwrap_or(Cell::Null)
     }
 
     pub(super) fn set_current(&mut self, v: Cell) -> Outcome {
@@ -51,19 +60,35 @@ impl ResultsView {
         }
         let text = match self.value(self.cursor.0, self.cursor.1) {
             _ if empty => String::new(),
-            Some(Cell::Bytes(_)) => return Outcome::Notify("binary values can't be edited inline".into()),
-            Some(Cell::Unsupported(t)) => return Outcome::Notify(format!("can't edit {t} values yet")),
+            Some(Cell::Bytes(_)) => {
+                return Outcome::Notify("binary values can't be edited inline".into())
+            }
+            Some(Cell::Unsupported(t)) => {
+                return Outcome::Notify(format!("can't edit {t} values yet"))
+            }
             Some(Cell::Null) | None => String::new(),
             Some(c) if c.display().contains('\n') => return self.edit_in_nvim(),
             Some(c) => c.display(),
         };
         let (row, col) = self.cursor;
         let x = self.cell_x(col).unwrap_or(self.gutter());
-        let avail = (self.gutter() + self.body_cols).saturating_sub(x + 1).max(1);
+        let avail = (self.gutter() + self.body_cols)
+            .saturating_sub(x + 1)
+            .max(1);
         let width = (text.chars().count() + 2).max(self.widths[col]).min(avail);
         let id = format!("{}:{row}:{col}", self.seq);
-        self.field = Some(OpenField { id: id.clone(), row, col, width });
-        Outcome::OpenField { id, text, width, start: if at_end || empty { "a" } else { "i" } }
+        self.field = Some(OpenField {
+            id: id.clone(),
+            row,
+            col,
+            width,
+        });
+        Outcome::OpenField {
+            id,
+            text,
+            width,
+            start: if at_end || empty { "a" } else { "i" },
+        }
     }
 
     /// A field closed in nvim. `text` is None when it was cancelled;
@@ -112,7 +137,12 @@ impl ResultsView {
 
     /// Column name and 1-based row of the cursor, for titles.
     pub fn cursor_label(&self) -> String {
-        let col = self.set.result.columns.get(self.cursor.1).map_or("", |c| c.name.as_str());
+        let col = self
+            .set
+            .result
+            .columns
+            .get(self.cursor.1)
+            .map_or("", |c| c.name.as_str());
         if self.changes.is_new(self.cursor.0) {
             format!("{col} · new row")
         } else {
@@ -131,26 +161,46 @@ impl ResultsView {
     pub(super) fn edit_in_nvim(&mut self) -> Outcome {
         let Ok(info) = self.editable() else {
             // Read-only results can still be viewed in nvim.
-            let text = self.value(self.cursor.0, self.cursor.1).map(display).unwrap_or_default();
-            return Outcome::EditInNvim { id: String::new(), text, filetype: String::new() };
+            let text = self
+                .value(self.cursor.0, self.cursor.1)
+                .map(display)
+                .unwrap_or_default();
+            return Outcome::EditInNvim {
+                id: String::new(),
+                text,
+                filetype: String::new(),
+            };
         };
         let (row, col) = self.cursor;
         let ty = info.types[col].to_lowercase();
         let text = match self.value(row, col) {
             Some(Cell::Null) | None => String::new(),
             Some(Cell::Bytes(_)) => return Outcome::Notify("binary values can't be edited".into()),
-            Some(Cell::Unsupported(t)) => return Outcome::Notify(format!("can't edit {t} values yet")),
+            Some(Cell::Unsupported(t)) => {
+                return Outcome::Notify(format!("can't edit {t} values yet"))
+            }
             Some(c) => c.display(),
         };
         let looks_json = matches!(text.trim_start().chars().next(), Some('{' | '['));
-        let filetype = if ty.contains("json") || looks_json { "json" } else { "" }.to_string();
-        Outcome::EditInNvim { id: format!("{}:{row}:{col}", self.seq), text, filetype }
+        let filetype = if ty.contains("json") || looks_json {
+            "json"
+        } else {
+            ""
+        }
+        .to_string();
+        Outcome::EditInNvim {
+            id: format!("{}:{row}:{col}", self.seq),
+            text,
+            filetype,
+        }
     }
 
     /// A buffer written in nvim (`:w`) for the cell `id` names.
     pub fn set_from_nvim(&mut self, id: &str, text: &str) -> bool {
         let mut parts = id.split(':').map(|p| p.parse::<usize>().ok());
-        let (Some(Some(seq)), Some(Some(row)), Some(Some(col))) = (parts.next(), parts.next(), parts.next()) else {
+        let (Some(Some(seq)), Some(Some(row)), Some(Some(col))) =
+            (parts.next(), parts.next(), parts.next())
+        else {
             return false;
         };
         if seq as u64 != self.seq || row >= self.rows() || col >= self.cols() {
@@ -175,13 +225,19 @@ impl ResultsView {
         if edits.is_empty() {
             return Outcome::Notify("no changes".into());
         }
-        let deletes = edits.iter().filter(|e| matches!(e, Edit::Delete { .. })).count();
+        let deletes = edits
+            .iter()
+            .filter(|e| matches!(e, Edit::Delete { .. }))
+            .count();
         if deletes > 0 && !confirmed {
             self.confirm_delete = Some(deletes);
             return Outcome::Focus(Focus::Results);
         }
         self.saving = true;
-        Outcome::Save { table: info.table, edits }
+        Outcome::Save {
+            table: info.table,
+            edits,
+        }
     }
 
     /// What saving would do, for `:w`'s confirm dialog ("Save 3 changes to
@@ -203,7 +259,12 @@ impl ResultsView {
         .map(|(n, what)| format!("{n} {what}{}", if n == 1 { "" } else { "s" }))
         .collect();
         let n = edits.len();
-        Ok(format!("Save {n} change{} to {}?\n{}", if n == 1 { "" } else { "s" }, info.table.label(), parts.join(", ")))
+        Ok(format!(
+            "Save {n} change{} to {}?\n{}",
+            if n == 1 { "" } else { "s" },
+            info.table.label(),
+            parts.join(", ")
+        ))
     }
 
     /// Save after `:w`'s dialog said yes (it already covered deletes).

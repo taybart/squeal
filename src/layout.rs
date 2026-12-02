@@ -16,7 +16,8 @@ pub struct Rect {
 
 impl Rect {
     pub fn contains(&self, col: usize, row: usize) -> bool {
-        (self.col..self.col + self.cols).contains(&col) && (self.row..self.row + self.rows).contains(&row)
+        (self.col..self.col + self.cols).contains(&col)
+            && (self.row..self.row + self.rows).contains(&row)
     }
 }
 
@@ -64,23 +65,42 @@ impl Splits {
     pub fn layout(&self, cols: usize, rows: usize, explorer: bool, results: bool) -> Layout {
         let ex = if explorer && cols >= MIN_COLS {
             let auto = (cols / 5).clamp(18, 32);
-            self.explorer_cols.unwrap_or(auto).clamp(MIN_PANE_COLS, cols - MIN_PANE_COLS - 1)
+            self.explorer_cols
+                .unwrap_or(auto)
+                .clamp(MIN_PANE_COLS, cols - MIN_PANE_COLS - 1)
         } else {
             0
         };
         let gap = usize::from(ex > 0);
         let res = if results && rows >= MIN_ROWS {
             let auto = (rows * 2 / 5).max(6);
-            self.results_rows.unwrap_or(auto).clamp(MIN_PANE_ROWS, rows - MIN_PANE_ROWS)
+            self.results_rows
+                .unwrap_or(auto)
+                .clamp(MIN_PANE_ROWS, rows - MIN_PANE_ROWS)
         } else {
             0
         };
         let right = cols - ex - gap;
-        let editor = Rect { col: ex + gap, row: 0, cols: right, rows: rows - res };
+        let editor = Rect {
+            col: ex + gap,
+            row: 0,
+            cols: right,
+            rows: rows - res,
+        };
         Layout {
-            explorer: (ex > 0).then_some(Rect { col: 0, row: 0, cols: ex, rows }),
+            explorer: (ex > 0).then_some(Rect {
+                col: 0,
+                row: 0,
+                cols: ex,
+                rows,
+            }),
             editor,
-            results: (res > 0).then_some(Rect { col: editor.col, row: editor.rows, cols: right, rows: res }),
+            results: (res > 0).then_some(Rect {
+                col: editor.col,
+                row: editor.rows,
+                cols: right,
+                rows: res,
+            }),
             inspector: None,
             tabs: None,
             cols,
@@ -93,10 +113,18 @@ impl Splits {
         match border {
             // Clamped like `layout` does, so a drag past the edge doesn't
             // store a size that would surprise once the window grows.
-            Border::Explorer => self.explorer_cols = Some(col.min(l.cols.saturating_sub(MIN_PANE_COLS + 1)).max(MIN_PANE_COLS)),
+            Border::Explorer => {
+                self.explorer_cols = Some(
+                    col.min(l.cols.saturating_sub(MIN_PANE_COLS + 1))
+                        .max(MIN_PANE_COLS),
+                )
+            }
             Border::Results => {
                 let rows = l.rows.saturating_sub(row);
-                self.results_rows = Some(rows.min(l.rows.saturating_sub(MIN_PANE_ROWS)).max(MIN_PANE_ROWS));
+                self.results_rows = Some(
+                    rows.min(l.rows.saturating_sub(MIN_PANE_ROWS))
+                        .max(MIN_PANE_ROWS),
+                );
             }
         }
     }
@@ -110,10 +138,21 @@ impl Splits {
 
     /// Sizes saved by `save`; a missing or unreadable file follows the window.
     pub fn load(path: &Path) -> Splits {
-        let Ok(text) = std::fs::read_to_string(path) else { return Splits::default() };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return Splits::default() };
-        let get = |k: &str| v.get(k).and_then(serde_json::Value::as_u64).map(|n| n as usize);
-        Splits { explorer_cols: get("explorer_cols"), results_rows: get("results_rows") }
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Splits::default();
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return Splits::default();
+        };
+        let get = |k: &str| {
+            v.get(k)
+                .and_then(serde_json::Value::as_u64)
+                .map(|n| n as usize)
+        };
+        Splits {
+            explorer_cols: get("explorer_cols"),
+            results_rows: get("results_rows"),
+        }
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -149,7 +188,12 @@ impl Layout {
         if let Some(r) = self.results.as_mut() {
             r.cols = left;
         }
-        self.inspector = Some(Rect { col: self.editor.col + left + 1, row: 0, cols: w, rows: self.rows });
+        self.inspector = Some(Rect {
+            col: self.editor.col + left + 1,
+            row: 0,
+            cols: w,
+            rows: self.rows,
+        });
         self
     }
 
@@ -158,7 +202,10 @@ impl Layout {
         if self.editor.rows < MIN_PANE_ROWS + 1 {
             return self;
         }
-        self.tabs = Some(Rect { rows: 1, ..self.editor });
+        self.tabs = Some(Rect {
+            rows: 1,
+            ..self.editor
+        });
         self.editor.row += 1;
         self.editor.rows -= 1;
         self
@@ -185,23 +232,60 @@ mod tests {
     fn splits_follow_the_window_until_dragged() {
         let mut s = Splits::default();
         let l = s.layout(120, 40, true, true);
-        assert_eq!(l.explorer, Some(Rect { col: 0, row: 0, cols: 24, rows: 40 }));
-        assert_eq!(l.editor, Rect { col: 25, row: 0, cols: 95, rows: 24 });
-        assert_eq!(l.results, Some(Rect { col: 25, row: 24, cols: 95, rows: 16 }));
+        assert_eq!(
+            l.explorer,
+            Some(Rect {
+                col: 0,
+                row: 0,
+                cols: 24,
+                rows: 40
+            })
+        );
+        assert_eq!(
+            l.editor,
+            Rect {
+                col: 25,
+                row: 0,
+                cols: 95,
+                rows: 24
+            }
+        );
+        assert_eq!(
+            l.results,
+            Some(Rect {
+                col: 25,
+                row: 24,
+                cols: 95,
+                rows: 16
+            })
+        );
 
         s.drag(Border::Explorer, &l, 40, 0);
         s.drag(Border::Results, &l, 0, 30);
         let l = s.layout(120, 40, true, true);
-        assert_eq!((l.editor.col, l.editor.rows, l.results.unwrap().rows), (41, 30, 10));
+        assert_eq!(
+            (l.editor.col, l.editor.rows, l.results.unwrap().rows),
+            (41, 30, 10)
+        );
 
         // Clamped so every pane keeps some room.
         s.drag(Border::Explorer, &l, 200, 0);
         s.drag(Border::Results, &l, 0, 1);
         let l = s.layout(120, 40, true, true);
-        assert_eq!((l.editor.cols, l.editor.rows), (MIN_PANE_COLS, MIN_PANE_ROWS));
-        assert_eq!(s.explorer_cols, Some(120 - MIN_PANE_COLS - 1), "stored clamped");
+        assert_eq!(
+            (l.editor.cols, l.editor.rows),
+            (MIN_PANE_COLS, MIN_PANE_ROWS)
+        );
+        assert_eq!(
+            s.explorer_cols,
+            Some(120 - MIN_PANE_COLS - 1),
+            "stored clamped"
+        );
         s.drag(Border::Explorer, &l, 0, 0);
-        assert_eq!(s.layout(120, 40, true, true).explorer.unwrap().cols, MIN_PANE_COLS);
+        assert_eq!(
+            s.layout(120, 40, true, true).explorer.unwrap().cols,
+            MIN_PANE_COLS
+        );
 
         s.reset(Border::Explorer);
         s.reset(Border::Results);
@@ -213,7 +297,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("squeal-layout-test-{}", std::process::id()));
         let path = dir.join("layout.json");
         assert_eq!(Splits::load(&path), Splits::default(), "no file yet");
-        let s = Splits { explorer_cols: Some(40), results_rows: None };
+        let s = Splits {
+            explorer_cols: Some(40),
+            results_rows: None,
+        };
         s.save(&path).unwrap();
         assert_eq!(Splits::load(&path), s);
         std::fs::write(&path, "not json").unwrap();
@@ -229,8 +316,14 @@ mod tests {
         assert_eq!(l.border_at(60.0, 23.8), Some(Border::Results));
         assert_eq!(l.border_at(60.0, 24.3), Some(Border::Results));
         assert_eq!(l.border_at(60.0, 24.5), None);
-        assert_eq!(l.border_at(10.0, 24.0), None, "the explorer isn't over the line");
-        let with = Splits::default().layout(120, 40, true, true).with_inspector();
+        assert_eq!(
+            l.border_at(10.0, 24.0),
+            None,
+            "the explorer isn't over the line"
+        );
+        let with = Splits::default()
+            .layout(120, 40, true, true)
+            .with_inspector();
         assert_eq!(with.border_at(110.0, 24.0), None, "not over the inspector");
         let no_results = Splits::default().layout(120, 40, true, false);
         assert_eq!(no_results.border_at(60.0, 24.0), None);
@@ -238,9 +331,20 @@ mod tests {
 
     #[test]
     fn tab_bar_sits_over_the_editor() {
-        let l = Splits::default().layout(120, 40, true, true).with_inspector().with_tabs();
+        let l = Splits::default()
+            .layout(120, 40, true, true)
+            .with_inspector()
+            .with_tabs();
         let e = l.editor;
-        assert_eq!(l.tabs, Some(Rect { col: e.col, row: 0, cols: e.cols, rows: 1 }));
+        assert_eq!(
+            l.tabs,
+            Some(Rect {
+                col: e.col,
+                row: 0,
+                cols: e.cols,
+                rows: 1
+            })
+        );
         assert_eq!((e.row, e.rows), (1, 23));
         assert_eq!(l.results.unwrap().row, 24, "the results don't move");
         let tiny = Splits::default().layout(120, 4, false, false).with_tabs();
@@ -249,11 +353,27 @@ mod tests {
 
     #[test]
     fn inspector_takes_the_right_edge() {
-        let l = Splits::default().layout(160, 40, true, true).with_inspector();
+        let l = Splits::default()
+            .layout(160, 40, true, true)
+            .with_inspector();
         // 160 - 32 explorer - 1 gap = 127 on the right; a third is 42.
-        assert_eq!(l.inspector, Some(Rect { col: 33 + 85, row: 0, cols: 42, rows: 40 }));
+        assert_eq!(
+            l.inspector,
+            Some(Rect {
+                col: 33 + 85,
+                row: 0,
+                cols: 42,
+                rows: 40
+            })
+        );
         assert_eq!((l.editor.cols, l.results.unwrap().cols), (84, 84));
-        let narrow = Splits::default().layout(64, 40, false, true).with_inspector();
-        assert_eq!((narrow.inspector, narrow.editor.cols), (None, 64), "no room: skipped");
+        let narrow = Splits::default()
+            .layout(64, 40, false, true)
+            .with_inspector();
+        assert_eq!(
+            (narrow.inspector, narrow.editor.cols),
+            (None, 64),
+            "no room: skipped"
+        );
     }
 }

@@ -57,7 +57,11 @@ pub struct ModeInfo {
 
 impl Default for ModeInfo {
     fn default() -> Self {
-        Self { shape: CursorShape::Block, cell_percentage: 100, attr_id: 0 }
+        Self {
+            shape: CursorShape::Block,
+            cell_percentage: 100,
+            attr_id: 0,
+        }
     }
 }
 
@@ -147,7 +151,9 @@ impl UiState {
     pub fn apply_redraw(&mut self, params: Vec<Value>) -> Option<Frame> {
         let mut frame = None;
         for batch in params {
-            let Value::Array(mut batch) = batch else { continue };
+            let Value::Array(mut batch) = batch else {
+                continue;
+            };
             if batch.is_empty() {
                 continue;
             }
@@ -181,7 +187,9 @@ impl UiState {
                     "mode_info_set" => self.mode_info_set(&args),
                     "mode_change" => {
                         self.mode_idx = u(&args[1]);
-                        self.visual = args[0].as_str().is_some_and(|m| m.starts_with("visual") || m == "select");
+                        self.visual = args[0]
+                            .as_str()
+                            .is_some_and(|m| m.starts_with("visual") || m == "select");
                         // A confirm() prompt is answered: nvim leaves its
                         // message up (no msg_clear) but changes mode.
                         self.ext.messages.retain(|m| !m.kind.starts_with("confirm"));
@@ -191,8 +199,10 @@ impl UiState {
                     "set_title" => self.title = args[0].as_str().map(str::to_string),
                     "option_set" => match args[0].as_str() {
                         Some("guifont") => {
-                            self.guifont =
-                                args[1].as_str().filter(|s| !s.is_empty()).map(str::to_string)
+                            self.guifont = args[1]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
                         }
                         Some("linespace") => self.linespace = args[1].as_i64().unwrap_or(0),
                         _ => {}
@@ -208,12 +218,18 @@ impl UiState {
     /// `squeal_hl`: { name = { fg, bg, reverse } }. Returns a fresh frame,
     /// since nvim may not redraw after a colorscheme change reaches us.
     pub fn apply_extra_hl(&mut self, params: &[Value]) -> Option<Frame> {
-        let Some(Value::Map(groups)) = params.first() else { return None };
+        let Some(Value::Map(groups)) = params.first() else {
+            return None;
+        };
         let map = groups
             .iter()
             .filter_map(|(k, v)| {
                 let Value::Map(m) = v else { return None };
-                let get = |key: &str| m.iter().find(|(k, _)| k.as_str() == Some(key)).map(|(_, v)| v);
+                let get = |key: &str| {
+                    m.iter()
+                        .find(|(k, _)| k.as_str() == Some(key))
+                        .map(|(_, v)| v)
+                };
                 let a = HlAttr {
                     fg: get("fg").and_then(color),
                     bg: get("bg").and_then(color),
@@ -224,7 +240,10 @@ impl UiState {
             })
             .collect();
         self.ext.extra_hl = Arc::new(map);
-        self.grids.grids.contains_key(&GLOBAL).then(|| self.snapshot())
+        self.grids
+            .grids
+            .contains_key(&GLOBAL)
+            .then(|| self.snapshot())
     }
 
     fn snapshot(&mut self) -> Frame {
@@ -240,7 +259,10 @@ impl UiState {
         let mut ext = self.ext.clone();
         // Window-relative popupmenu anchors become screen positions.
         if let Some(p) = ext.pum.as_mut().filter(|p| p.grid > GLOBAL as i64) {
-            if let Some((row, col)) = self.grids.to_screen(p.grid as u64, p.row.max(0) as usize, p.col.max(0) as usize) {
+            if let Some((row, col)) =
+                self.grids
+                    .to_screen(p.grid as u64, p.row.max(0) as usize, p.col.max(0) as usize)
+            {
                 (p.row, p.col, p.grid) = (row as i64, col as i64, GLOBAL as i64);
             }
         }
@@ -273,7 +295,9 @@ impl UiState {
     }
 
     fn mode_info_set(&mut self, args: &[Value]) {
-        let Some(Value::Array(infos)) = args.get(1) else { return };
+        let Some(Value::Array(infos)) = args.get(1) else {
+            return;
+        };
         self.modes = infos
             .iter()
             .map(|info| {
@@ -288,7 +312,9 @@ impl UiState {
                                     _ => CursorShape::Block,
                                 }
                             }
-                            "cell_percentage" => m.cell_percentage = v.as_u64().unwrap_or(100) as u32,
+                            "cell_percentage" => {
+                                m.cell_percentage = v.as_u64().unwrap_or(100) as u32
+                            }
                             "attr_id" => m.attr_id = v.as_u64().unwrap_or(0) as u32,
                             _ => {}
                         }
@@ -395,7 +421,15 @@ mod tests {
             .apply_redraw(redraw(vec![
                 (
                     "grid_scroll",
-                    vec![1.into(), 0.into(), 4.into(), 0.into(), 2.into(), 1.into(), 0.into()],
+                    vec![
+                        1.into(),
+                        0.into(),
+                        4.into(),
+                        0.into(),
+                        2.into(),
+                        1.into(),
+                        0.into(),
+                    ],
                 ),
                 ("flush", vec![]),
             ]))
@@ -411,15 +445,29 @@ mod tests {
         let mut s = UiState::default();
         let mut ev = vec![("grid_resize", vec![1.into(), 4.into(), 3.into()])];
         for (i, line) in ["aaAA", "bbBB", "ccCC"].iter().enumerate() {
-            let cells = line.chars().map(|c| arr(vec![c.to_string().into(), 0.into()])).collect();
-            ev.push(("grid_line", vec![1.into(), i.into(), 0.into(), arr(cells), false.into()]));
+            let cells = line
+                .chars()
+                .map(|c| arr(vec![c.to_string().into(), 0.into()]))
+                .collect();
+            ev.push((
+                "grid_line",
+                vec![1.into(), i.into(), 0.into(), arr(cells), false.into()],
+            ));
         }
         s.apply_redraw(redraw(ev));
         let f = s
             .apply_redraw(redraw(vec![
                 (
                     "grid_scroll",
-                    vec![1.into(), 0.into(), 3.into(), 2.into(), 4.into(), 1.into(), 0.into()],
+                    vec![
+                        1.into(),
+                        0.into(),
+                        3.into(),
+                        2.into(),
+                        4.into(),
+                        1.into(),
+                        0.into(),
+                    ],
                 ),
                 ("flush", vec![]),
             ]))
@@ -441,13 +489,19 @@ mod multigrid_tests {
         (0..rows)
             .map(|r| {
                 let cells = Value::Array(vec![Value::Array(vec![text.into(), 0.into(), 8.into()])]);
-                ev("grid_line", vec![grid.into(), r.into(), 0.into(), cells, false.into()])
+                ev(
+                    "grid_line",
+                    vec![grid.into(), r.into(), 0.into(), cells, false.into()],
+                )
             })
             .collect()
     }
 
     fn text(f: &Frame) -> Vec<String> {
-        f.rows.iter().map(|r| r.cells.iter().map(|c| c.text.as_str()).collect()).collect()
+        f.rows
+            .iter()
+            .map(|r| r.cells.iter().map(|c| c.text.as_str()).collect())
+            .collect()
     }
 
     #[test]
@@ -464,15 +518,40 @@ mod multigrid_tests {
         e.extend(fill(3, 1, "a"));
         e.extend(fill(4, 1, "b"));
         let float = |g: u64, row: u64, col: u64, comp: u64| {
-            let a: Vec<Value> = vec![g.into(), 1000.into(), "NW".into(), 1.into(), 0.into(), 0.into(), true.into(), 50.into(), comp.into(), row.into(), col.into()];
+            let a: Vec<Value> = vec![
+                g.into(),
+                1000.into(),
+                "NW".into(),
+                1.into(),
+                0.into(),
+                0.into(),
+                true.into(),
+                50.into(),
+                comp.into(),
+                row.into(),
+                col.into(),
+            ];
             ev("win_float_pos", a)
         };
-        e.push(ev("win_pos", vec![2.into(), 1001.into(), 0.into(), 3.into(), 3.into(), 3.into()]));
+        e.push(ev(
+            "win_pos",
+            vec![
+                2.into(),
+                1001.into(),
+                0.into(),
+                3.into(),
+                3.into(),
+                3.into(),
+            ],
+        ));
         // Grid 4 is above grid 3 although it arrives first.
         e.push(float(4, 1, 3, 2));
         e.push(float(3, 1, 2, 1));
         e.push(ev("grid_cursor_goto", vec![2.into(), 2.into(), 1.into()]));
-        e.push(ev("popupmenu_show", vec![Value::Array(vec![]), 0.into(), 1.into(), 0.into(), 2.into()]));
+        e.push(ev(
+            "popupmenu_show",
+            vec![Value::Array(vec![]), 0.into(), 1.into(), 0.into(), 2.into()],
+        ));
         e.push(ev("flush", vec![]));
         let f = s.apply_redraw(e).unwrap();
         assert_eq!(text(&f), ["...sss", "..abbs", "...sss"]);
@@ -480,7 +559,13 @@ mod multigrid_tests {
         let p = f.ext.pum.as_ref().unwrap();
         assert_eq!((p.grid, p.row, p.col), (1, 1, 3));
 
-        let f = s.apply_redraw(vec![ev("win_hide", vec![4.into()]), ev("win_close", vec![3.into()]), ev("flush", vec![])]).unwrap();
+        let f = s
+            .apply_redraw(vec![
+                ev("win_hide", vec![4.into()]),
+                ev("win_close", vec![3.into()]),
+                ev("flush", vec![]),
+            ])
+            .unwrap();
         assert_eq!(text(&f), ["...sss", "...sss", "...sss"]);
     }
 }

@@ -2,19 +2,22 @@
 //! keys/mouse by focus, and drains messages from the reader thread.
 
 use crate::grid::Frame;
-use crate::{app, commands, db, ext, keys, latency, menu, overlay, panes, render, rpc, settings, theme, workspace};
+use crate::{
+    app, commands, db, ext, keys, latency, menu, overlay, panes, render, rpc, settings, theme,
+    workspace,
+};
 mod detached;
 mod floats;
 mod mouse;
 mod session;
 
 use gpui::{
-    canvas, div, prelude::*, px, rgb, size, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton, Task, Window,
+    canvas, div, prelude::*, px, rgb, size, ClipboardItem, Context, FocusHandle, KeyDownEvent,
+    MouseButton, Task, Window,
 };
-use panes::Focus;
-use workspace::{Action, Workspace};
 use keys::KeyOpts;
 use latency::Latency;
+use panes::Focus;
 use render::{CellMetrics, FontSpec, ResolvedFont};
 use rpc::Nvim;
 use std::cell::RefCell;
@@ -22,6 +25,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use workspace::{Action, Workspace};
 
 /// Cells of sideways scrolling per grid column / nvim wheel event.
 const SIDE_STEP: f32 = 4.0;
@@ -217,7 +221,9 @@ impl NvimView {
             cx.stop_propagation();
             return;
         }
-        let Some(input) = keys::to_nvim(ks, &self.key_opts) else { return };
+        let Some(input) = keys::to_nvim(ks, &self.key_opts) else {
+            return;
+        };
         cx.stop_propagation();
         // The connection form is modal; its open field is nvim's, and so is
         // everything while its 1Password picker is up.
@@ -258,7 +264,12 @@ impl NvimView {
         // ⌘↵ / ⇧⌘↵ run from nvim's buffer whichever pane has focus; ⌘E opens
         // the scratch pad, ⌘B / ⌘J show or hide the explorer / results, and
         // the tab keys (squeal/tabs.lua) switch or close tabs.
-        if self.ws.focus != Focus::Editor && (matches!(input.as_str(), "<D-CR>" | "<D-S-CR>" | "<D-e>" | "<D-b>" | "<D-j>") || is_tab_key(&input)) {
+        if self.ws.focus != Focus::Editor
+            && (matches!(
+                input.as_str(),
+                "<D-CR>" | "<D-S-CR>" | "<D-e>" | "<D-b>" | "<D-j>"
+            ) || is_tab_key(&input))
+        {
             self.nvim.input(&input);
             return;
         }
@@ -288,7 +299,8 @@ impl NvimView {
         match input {
             "<D-v>" => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    self.nvim.paste(&text.trim_end_matches('\n').replace('\n', " "));
+                    self.nvim
+                        .paste(&text.trim_end_matches('\n').replace('\n', " "));
                 }
             }
             "<D-t>" if form => self.app.commit_field_as("test"),
@@ -313,10 +325,18 @@ impl NvimView {
 
     /// Rebuild the menu bar when what it shows changed.
     fn sync_menu_bar(&mut self, cx: &mut Context<Self>) {
-        let panes = panes::Pane::ALL.iter().map(|&p| (p, self.ws.is_shown(p), self.ws.is_detached(p))).collect();
+        let panes = panes::Pane::ALL
+            .iter()
+            .map(|&p| (p, self.ws.is_shown(p), self.ws.is_detached(p)))
+            .collect();
         let menu_for = (self.app.settings_seq, self.app.active.clone(), panes);
         if menu_for != self.menu_for {
-            menu::set(cx, &self.app.settings, self.app.active.as_deref(), &menu_for.2);
+            menu::set(
+                cx,
+                &self.app.settings,
+                self.app.active.as_deref(),
+                &menu_for.2,
+            );
             self.menu_for = menu_for;
         }
     }
@@ -329,7 +349,15 @@ impl NvimView {
         } else if any.is::<menu::NewConnection>() {
             self.menu_then(cx, |v| v.ws.open_new_form(&v.app, &[]), None);
         } else if any.is::<menu::EditConnection>() {
-            self.menu_then(cx, |v| if let Some(a) = v.app.active.clone() { v.ws.open_edit_form(&v.app, &a) }, None);
+            self.menu_then(
+                cx,
+                |v| {
+                    if let Some(a) = v.app.active.clone() {
+                        v.ws.open_edit_form(&v.app, &a)
+                    }
+                },
+                None,
+            );
         } else if any.is::<menu::ReloadSettings>() {
             self.menu_then(cx, |v| settings::reload(&v.nvim), None);
         } else if any.is::<menu::ShowConnections>() {
@@ -358,7 +386,12 @@ impl NvimView {
     }
 
     /// Run a menu action, then optionally move focus, and redraw.
-    fn menu_then(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self), focus: Option<Focus>) {
+    fn menu_then(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Self),
+        focus: Option<Focus>,
+    ) {
         self.ws.menu = None;
         f(self);
         // Anything else from the menu (or its keys) leaves the launcher.
@@ -409,7 +442,6 @@ impl NvimView {
             self.nvim.ui_set_focus(gained);
         }
     }
-
 }
 
 /// How long a message stays up; None = until nvim clears it.
@@ -430,12 +462,22 @@ impl NvimView {
         vp: gpui::Size<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let Some(frame) = self.frame.clone() else { return Vec::new() };
+        let Some(frame) = self.frame.clone() else {
+            return Vec::new();
+        };
         let cmdline_pos = self
             .cmdline_env
             .or(self.app.cmdline_pos())
             .unwrap_or(overlay::CmdlinePos::Center);
-        let ov = overlay::Overlay { cmdline_pos, descriptions: &self.app.descriptions, frame: &frame, font, m, vp, pad: PAD };
+        let ov = overlay::Overlay {
+            cmdline_pos,
+            descriptions: &self.app.descriptions,
+            frame: &frame,
+            font,
+            m,
+            vp,
+            pad: PAD,
+        };
         let mut out = Vec::new();
 
         // Messages: fade on a timer the UI owns.
@@ -466,7 +508,9 @@ impl NvimView {
             .collect();
         self._msg_timer = next_expiry.map(|d| {
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(d + Duration::from_millis(10)).await;
+                cx.background_executor()
+                    .timer(d + Duration::from_millis(10))
+                    .await;
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
         });
@@ -530,8 +574,12 @@ impl Render for NvimView {
 
         // Lay out panes on the window's cell grid; nvim gets the editor pane.
         let win = window.viewport_size();
-        let total_cols = ((f32::from(win.width) - 2.0 * PAD) / f32::from(metrics.cell_w)).floor().max(1.0) as usize;
-        let total_rows = ((f32::from(win.height) - 2.0 * PAD) / f32::from(metrics.cell_h)).floor().max(1.0) as usize;
+        let total_cols = ((f32::from(win.width) - 2.0 * PAD) / f32::from(metrics.cell_w))
+            .floor()
+            .max(1.0) as usize;
+        let total_rows = ((f32::from(win.height) - 2.0 * PAD) / f32::from(metrics.cell_h))
+            .floor()
+            .max(1.0) as usize;
         // The bottom row is the status bar (`statusbar.rs`).
         let bar = usize::from(total_rows > 4);
         let layout = self.ws.compute(total_cols, total_rows - bar);
@@ -539,14 +587,25 @@ impl Render for NvimView {
         self.sync_windows(window, cx);
         self.sync_menu_bar(cx);
         self.save_session_soon(cx);
-        let (cols, rows) = (layout.editor.cols.max(1) as u64, layout.editor.rows.max(1) as u64);
+        let (cols, rows) = (
+            layout.editor.cols.max(1) as u64,
+            layout.editor.rows.max(1) as u64,
+        );
         // The editor box: nvim's grid plus PAD on each side, like the whole window used to be.
         let ed_left = metrics.cell_w * layout.editor.col as f32;
         // Below the tab bar, when there is one.
         let ed_top = metrics.cell_h * layout.editor.row as f32;
-        let vp = size(metrics.cell_w * cols as f32 + px(2.0 * PAD), metrics.cell_h * rows as f32 + px(2.0 * PAD));
+        let vp = size(
+            metrics.cell_w * cols as f32 + px(2.0 * PAD),
+            metrics.cell_h * rows as f32 + px(2.0 * PAD),
+        );
         if !self.attached {
-            self.nvim.ui_attach(cols, rows, self.ext, std::env::var("SQUEAL_MULTIGRID").as_deref() != Ok("0"));
+            self.nvim.ui_attach(
+                cols,
+                rows,
+                self.ext,
+                std::env::var("SQUEAL_MULTIGRID").as_deref() != Ok("0"),
+            );
             self.app.system_dark = is_dark(window.appearance());
             self._appearance = Some(cx.observe_window_appearance(window, |view, window, cx| {
                 view.app.set_system_dark(is_dark(window.appearance()));
@@ -577,25 +636,40 @@ impl Render for NvimView {
         // Tick the running query's time.
         self._run_timer = self.app.running_since().map(|_| {
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_millis(200)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
         });
         let status_bar = (bar > 0).then(|| {
             let sb = crate::statusbar::StatusBar::new(&self.app, &self.ws);
-            let (font, t) = (font.clone(), self.frame.as_ref().map(|f| theme::Theme::from_frame(f)));
+            let (font, t) = (
+                font.clone(),
+                self.frame.as_ref().map(|f| theme::Theme::from_frame(f)),
+            );
             let top = px(PAD) + metrics.cell_h * layout.rows as f32;
-            div().absolute().left(px(0.0)).top(top).w(win.width).h(win.height - top).child(
-                canvas(
-                    |_, _, _| (),
-                    move |b, (), window, cx| {
-                        let Some(t) = t else { return };
-                        let p = panes::Painter { font: &font, m: metrics, origin: b.origin + gpui::point(px(PAD), px(0.0)) };
-                        sb.paint(&p, b, window, cx, total_cols, &t);
-                    },
+            div()
+                .absolute()
+                .left(px(0.0))
+                .top(top)
+                .w(win.width)
+                .h(win.height - top)
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |b, (), window, cx| {
+                            let Some(t) = t else { return };
+                            let p = panes::Painter {
+                                font: &font,
+                                m: metrics,
+                                origin: b.origin + gpui::point(px(PAD), px(0.0)),
+                            };
+                            sb.paint(&p, b, window, cx, total_cols, &t);
+                        },
+                    )
+                    .size_full(),
                 )
-                .size_full(),
-            )
         });
 
         let overlays = self.overlays(&font, metrics, vp, cx);
@@ -603,9 +677,14 @@ impl Render for NvimView {
             && self.ws.form.is_none()
             && self.ws.launcher.is_none()
             && self.ws.menu.is_none()
-            && !self.frame.as_ref().is_some_and(|f| overlay::cmdline_active(f));
+            && !self
+                .frame
+                .as_ref()
+                .is_some_and(|f| overlay::cmdline_active(f));
         let panes = match &self.frame {
-            Some(f) => self.ws.elements(&font, metrics, PAD, theme::Theme::from_frame(f)),
+            Some(f) => self
+                .ws
+                .elements(&font, metrics, PAD, theme::Theme::from_frame(f)),
             None => Vec::new(),
         };
         let (form, field) = self.floats(&font, metrics);
@@ -621,7 +700,11 @@ impl Render for NvimView {
             .bg(rgb(bg))
             .track_focus(&self.focus)
             // ⌘O opens the launcher, except in the form (`menu::bind_keys`).
-            .key_context(if self.ws.form.is_some() { "form" } else { "workspace" })
+            .key_context(if self.ws.form.is_some() {
+                "form"
+            } else {
+                "workspace"
+            })
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|v, a: &menu::OpenSettings, _, cx| v.menu_action(a, cx)))
             .on_action(cx.listener(|v, a: &menu::NewConnection, _, cx| v.menu_action(a, cx)))
@@ -640,41 +723,81 @@ impl Render for NvimView {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .children(panes)
             .child(
-                div().absolute().left(ed_left).top(ed_top).w(vp.width).h(vp.height).child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, cx| {
-                        let Some(frame) = frame else { return };
-                        let start = Instant::now();
-                        let origin = bounds.origin + gpui::point(px(PAD), px(PAD));
-                        render::paint_grid(&frame, &font, &metrics, origin, show_cursor, window, cx);
-                        let mut l = lat.borrow_mut();
-                        l.on_paint(start, Instant::now());
-                        if hud {
-                            render::paint_hud(&l.hud_line(), &font, &metrics, bounds, window, cx);
-                        }
-                    },
-                )
-                .size_full(),
-            ),
+                div()
+                    .absolute()
+                    .left(ed_left)
+                    .top(ed_top)
+                    .w(vp.width)
+                    .h(vp.height)
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, cx| {
+                                let Some(frame) = frame else { return };
+                                let start = Instant::now();
+                                let origin = bounds.origin + gpui::point(px(PAD), px(PAD));
+                                render::paint_grid(
+                                    &frame,
+                                    &font,
+                                    &metrics,
+                                    origin,
+                                    show_cursor,
+                                    window,
+                                    cx,
+                                );
+                                let mut l = lat.borrow_mut();
+                                l.on_paint(start, Instant::now());
+                                if hud {
+                                    render::paint_hud(
+                                        &l.hud_line(),
+                                        &font,
+                                        &metrics,
+                                        bounds,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            },
+                        )
+                        .size_full(),
+                    ),
             )
             .children(status_bar)
             .children(form)
             .children(field)
-            .child(div().absolute().left(ed_left).top(ed_top).w(vp.width).h(vp.height).children(overlays))
+            .child(
+                div()
+                    .absolute()
+                    .left(ed_left)
+                    .top(ed_top)
+                    .w(vp.width)
+                    .h(vp.height)
+                    .children(overlays),
+            )
     }
 }
 
 /// ⌘1…⌘9, ⇧⌘] / ⇧⌘[, <C-Tab> / <C-S-Tab> and ⌘W (nvim/lua/squeal/init.lua).
 fn is_tab_key(input: &str) -> bool {
-    matches!(input, "<D-}>" | "<D-{>" | "<D-S-]>" | "<D-S-[>" | "<C-Tab>" | "<C-S-Tab>" | "<D-w>")
-        || input.strip_prefix("<D-").and_then(|r| r.strip_suffix('>')).is_some_and(|d| matches!(d, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
+    matches!(
+        input,
+        "<D-}>" | "<D-{>" | "<D-S-]>" | "<D-S-[>" | "<C-Tab>" | "<C-S-Tab>" | "<D-w>"
+    ) || input
+        .strip_prefix("<D-")
+        .and_then(|r| r.strip_suffix('>'))
+        .is_some_and(|d| matches!(d, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
 }
 
 pub fn env_flag(name: &str) -> bool {
-    matches!(std::env::var(name).as_deref(), Ok("1") | Ok("true") | Ok("yes"))
+    matches!(
+        std::env::var(name).as_deref(),
+        Ok("1") | Ok("true") | Ok("yes")
+    )
 }
 
 fn is_dark(a: gpui::WindowAppearance) -> bool {
-    matches!(a, gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark)
+    matches!(
+        a,
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+    )
 }

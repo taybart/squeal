@@ -109,7 +109,9 @@ pub fn to_nvim(ks: &Keystroke, opts: &KeyOpts) -> Option<String> {
             key.to_ascii_uppercase()
         }
     } else {
-        escape_char(key).map(str::to_string).unwrap_or_else(|| key.to_string())
+        escape_char(key)
+            .map(str::to_string)
+            .unwrap_or_else(|| key.to_string())
     };
     Some(format!("<{prefix}{body}>"))
 }
@@ -129,13 +131,20 @@ mod tests {
         }
     }
 
-    const OFF: KeyOpts = KeyOpts { option_as_meta: false };
-    const ON: KeyOpts = KeyOpts { option_as_meta: true };
+    const OFF: KeyOpts = KeyOpts {
+        option_as_meta: false,
+    };
+    const ON: KeyOpts = KeyOpts {
+        option_as_meta: true,
+    };
 
     #[test]
     fn plain_and_shifted_text() {
         assert_eq!(to_nvim(&ks("a", Some("a"), |_| {}), &OFF).unwrap(), "a");
-        assert_eq!(to_nvim(&ks("a", Some("A"), |m| m.shift = true), &OFF).unwrap(), "A");
+        assert_eq!(
+            to_nvim(&ks("a", Some("A"), |m| m.shift = true), &OFF).unwrap(),
+            "A"
+        );
         assert_eq!(to_nvim(&ks(":", Some(":"), |_| {}), &OFF).unwrap(), ":");
         assert_eq!(to_nvim(&ks("<", Some("<"), |_| {}), &OFF).unwrap(), "<lt>");
         assert_eq!(to_nvim(&ks("space", Some(" "), |_| {}), &OFF).unwrap(), " ");
@@ -144,37 +153,78 @@ mod tests {
     #[test]
     fn named_keys() {
         assert_eq!(to_nvim(&ks("escape", None, |_| {}), &OFF).unwrap(), "<Esc>");
-        assert_eq!(to_nvim(&ks("enter", Some("\n"), |_| {}), &OFF).unwrap(), "<CR>");
-        assert_eq!(to_nvim(&ks("tab", Some("\t"), |m| m.shift = true), &OFF).unwrap(), "<S-Tab>");
+        assert_eq!(
+            to_nvim(&ks("enter", Some("\n"), |_| {}), &OFF).unwrap(),
+            "<CR>"
+        );
+        assert_eq!(
+            to_nvim(&ks("tab", Some("\t"), |m| m.shift = true), &OFF).unwrap(),
+            "<S-Tab>"
+        );
         assert_eq!(to_nvim(&ks("f12", None, |_| {}), &OFF).unwrap(), "<F12>");
-        assert_eq!(to_nvim(&ks("space", None, |m| m.control = true), &OFF).unwrap(), "<C-Space>");
+        assert_eq!(
+            to_nvim(&ks("space", None, |m| m.control = true), &OFF).unwrap(),
+            "<C-Space>"
+        );
     }
 
     #[test]
     fn control_chords() {
-        assert_eq!(to_nvim(&ks("r", None, |m| m.control = true), &OFF).unwrap(), "<C-r>");
         assert_eq!(
-            to_nvim(&ks("a", None, |m| { m.control = true; m.shift = true }), &OFF).unwrap(),
+            to_nvim(&ks("r", None, |m| m.control = true), &OFF).unwrap(),
+            "<C-r>"
+        );
+        assert_eq!(
+            to_nvim(
+                &ks("a", None, |m| {
+                    m.control = true;
+                    m.shift = true
+                }),
+                &OFF
+            )
+            .unwrap(),
             "<C-S-a>"
         );
-        assert_eq!(to_nvim(&ks("\\", None, |m| m.control = true), &OFF).unwrap(), "<C-Bslash>");
-        assert_eq!(to_nvim(&ks("[", None, |m| m.control = true), &OFF).unwrap(), "<C-[>");
+        assert_eq!(
+            to_nvim(&ks("\\", None, |m| m.control = true), &OFF).unwrap(),
+            "<C-Bslash>"
+        );
+        assert_eq!(
+            to_nvim(&ks("[", None, |m| m.control = true), &OFF).unwrap(),
+            "<C-[>"
+        );
     }
 
     #[test]
     fn option_as_meta() {
         // Off: option types the macOS character.
-        assert_eq!(to_nvim(&ks("j", Some("∆"), |m| m.alt = true), &OFF).unwrap(), "∆");
-        // On: option is Meta.
-        assert_eq!(to_nvim(&ks("j", Some("∆"), |m| m.alt = true), &ON).unwrap(), "<M-j>");
         assert_eq!(
-            to_nvim(&ks("j", Some("Ô"), |m| { m.alt = true; m.shift = true }), &ON).unwrap(),
+            to_nvim(&ks("j", Some("∆"), |m| m.alt = true), &OFF).unwrap(),
+            "∆"
+        );
+        // On: option is Meta.
+        assert_eq!(
+            to_nvim(&ks("j", Some("∆"), |m| m.alt = true), &ON).unwrap(),
+            "<M-j>"
+        );
+        assert_eq!(
+            to_nvim(
+                &ks("j", Some("Ô"), |m| {
+                    m.alt = true;
+                    m.shift = true
+                }),
+                &ON
+            )
+            .unwrap(),
             "<M-J>"
         );
     }
 
     #[test]
     fn cmd_chords() {
-        assert_eq!(to_nvim(&ks("s", None, |m| m.platform = true), &OFF).unwrap(), "<D-s>");
+        assert_eq!(
+            to_nvim(&ks("s", None, |m| m.platform = true), &OFF).unwrap(),
+            "<D-s>"
+        );
     }
 }

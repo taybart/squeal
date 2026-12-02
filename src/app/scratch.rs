@@ -11,15 +11,29 @@ use std::path::PathBuf;
 /// A file name for a connection: safe characters kept, the rest `_`, and a
 /// short hash when anything changed so "pg dev" and "pg_dev" don't share a pad.
 pub fn file_name(conn: &str) -> String {
-    let safe: String =
-        conn.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
+    let safe: String = conn
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     let safe = safe.trim_matches('.').to_string();
     if safe == conn && !safe.is_empty() {
         return format!("{safe}.sql");
     }
     // FNV-1a: stable across runs (unlike std's hasher).
-    let hash = conn.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193));
-    let base = if safe.is_empty() { "connection".to_string() } else { safe };
+    let hash = conn.bytes().fold(0x811c9dc5u32, |h, b| {
+        (h ^ b as u32).wrapping_mul(0x01000193)
+    });
+    let base = if safe.is_empty() {
+        "connection".to_string()
+    } else {
+        safe
+    };
     format!("{base}-{hash:08x}.sql")
 }
 
@@ -27,7 +41,10 @@ impl App {
     /// Pads used to live next to config.lua; tests still keep them there
     /// (in their temp dir) so they never touch ~/.local/state.
     fn legacy_scratch_dir(&self) -> PathBuf {
-        self.settings_path.parent().unwrap_or(std::path::Path::new(".")).join("scratch")
+        self.settings_path
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join("scratch")
     }
 
     pub fn scratch_dir(&self) -> PathBuf {
@@ -45,11 +62,21 @@ impl App {
         if old == new || !old.is_dir() || new.exists() {
             return;
         }
-        let moved = new.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::rename(&old, &new));
+        let moved = new
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| std::fs::rename(&old, &new));
         match moved {
-            Ok(()) => self.nvim.echo(&format!("squeal: moved scratch pads to {}", new.display()), "Normal"),
+            Ok(()) => self.nvim.echo(
+                &format!("squeal: moved scratch pads to {}", new.display()),
+                "Normal",
+            ),
             Err(e) => self.nvim.echo(
-                &format!("squeal: couldn't move scratch pads from {} to {}: {e}", old.display(), new.display()),
+                &format!(
+                    "squeal: couldn't move scratch pads from {} to {}: {e}",
+                    old.display(),
+                    new.display()
+                ),
                 "WarningMsg",
             ),
         }
@@ -63,33 +90,76 @@ impl App {
     pub(super) fn setup_scratch(&self) {
         self.migrate_scratch();
         let opts = Value::Map(vec![
-            (Value::from("dir"), Value::from(self.scratch_dir().to_string_lossy().as_ref())),
-            (Value::from("autosave"), Value::from(self.settings.scratch_autosave)),
+            (
+                Value::from("dir"),
+                Value::from(self.scratch_dir().to_string_lossy().as_ref()),
+            ),
+            (
+                Value::from("autosave"),
+                Value::from(self.settings.scratch_autosave),
+            ),
         ]);
-        self.nvim.exec_lua("require('squeal.scratch').setup(...)", vec![opts]);
+        self.nvim
+            .exec_lua("require('squeal.scratch').setup(...)", vec![opts]);
+    }
+
+    /// A connection in a folder used to be named without it (`local`, now
+    /// `acme:local`): its pad moves to the new name, if it's the only
+    /// connection by that name. Its header still finds it (`Settings::connection`).
+    fn adopt_old_pad(&self, conn: &str, path: &std::path::Path) {
+        let Some(c) = self
+            .settings
+            .connection(conn)
+            .filter(|c| !c.folder.is_empty())
+        else {
+            return;
+        };
+        let leaf = c.leaf();
+        let old = self.scratch_path(leaf);
+        let unique = self
+            .settings
+            .connection(leaf)
+            .is_some_and(|o| o.name == c.name);
+        if !path.exists() && old.exists() && unique {
+            let _ = std::fs::rename(&old, path);
+        }
     }
 
     /// Open `conn`'s pad, creating it with its header. `only_if_free`: not
     /// over a file you opened yourself (connecting); `:Squeal scratch` always opens.
     pub fn open_scratch(&self, conn: &str, only_if_free: bool) {
         // A temporary connection's pad is an unsaved buffer (scratch.lua).
-        if self.settings.connection(conn).is_some_and(|c| c.source == crate::settings::Source::Temp) {
+        if self
+            .settings
+            .connection(conn)
+            .is_some_and(|c| c.source == crate::settings::Source::Temp)
+        {
             let path = self.scratch_dir().join("unsaved").join(file_name(conn));
             return self.nvim.exec_lua(
                 "require('squeal.scratch').open(...)",
-                vec![Value::from(path.to_string_lossy().as_ref()), Value::from(only_if_free), Value::from(conn)],
+                vec![
+                    Value::from(path.to_string_lossy().as_ref()),
+                    Value::from(only_if_free),
+                    Value::from(conn),
+                ],
             );
         }
         let path = self.scratch_path(conn);
+        self.adopt_old_pad(conn, &path);
         if !path.exists() {
             let _ = std::fs::create_dir_all(self.scratch_dir());
             if let Err(e) = std::fs::write(&path, format!("-- squeal: {conn}\n\n")) {
-                return self.nvim.echo(&format!("squeal: {}: {e}", path.display()), "ErrorMsg");
+                return self
+                    .nvim
+                    .echo(&format!("squeal: {}: {e}", path.display()), "ErrorMsg");
             }
         }
         self.nvim.exec_lua(
             "require('squeal.scratch').open(...)",
-            vec![Value::from(path.to_string_lossy().as_ref()), Value::from(only_if_free)],
+            vec![
+                Value::from(path.to_string_lossy().as_ref()),
+                Value::from(only_if_free),
+            ],
         );
     }
 }

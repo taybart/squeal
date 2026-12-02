@@ -111,8 +111,12 @@ fn main() {
         menu::bind_keys(cx);
         menu::set(cx, &settings::Settings::default(), None, &Vec::new());
         // Where it was last time (`session.rs`), if that's still on a display.
-        let saved = session::Session::load(&session::path()).and_then(|s| s.main).and_then(|r| r.window_bounds(cx));
-        let bounds = saved.unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size(px(1100.), px(720.)), cx)));
+        let saved = session::Session::load(&session::path())
+            .and_then(|s| s.main)
+            .and_then(|r| r.window_bounds(cx));
+        let bounds = saved.unwrap_or_else(|| {
+            WindowBounds::Windowed(Bounds::centered(None, size(px(1100.), px(720.)), cx))
+        });
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(bounds),

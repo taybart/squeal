@@ -16,7 +16,9 @@ impl Workspace {
             let (cols, rows) = (self.layout.cols, self.layout.rows);
             return self.open_inspector_menu(r, col, row, cols, rows, None);
         }
-        let Some((pane, c, r)) = self.hit(col, row) else { return false };
+        let Some((pane, c, r)) = self.hit(col, row) else {
+            return false;
+        };
         let (cols, rows) = (self.layout.cols, self.layout.rows);
         self.open_pane_menu(pane, c, r, visual, (col, row, cols, rows), None)
     }
@@ -43,23 +45,37 @@ impl Workspace {
             return false;
         }
         let cx = match pane {
-            Focus::Editor => Context { selecting: visual, ..Default::default() },
+            Focus::Editor => Context {
+                selecting: visual,
+                ..Default::default()
+            },
             Focus::Explorer => {
                 self.explorer.point(r);
                 if self.explorer.selected().is_none() {
                     // No tables (no connection, or still loading).
                     return false;
                 }
-                Context { on_table: self.explorer.on_table_row(), detached: self.is_detached(Pane::Explorer), ..Default::default() }
+                Context {
+                    on_table: self.explorer.on_table_row(),
+                    detached: self.is_detached(Pane::Explorer),
+                    ..Default::default()
+                }
             }
             Focus::Results => {
                 let detached = self.is_detached(Pane::Results);
-                let Some(v) = self.results.as_mut() else { return false };
+                let Some(v) = self.results.as_mut() else {
+                    return false;
+                };
                 if v.field_open() {
                     return false;
                 }
                 v.point(r, c);
-                Context { selecting: v.selecting(), dirty: v.dirty() > 0, detached, ..Default::default() }
+                Context {
+                    selecting: v.selecting(),
+                    dirty: v.dirty() > 0,
+                    detached,
+                    ..Default::default()
+                }
             }
         };
         let (col, row, cols, rows) = at;
@@ -73,9 +89,20 @@ impl Workspace {
     /// window `cols` × `rows` cells: the grid's cursor goes to that field,
     /// and the inspector's menu opens there. `window`: Some(Inspector) in its
     /// own window.
-    pub fn open_inspector_menu(&mut self, line: usize, col: usize, row: usize, cols: usize, rows: usize, window: Option<Pane>) -> bool {
+    pub fn open_inspector_menu(
+        &mut self,
+        line: usize,
+        col: usize,
+        row: usize,
+        cols: usize,
+        rows: usize,
+        window: Option<Pane>,
+    ) -> bool {
         self.menu = None;
-        if self.form.is_some() || self.launcher.is_some() || self.results.as_ref().is_none_or(|r| r.field_open()) {
+        if self.form.is_some()
+            || self.launcher.is_some()
+            || self.results.as_ref().is_none_or(|r| r.field_open())
+        {
             return false;
         }
         self.inspector_click(line);
@@ -88,14 +115,18 @@ impl Workspace {
 
     /// A key while the menu is open (it gets them all).
     pub fn menu_key(&mut self, key: &str, app: &mut App) -> Action {
-        let Some(m) = self.menu.as_mut() else { return Action::None };
+        let Some(m) = self.menu.as_mut() else {
+            return Action::None;
+        };
         let pick = m.key(key);
         self.menu_pick(pick, app)
     }
 
     /// A left click while the menu is open: an item, or anywhere else closes it.
     pub fn menu_click(&mut self, col: usize, row: usize, app: &mut App) -> Action {
-        let Some(m) = self.menu.as_ref() else { return Action::None };
+        let Some(m) = self.menu.as_ref() else {
+            return Action::None;
+        };
         let pick = m.click(col, row);
         self.menu_pick(pick, app)
     }

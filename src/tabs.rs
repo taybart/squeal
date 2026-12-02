@@ -39,13 +39,20 @@ impl Tabs {
     pub fn parse(json: &str) -> Result<Tabs, String> {
         let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
         // An empty Lua table encodes as `{}`, so anything but an array is no tabs.
-        let list = v.get("tabs").and_then(|t| t.as_array()).map_or(&[][..], Vec::as_slice);
+        let list = v
+            .get("tabs")
+            .and_then(|t| t.as_array())
+            .map_or(&[][..], Vec::as_slice);
         let list = list
             .iter()
             .filter_map(|t| {
                 Some(Tab {
                     buf: t.get("buf")?.as_i64()?,
-                    name: t.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string(),
+                    name: t
+                        .get("name")
+                        .and_then(|n| n.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
                     conn: t.get("conn").and_then(|c| c.as_str()).map(str::to_string),
                     modified: t.get("modified").and_then(|m| m.as_bool()).unwrap_or(false),
                     table: t.get("table").and_then(|m| m.as_bool()).unwrap_or(false),
@@ -54,7 +61,10 @@ impl Tabs {
                 })
             })
             .collect();
-        Ok(Tabs { list, current: v.get("current").and_then(|c| c.as_i64()) })
+        Ok(Tabs {
+            list,
+            current: v.get("current").and_then(|c| c.as_i64()),
+        })
     }
 
     pub fn contains(&self, buf: i64) -> bool {
@@ -100,11 +110,17 @@ impl Item {
     }
 
     fn badge_text(&self) -> Option<String> {
-        self.badge.as_ref().map(|(l, _)| format!(" {} ", clip(l, MAX_BADGE)))
+        self.badge
+            .as_ref()
+            .map(|(l, _)| format!(" {} ", clip(l, MAX_BADGE)))
     }
 
     fn name_text(&self) -> String {
-        let name = if self.name.is_empty() { "[No Name]" } else { &self.name };
+        let name = if self.name.is_empty() {
+            "[No Name]"
+        } else {
+            &self.name
+        };
         clip(name, MAX_NAME)
     }
 
@@ -146,7 +162,11 @@ impl TabBar {
                 w: 0,
             })
             .collect();
-        Self { items, current: tabs.current, ..Default::default() }
+        Self {
+            items,
+            current: tabs.current,
+            ..Default::default()
+        }
     }
 
     /// Lay the tabs out across `cols` cells (each followed by a 1-cell gap).
@@ -154,10 +174,19 @@ impl TabBar {
     /// current tab whole.
     pub fn place(&mut self, cols: usize) {
         let widths: Vec<usize> = self.items.iter().map(Item::width).collect();
-        let cur = self.items.iter().position(|i| Some(i.buf) == self.current).unwrap_or(0);
+        let cur = self
+            .items
+            .iter()
+            .position(|i| Some(i.buf) == self.current)
+            .unwrap_or(0);
         // First tab shown: move right until the current one ends inside the bar.
         let mut first = 0;
-        let end_of_cur = |first: usize| widths[first..=cur.min(widths.len().saturating_sub(1))].iter().map(|w| w + 1).sum::<usize>();
+        let end_of_cur = |first: usize| {
+            widths[first..=cur.min(widths.len().saturating_sub(1))]
+                .iter()
+                .map(|w| w + 1)
+                .sum::<usize>()
+        };
         while first < cur && end_of_cur(first) > cols {
             first += 1;
         }
@@ -180,11 +209,21 @@ impl TabBar {
 
     /// The tab at bar column `col`.
     pub fn hit(&self, col: usize) -> Option<i64> {
-        self.items.iter().find(|i| i.w > 0 && (i.x..i.x + i.w).contains(&col)).map(|i| i.buf)
+        self.items
+            .iter()
+            .find(|i| i.w > 0 && (i.x..i.x + i.w).contains(&col))
+            .map(|i| i.buf)
     }
 
     /// Paint across `cols` cells on row 0 of `p`.
-    pub fn paint(&self, p: &Painter, window: &mut Window, cx: &mut gpui::App, cols: usize, t: &Theme) {
+    pub fn paint(
+        &self,
+        p: &Painter,
+        window: &mut Window,
+        cx: &mut gpui::App,
+        cols: usize,
+        t: &Theme,
+    ) {
         let (dim_fg, bar_bg) = t.status_nc;
         p.fill(window, 0, 0, cols, bar_bg);
         let red = t.error;
@@ -200,7 +239,10 @@ impl TabBar {
                 let at = p.at(0, item.x);
                 let h = if current { 2.0 } else { 1.0 };
                 let accent = if item.production { red } else { t.title };
-                window.paint_quad(gpui::fill(Bounds::new(point(at.x, at.y), size(p.m.cell_w * item.w as f32, px(h))), hsla(accent)));
+                window.paint_quad(gpui::fill(
+                    Bounds::new(point(at.x, at.y), size(p.m.cell_w * item.w as f32, px(h))),
+                    hsla(accent),
+                ));
             }
             let end = item.x + item.w;
             let mut x = item.x + 1;
@@ -209,7 +251,18 @@ impl TabBar {
                 if x + n < end {
                     let color = t.badge_color(item.badge.as_ref().and_then(|(_, c)| c.as_deref()));
                     p.fill(window, 0, x, n, color);
-                    p.text(window, cx, 0, x, &b, TextStyle { fg: t.bg, bold: true, ..Default::default() });
+                    p.text(
+                        window,
+                        cx,
+                        0,
+                        x,
+                        &b,
+                        TextStyle {
+                            fg: t.bg,
+                            bold: true,
+                            ..Default::default()
+                        },
+                    );
                     x += n + 1;
                 }
             }
@@ -220,7 +273,12 @@ impl TabBar {
             };
             let room = end.saturating_sub(x + 1);
             let name = clip(&item.name_text(), room);
-            let style = TextStyle { fg, bold: current, italic: item.table, ..Default::default() };
+            let style = TextStyle {
+                fg,
+                bold: current,
+                italic: item.table,
+                ..Default::default()
+            };
             p.text(window, cx, 0, x, &name, style);
             if item.dot() && x + name.chars().count() + 2 < end {
                 // Grid edits in the status bar's unsaved-edits color.
@@ -229,7 +287,14 @@ impl TabBar {
                     (false, true) => red,
                     (false, false) => t.comment,
                 };
-                p.text(window, cx, 0, x + name.chars().count() + 1, "●", TextStyle::fg(dot));
+                p.text(
+                    window,
+                    cx,
+                    0,
+                    x + name.chars().count() + 1,
+                    "●",
+                    TextStyle::fg(dot),
+                );
             }
         }
         let arrow = TextStyle::fg(t.comment);
@@ -252,9 +317,16 @@ mod tests {
         let list = names
             .iter()
             .enumerate()
-            .map(|(i, n)| Tab { buf: i as i64 + 1, name: n.to_string(), ..Default::default() })
+            .map(|(i, n)| Tab {
+                buf: i as i64 + 1,
+                name: n.to_string(),
+                ..Default::default()
+            })
             .collect();
-        Tabs { list, current: Some(current) }
+        Tabs {
+            list,
+            current: Some(current),
+        }
     }
 
     #[test]
@@ -265,7 +337,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(t.current, Some(4));
-        assert_eq!(t.list[0], Tab { buf: 1, name: "pg.sql".into(), conn: Some("pg".into()), modified: true, ..Default::default() });
+        assert_eq!(
+            t.list[0],
+            Tab {
+                buf: 1,
+                name: "pg.sql".into(),
+                conn: Some("pg".into()),
+                modified: true,
+                ..Default::default()
+            }
+        );
         assert!(t.list[1].table && t.contains(4) && !t.contains(2));
         // Lua's empty table is `{}`, and nothing is current before a buffer is entered.
         assert_eq!(Tabs::parse(r#"{"tabs":{}}"#).unwrap(), Tabs::default());
@@ -309,7 +390,12 @@ mod tests {
         // Each is 13 + 2 = 15 wide, 16 with its gap: 3 fit in 50 cells.
         let mut bar = TabBar::new(&tabs(&names, 9), |_| None, |_| false);
         bar.place(50);
-        let shown: Vec<i64> = bar.items.iter().filter(|i| i.w > 0).map(|i| i.buf).collect();
+        let shown: Vec<i64> = bar
+            .items
+            .iter()
+            .filter(|i| i.w > 0)
+            .map(|i| i.buf)
+            .collect();
         assert_eq!(shown, vec![7, 8, 9]);
         assert!(bar.more_left && bar.more_right);
         let cur = bar.items.iter().find(|i| i.buf == 9).unwrap();

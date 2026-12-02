@@ -6,7 +6,10 @@ use std::time::Duration;
 
 /// Frames until nvim has been quiet for 300ms; the last one.
 fn settle(nv: &Live) -> Frame {
-    let mut last = nv.frames.recv_timeout(Duration::from_secs(5)).expect("a frame");
+    let mut last = nv
+        .frames
+        .recv_timeout(Duration::from_secs(5))
+        .expect("a frame");
     while let Ok(f) = nv.frames.recv_timeout(Duration::from_millis(300)) {
         last = f;
     }
@@ -15,7 +18,15 @@ fn settle(nv: &Live) -> Frame {
 
 /// Each cell as (text, resolved highlight), so hl ids needn't match.
 fn cells(f: &Frame) -> Vec<Vec<(String, Option<crate::grid::HlAttr>)>> {
-    f.rows.iter().map(|r| r.cells.iter().map(|c| (c.text.clone(), f.hl.get(&c.hl).copied())).collect()).collect()
+    f.rows
+        .iter()
+        .map(|r| {
+            r.cells
+                .iter()
+                .map(|c| (c.text.clone(), f.hl.get(&c.hl).copied()))
+                .collect()
+        })
+        .collect()
 }
 
 /// Multigrid composited must match what nvim draws itself in linegrid mode:
@@ -50,9 +61,18 @@ fn multigrid_composites_like_linegrid() {
         shots.push(settle(&nv));
     }
     let (line, multi) = (&shots[0], &shots[1]);
-    assert!(screen(line).contains("float one"), "setup ran:\n{}", screen(line));
+    assert!(
+        screen(line).contains("float one"),
+        "setup ran:\n{}",
+        screen(line)
+    );
     for (r, (a, b)) in cells(line).iter().zip(cells(multi)).enumerate() {
-        assert!(*a == b, "row {r} differs\nlinegrid:\n{}\nmultigrid:\n{}", screen(line), screen(multi));
+        assert!(
+            *a == b,
+            "row {r} differs\nlinegrid:\n{}\nmultigrid:\n{}",
+            screen(line),
+            screen(multi)
+        );
     }
     assert_eq!(line.rows.len(), multi.rows.len());
     assert_eq!(line.cursor, multi.cursor, "cursor");
@@ -90,6 +110,10 @@ fn field_ignores_winborder_and_winbar() {
     );
     let f = nv.wait("field grid", |f| f.field.is_some());
     let g = f.field.as_ref().unwrap();
-    let text: String = g.rows.iter().flat_map(|r| r.cells.iter().map(|c| c.text.as_str())).collect();
+    let text: String = g
+        .rows
+        .iter()
+        .flat_map(|r| r.cells.iter().map(|c| c.text.as_str()))
+        .collect();
     assert_eq!((g.rows.len(), text.trim_end()), (1, "hello"));
 }

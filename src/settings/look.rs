@@ -55,7 +55,10 @@ impl Look {
             // No background setting: a plain string (both the same).
             None => self.dark.as_deref().or(self.light.as_deref()),
         };
-        Apply { background: dark.map(|d| if d { "dark" } else { "light" }), colorscheme }
+        Apply {
+            background: dark.map(|d| if d { "dark" } else { "light" }),
+            colorscheme,
+        }
     }
 }
 
@@ -81,14 +84,18 @@ pub fn parse(root: &[(Value, Value)], warnings: &mut Vec<String>) -> Look {
                 warnings.push("colorscheme: expected a name or { dark = '…', light = '…' }".into());
             }
         }
-        Some(_) => warnings.push("colorscheme: expected a name or { dark = '…', light = '…' }".into()),
+        Some(_) => {
+            warnings.push("colorscheme: expected a name or { dark = '…', light = '…' }".into())
+        }
     }
     look.background = match get_str(root, "background").as_deref() {
         Some("system") => Some(Background::System),
         Some("dark") => Some(Background::Dark),
         Some("light") => Some(Background::Light),
         Some(other) => {
-            warnings.push(format!("background: expected 'system', 'dark' or 'light', got '{other}'"));
+            warnings.push(format!(
+                "background: expected 'system', 'dark' or 'light', got '{other}'"
+            ));
             None
         }
         None if get(root, "background").is_some() => {
@@ -116,11 +123,19 @@ mod tests {
     use super::*;
 
     fn root(pairs: Vec<(&str, Value)>) -> Vec<(Value, Value)> {
-        pairs.into_iter().map(|(k, v)| (Value::from(k), v)).collect()
+        pairs
+            .into_iter()
+            .map(|(k, v)| (Value::from(k), v))
+            .collect()
     }
 
     fn table(pairs: Vec<(&str, &str)>) -> Value {
-        Value::Map(pairs.into_iter().map(|(k, v)| (Value::from(k), Value::from(v))).collect())
+        Value::Map(
+            pairs
+                .into_iter()
+                .map(|(k, v)| (Value::from(k), Value::from(v)))
+                .collect(),
+        )
     }
 
     fn look(pairs: Vec<(&str, Value)>) -> (Look, Vec<String>) {
@@ -132,40 +147,88 @@ mod tests {
     fn one_scheme_leaves_background_alone() {
         let (l, w) = look(vec![("colorscheme", "gruvbox".into())]);
         assert!(w.is_empty());
-        assert_eq!(l.resolve(false), Apply { background: None, colorscheme: Some("gruvbox") });
+        assert_eq!(
+            l.resolve(false),
+            Apply {
+                background: None,
+                colorscheme: Some("gruvbox")
+            }
+        );
         assert!(look(vec![("colorscheme", "".into())]).0.is_empty());
         assert!(look(vec![]).0.is_empty());
     }
 
     #[test]
     fn per_mode_follows_the_system() {
-        let (l, w) = look(vec![("colorscheme", table(vec![("dark", "gruvbox"), ("light", "catppuccin-latte")]))]);
+        let (l, w) = look(vec![(
+            "colorscheme",
+            table(vec![("dark", "gruvbox"), ("light", "catppuccin-latte")]),
+        )]);
         assert!(w.is_empty());
         assert_eq!(l.background, Some(Background::System));
-        assert_eq!(l.resolve(true), Apply { background: Some("dark"), colorscheme: Some("gruvbox") });
-        assert_eq!(l.resolve(false), Apply { background: Some("light"), colorscheme: Some("catppuccin-latte") });
+        assert_eq!(
+            l.resolve(true),
+            Apply {
+                background: Some("dark"),
+                colorscheme: Some("gruvbox")
+            }
+        );
+        assert_eq!(
+            l.resolve(false),
+            Apply {
+                background: Some("light"),
+                colorscheme: Some("catppuccin-latte")
+            }
+        );
         // A fixed background wins over the system.
         let (l, _) = look(vec![
-            ("colorscheme", table(vec![("dark", "gruvbox"), ("light", "catppuccin-latte")])),
+            (
+                "colorscheme",
+                table(vec![("dark", "gruvbox"), ("light", "catppuccin-latte")]),
+            ),
             ("background", "light".into()),
         ]);
         assert_eq!(l.resolve(true).colorscheme, Some("catppuccin-latte"));
         // Only one mode: used for both, background still follows.
         let (l, _) = look(vec![("colorscheme", table(vec![("light", "dawnfox")]))]);
-        assert_eq!(l.resolve(true), Apply { background: Some("dark"), colorscheme: Some("dawnfox") });
+        assert_eq!(
+            l.resolve(true),
+            Apply {
+                background: Some("dark"),
+                colorscheme: Some("dawnfox")
+            }
+        );
     }
 
     #[test]
     fn background_alone_and_with_one_scheme() {
         let (l, _) = look(vec![("background", "system".into())]);
-        assert_eq!(l.resolve(false), Apply { background: Some("light"), colorscheme: None });
-        let (l, _) = look(vec![("colorscheme", "gruvbox".into()), ("background", "system".into())]);
-        assert_eq!(l.resolve(false), Apply { background: Some("light"), colorscheme: Some("gruvbox") });
+        assert_eq!(
+            l.resolve(false),
+            Apply {
+                background: Some("light"),
+                colorscheme: None
+            }
+        );
+        let (l, _) = look(vec![
+            ("colorscheme", "gruvbox".into()),
+            ("background", "system".into()),
+        ]);
+        assert_eq!(
+            l.resolve(false),
+            Apply {
+                background: Some("light"),
+                colorscheme: Some("gruvbox")
+            }
+        );
     }
 
     #[test]
     fn bad_values_warn() {
-        let (l, w) = look(vec![("background", "dim".into()), ("colorscheme", Value::from(3))]);
+        let (l, w) = look(vec![
+            ("background", "dim".into()),
+            ("colorscheme", Value::from(3)),
+        ]);
         assert!(l.is_empty());
         assert_eq!(w.len(), 2, "{w:?}");
         assert!(w.iter().any(|w| w.contains("got 'dim'")));

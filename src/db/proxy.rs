@@ -30,7 +30,9 @@ impl Forward {
     /// unreachable host fails here, with the reason), then listen.
     pub async fn open(proxy: &Proxy, host: &str, port: u16) -> Result<Forward, String> {
         drop(connect(proxy, host, port).await?);
-        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("no free local port: {e}"))?;
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| format!("no free local port: {e}"))?;
         let local = listener.local_addr().map_err(|e| e.to_string())?.port();
         let (proxy, host) = (proxy.clone(), host.to_string());
         let task = tokio::spawn(async move {
@@ -54,8 +56,12 @@ impl Forward {
 pub async fn connect(proxy: &Proxy, host: &str, port: u16) -> Result<TcpStream, String> {
     let what = format!("proxy {}:{}", proxy.host, proxy.port);
     let fut = async {
-        let mut s = TcpStream::connect((proxy.host.as_str(), proxy.port)).await.map_err(|e| format!("{what}: {e}"))?;
-        handshake(&mut s, proxy, host, port).await.map_err(|e| format!("{what}: {e}"))?;
+        let mut s = TcpStream::connect((proxy.host.as_str(), proxy.port))
+            .await
+            .map_err(|e| format!("{what}: {e}"))?;
+        handshake(&mut s, proxy, host, port)
+            .await
+            .map_err(|e| format!("{what}: {e}"))?;
         Ok(s)
     };
     tokio::time::timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS), fut)
@@ -80,7 +86,10 @@ async fn handshake(s: &mut TcpStream, proxy: &Proxy, host: &str, port: u16) -> R
         0x00 => {}
         0x02 if auth => {
             // RFC 1929.
-            let (u, p) = (proxy.user.as_deref().unwrap_or(""), proxy.password.as_deref().unwrap_or(""));
+            let (u, p) = (
+                proxy.user.as_deref().unwrap_or(""),
+                proxy.password.as_deref().unwrap_or(""),
+            );
             if u.len() > 255 || p.len() > 255 {
                 return Err("username or password too long".into());
             }
@@ -95,13 +104,19 @@ async fn handshake(s: &mut TcpStream, proxy: &Proxy, host: &str, port: u16) -> R
                 return Err("username/password rejected".into());
             }
         }
-        0xff | 0x02 => return Err("needs a username and password (socks5://user:pass@host:port)".into()),
+        0xff | 0x02 => {
+            return Err("needs a username and password (socks5://user:pass@host:port)".into())
+        }
         m => return Err(format!("asked for unsupported auth method {m}")),
     }
     // CONNECT: an IP literal as an address, anything else as a name for
     // the proxy to resolve.
     let mut req = vec![5, 1, 0];
-    match host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>() {
+    match host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+    {
         Ok(std::net::IpAddr::V4(ip)) => {
             req.push(1);
             req.extend_from_slice(&ip.octets());
@@ -200,7 +215,9 @@ mod tests {
                         return;
                     }
                     let mut up = TcpStream::connect(("127.0.0.1", upstream)).await.unwrap();
-                    c.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0]).await.unwrap();
+                    c.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+                        .await
+                        .unwrap();
                     let _ = tokio::io::copy_bidirectional(&mut c, &mut up).await;
                 });
             }
@@ -224,7 +241,11 @@ mod tests {
     }
 
     fn rt() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap()
     }
 
     async fn roundtrip(port: u16) -> Vec<u8> {
@@ -238,10 +259,18 @@ mod tests {
     #[test]
     fn forwards_by_name() {
         rt().block_on(async {
-            let p = Proxy { host: "127.0.0.1".into(), port: fake_proxy(echo().await, false).await, ..Default::default() };
+            let p = Proxy {
+                host: "127.0.0.1".into(),
+                port: fake_proxy(echo().await, false).await,
+                ..Default::default()
+            };
             let f = Forward::open(&p, "db.tailnet", 5432).await.unwrap();
             assert_eq!(roundtrip(f.port).await, b"ping");
-            assert_eq!(roundtrip(f.port).await, b"ping", "each connection gets its own hop");
+            assert_eq!(
+                roundtrip(f.port).await,
+                b"ping",
+                "each connection gets its own hop"
+            );
         });
     }
 

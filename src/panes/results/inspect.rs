@@ -41,7 +41,11 @@ fn wrap(text: &str, w: usize) -> Vec<String> {
     let w = w.max(1);
     let mut out = Vec::new();
     for line in text.split('\n') {
-        let chars: Vec<char> = line.chars().filter(|&c| c != '\r').map(|c| if c == '\t' { ' ' } else { c }).collect();
+        let chars: Vec<char> = line
+            .chars()
+            .filter(|&c| c != '\r')
+            .map(|c| if c == '\t' { ' ' } else { c })
+            .collect();
         if chars.is_empty() {
             out.push(String::new());
         }
@@ -86,7 +90,14 @@ impl ResultsView {
 
     /// Name column width and value width for a panel `w` wide.
     fn inspect_cols(&self, w: usize) -> (usize, usize) {
-        let longest = self.set.result.columns.iter().map(|c| c.name.chars().count()).max().unwrap_or(4);
+        let longest = self
+            .set
+            .result
+            .columns
+            .iter()
+            .map(|c| c.name.chars().count())
+            .max()
+            .unwrap_or(4);
         let name = longest.clamp(4, w / 3);
         // One cell of padding on the left, two between name and value.
         (name, w.saturating_sub(name + 3).max(1))
@@ -106,9 +117,16 @@ impl ResultsView {
             let mut lines = wrap(&text, vw);
             if lines.len() > MAX_VALUE_LINES {
                 lines.truncate(MAX_VALUE_LINES);
-                lines.push(format!("… {} more lines (E)", wrap(&text, vw).len() - MAX_VALUE_LINES));
+                lines.push(format!(
+                    "… {} more lines (E)",
+                    wrap(&text, vw).len() - MAX_VALUE_LINES
+                ));
             }
-            out.extend(lines.into_iter().enumerate().map(|(i, text)| Line { col: c, first: i == 0, text }));
+            out.extend(lines.into_iter().enumerate().map(|(i, text)| Line {
+                col: c,
+                first: i == 0,
+                text,
+            }));
         }
         out
     }
@@ -118,7 +136,10 @@ impl ResultsView {
     fn inspect_top_for(&self, lines: &[Line], h: usize) -> usize {
         let col = self.cursor.1;
         let start = lines.iter().position(|l| l.col == col).unwrap_or(0);
-        let end = lines.iter().rposition(|l| l.col == col).map_or(start, |e| e + 1);
+        let end = lines
+            .iter()
+            .rposition(|l| l.col == col)
+            .map_or(start, |e| e + 1);
         let mut top = self.inspect_top;
         if start < top {
             top = start;
@@ -139,14 +160,21 @@ impl ResultsView {
 
     /// The wheel over the inspector: scroll it by `n` lines.
     pub fn inspect_scroll(&mut self, n: isize) {
-        let Some(w) = self.inspect_width() else { return };
-        let max = self.inspect_lines(w).len().saturating_sub(self.inspect_size.1);
+        let Some(w) = self.inspect_width() else {
+            return;
+        };
+        let max = self
+            .inspect_lines(w)
+            .len()
+            .saturating_sub(self.inspect_size.1);
         self.inspect_top = (self.inspect_top as isize + n).clamp(0, max as isize) as usize;
     }
 
     /// A click on the inspector's `row`: go to that field.
     pub fn inspect_click(&mut self, row: usize) {
-        let Some(w) = self.inspect_width() else { return };
+        let Some(w) = self.inspect_width() else {
+            return;
+        };
         if row >= self.inspect_size.1 {
             return;
         }
@@ -172,9 +200,18 @@ impl ResultsView {
     ) {
         let h = rows.saturating_sub(1);
         let row = self.cursor.0;
-        let (new, deleted, changed) =
-            (self.changes.is_new(row), self.changes.is_deleted(row), self.changes.row_changed(row));
-        let table = self.set.edit.as_ref().ok().map(|e| &e.table).or(self.set.table.as_ref());
+        let (new, deleted, changed) = (
+            self.changes.is_new(row),
+            self.changes.is_deleted(row),
+            self.changes.row_changed(row),
+        );
+        let table = self
+            .set
+            .edit
+            .as_ref()
+            .ok()
+            .map(|e| &e.table)
+            .or(self.set.table.as_ref());
         let left = table.map_or_else(|| "row".to_string(), |t| t.label());
         let right = if self.rows() == 0 {
             "no rows".to_string()
@@ -182,7 +219,13 @@ impl ResultsView {
             "new row".into()
         } else {
             let more = if self.set.result.truncated { "+" } else { "" };
-            let state = if deleted { "deleted  " } else if changed { "changed  " } else { "" };
+            let state = if deleted {
+                "deleted  "
+            } else if changed {
+                "changed  "
+            } else {
+                ""
+            };
             format!("{state}{}/{}{more}", row + 1, self.set.result.rows.len())
         };
         p.status(window, cx, h, w, "", badge, &left, &right, false, t);
@@ -199,7 +242,13 @@ impl ResultsView {
             let shown = self.shown(row, l.col);
             let is_changed = matches!(shown, Some(Shown::Changed(_))) && !new;
             if here {
-                p.fill(window, y, 0, w, if focused { t.visual.1 } else { t.cursor_line });
+                p.fill(
+                    window,
+                    y,
+                    0,
+                    w,
+                    if focused { t.visual.1 } else { t.cursor_line },
+                );
             } else if is_changed {
                 p.fill(window, y, vx - 1, w.saturating_sub(vx - 1), t.diff_text);
             }
@@ -208,15 +257,35 @@ impl ResultsView {
             if l.first || y == 0 {
                 let name = &self.set.result.columns[l.col].name;
                 let fg = if here && focused { t.visual.0 } else { t.title };
-                p.text(window, cx, y, 1, &clip(name, nw), TextStyle { fg, bold: here, italic: !l.first, ..Default::default() });
+                p.text(
+                    window,
+                    cx,
+                    y,
+                    1,
+                    &clip(name, nw),
+                    TextStyle {
+                        fg,
+                        bold: here,
+                        italic: !l.first,
+                        ..Default::default()
+                    },
+                );
             }
             let mut st = match shown {
                 Some(Shown::Clean(v) | Shown::Changed(v)) => match v {
-                    Cell::Null => TextStyle { fg: t.dim, italic: true, ..Default::default() },
+                    Cell::Null => TextStyle {
+                        fg: t.dim,
+                        italic: true,
+                        ..Default::default()
+                    },
                     Cell::Bytes(_) | Cell::Unsupported(_) => TextStyle::fg(t.dim),
                     _ => TextStyle::fg(t.fg),
                 },
-                Some(Shown::Default) => TextStyle { fg: t.dim, italic: true, ..Default::default() },
+                Some(Shown::Default) => TextStyle {
+                    fg: t.dim,
+                    italic: true,
+                    ..Default::default()
+                },
                 None => TextStyle::fg(t.dim),
             };
             if here && focused && st.fg == t.fg {
@@ -225,7 +294,11 @@ impl ResultsView {
                 st.fg = t.diff_text_fg;
             }
             if deleted {
-                st = TextStyle { fg: t.dim, strike: true, ..st };
+                st = TextStyle {
+                    fg: t.dim,
+                    strike: true,
+                    ..st
+                };
             }
             p.text(window, cx, y, vx, &l.text, st);
         }
@@ -245,9 +318,16 @@ mod tests {
 
     #[test]
     fn json_is_pretty_printed() {
-        assert_eq!(pretty(r#"{"a":[1,2]}"#.into(), "jsonb"), "{\n  \"a\": [\n    1,\n    2\n  ]\n}");
+        assert_eq!(
+            pretty(r#"{"a":[1,2]}"#.into(), "jsonb"),
+            "{\n  \"a\": [\n    1,\n    2\n  ]\n}"
+        );
         assert_eq!(pretty("[not json".into(), "text"), "[not json");
-        assert_eq!(pretty("42".into(), "json"), "42", "scalars stay as they are");
+        assert_eq!(
+            pretty("42".into(), "json"),
+            "42",
+            "scalars stay as they are"
+        );
         assert_eq!(pretty("plain".into(), "text"), "plain");
     }
 }

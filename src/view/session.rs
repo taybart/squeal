@@ -56,11 +56,14 @@ impl NvimView {
     /// Not before the last one is restored (the first settings load), so a
     /// quick quit doesn't forget it.
     pub(super) fn save_session_soon(&mut self, cx: &mut Context<Self>) {
-        if self.session_path.is_none() || !self.app.settings_loaded() || self.app.session.is_some() {
+        if self.session_path.is_none() || !self.app.settings_loaded() || self.app.session.is_some()
+        {
             return;
         }
         let text = self.session_now().to_json();
-        if text == self.session_saved || self._session_save.as_ref().is_some_and(|(t, _)| *t == text) {
+        if text == self.session_saved
+            || self._session_save.as_ref().is_some_and(|(t, _)| *t == text)
+        {
             return;
         }
         let task = cx.spawn(async move |this, cx| {
@@ -71,7 +74,9 @@ impl NvimView {
     }
 
     pub(super) fn save_session_now(&mut self) {
-        let Some(path) = &self.session_path else { return };
+        let Some(path) = &self.session_path else {
+            return;
+        };
         if !self.app.settings_loaded() || self.app.session.is_some() {
             return;
         }
@@ -82,7 +87,10 @@ impl NvimView {
         }
         match Session::save(&text, path) {
             Ok(()) => self.session_saved = text,
-            Err(e) => eprintln!("squeal: couldn't save the session to {}: {e}", path.display()),
+            Err(e) => eprintln!(
+                "squeal: couldn't save the session to {}: {e}",
+                path.display()
+            ),
         }
     }
 }

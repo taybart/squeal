@@ -75,13 +75,25 @@ pub enum Outcome {
     Notify(String),
     /// Open a cell's value in an nvim buffer; `:w` sends it back by `id`
     /// (empty id: read-only view).
-    EditInNvim { id: String, text: String, filetype: String },
-    Save { table: TableRef, edits: Vec<Edit> },
+    EditInNvim {
+        id: String,
+        text: String,
+        filetype: String,
+    },
+    Save {
+        table: TableRef,
+        edits: Vec<Edit>,
+    },
     /// Open the connection launcher.
     ShowConnections,
     /// Edit in a one-line nvim field drawn over the cell; it comes back
     /// through `ResultsView::field_done` with the same `id`.
-    OpenField { id: String, text: String, width: usize, start: &'static str },
+    OpenField {
+        id: String,
+        text: String,
+        width: usize,
+        start: &'static str,
+    },
 }
 
 /// `<C-w>` window motions shared by every pane: where they go from `from`.
@@ -116,25 +128,42 @@ pub struct TextStyle {
 
 impl TextStyle {
     pub fn fg(fg: u32) -> Self {
-        Self { fg, ..Default::default() }
+        Self {
+            fg,
+            ..Default::default()
+        }
     }
 }
 
 impl Painter<'_> {
     pub fn at(&self, row: usize, col: usize) -> Point<Pixels> {
-        point(self.origin.x + self.m.cell_w * col as f32, self.origin.y + self.m.cell_h * row as f32)
+        point(
+            self.origin.x + self.m.cell_w * col as f32,
+            self.origin.y + self.m.cell_h * row as f32,
+        )
     }
 
     pub fn fill(&self, window: &mut Window, row: usize, col: usize, cols: usize, color: u32) {
         if cols == 0 {
             return;
         }
-        let b = Bounds::new(self.at(row, col), size(self.m.cell_w * cols as f32, self.m.cell_h));
+        let b = Bounds::new(
+            self.at(row, col),
+            size(self.m.cell_w * cols as f32, self.m.cell_h),
+        );
         window.paint_quad(fill(b, hsla(color)));
     }
 
     /// One line of text, snapped to cells.
-    pub fn text(&self, window: &mut Window, cx: &mut App, row: usize, col: usize, s: &str, st: TextStyle) {
+    pub fn text(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+        row: usize,
+        col: usize,
+        s: &str,
+        st: TextStyle,
+    ) {
         if s.trim().is_empty() {
             return;
         }
@@ -143,17 +172,33 @@ impl Painter<'_> {
             font: self.font.font(st.bold, st.italic),
             color: hsla(st.fg),
             background_color: None,
-            underline: st.underline.then(|| gpui::UnderlineStyle { thickness: px(1.0), color: Some(hsla(st.fg)), wavy: false }),
-            strikethrough: st.strike.then(|| gpui::StrikethroughStyle { thickness: px(1.0), color: Some(hsla(st.fg)) }),
+            underline: st.underline.then(|| gpui::UnderlineStyle {
+                thickness: px(1.0),
+                color: Some(hsla(st.fg)),
+                wavy: false,
+            }),
+            strikethrough: st.strike.then(|| gpui::StrikethroughStyle {
+                thickness: px(1.0),
+                color: Some(hsla(st.fg)),
+            }),
         };
-        let line = window.text_system().shape_line(s.to_string().into(), self.m.font_size, &[run], Some(self.m.cell_w));
-        line.paint(self.at(row, col), self.m.cell_h, window, cx).ok();
+        let line = window.text_system().shape_line(
+            s.to_string().into(),
+            self.m.font_size,
+            &[run],
+            Some(self.m.cell_w),
+        );
+        line.paint(self.at(row, col), self.m.cell_h, window, cx)
+            .ok();
     }
 
     /// A 1px vertical rule through the middle of cell `col`'s left edge.
     pub fn vrule(&self, window: &mut Window, col: usize, row: usize, rows: usize, color: u32) {
         let p = self.at(row, col);
-        let b = Bounds::new(point(p.x - px(0.5), p.y), size(px(1.0), self.m.cell_h * rows as f32));
+        let b = Bounds::new(
+            point(p.x - px(0.5), p.y),
+            size(px(1.0), self.m.cell_h * rows as f32),
+        );
         window.paint_quad(fill(b, hsla(color)));
     }
 
@@ -175,7 +220,11 @@ impl Painter<'_> {
     ) {
         let (fg, bg) = if focused { t.status } else { t.status_nc };
         self.fill(window, row, 0, cols, bg);
-        let style = TextStyle { fg, bold: focused, ..Default::default() };
+        let style = TextStyle {
+            fg,
+            bold: focused,
+            ..Default::default()
+        };
         let mut x = 1;
         let prefix = clip(prefix, cols.saturating_sub(x + 1));
         self.text(window, cx, row, x, &prefix, style);
@@ -185,7 +234,18 @@ impl Painter<'_> {
             let w = label.chars().count();
             if x + w + 1 < cols {
                 self.fill(window, row, x, w, b.color);
-                self.text(window, cx, row, x, &label, TextStyle { fg: t.bg, bold: true, ..Default::default() });
+                self.text(
+                    window,
+                    cx,
+                    row,
+                    x,
+                    &label,
+                    TextStyle {
+                        fg: t.bg,
+                        bold: true,
+                        ..Default::default()
+                    },
+                );
                 x += w + 1;
             }
         }
@@ -208,11 +268,14 @@ pub struct Badge {
 
 /// Fit to `w` cells, ending in `…` when cut. Newlines and tabs become one cell.
 pub fn clip(s: &str, w: usize) -> String {
-    let s: String = s.chars().map(|c| match c {
-        '\n' => '↵',
-        '\t' | '\r' => ' ',
-        c => c,
-    }).collect();
+    let s: String = s
+        .chars()
+        .map(|c| match c {
+            '\n' => '↵',
+            '\t' | '\r' => ' ',
+            c => c,
+        })
+        .collect();
     if s.chars().count() <= w {
         return s;
     }

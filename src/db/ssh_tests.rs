@@ -55,11 +55,18 @@ fn fake_ssh() {
 }
 
 fn rt() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
 }
 
 fn host(h: &str) -> Ssh {
-    Ssh { host: h.into(), ..Default::default() }
+    Ssh {
+        host: h.into(),
+        ..Default::default()
+    }
 }
 
 #[test]
@@ -84,7 +91,9 @@ fn tunnel_forwards_and_reports_ssh_errors() {
         });
         let t = Tunnel::open(&host("box"), "127.0.0.1", port).await.unwrap();
         assert!(t.alive());
-        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", t.port)).await.unwrap();
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", t.port))
+            .await
+            .unwrap();
         s.write_all(b"ping").await.unwrap();
         let mut got = [0u8; 4];
         s.read_exact(&mut got).await.unwrap();
@@ -94,10 +103,18 @@ fn tunnel_forwards_and_reports_ssh_errors() {
         drop(t);
         drop(s);
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        assert!(tokio::net::TcpStream::connect(("127.0.0.1", local)).await.is_err());
+        assert!(tokio::net::TcpStream::connect(("127.0.0.1", local))
+            .await
+            .is_err());
 
-        let e = Tunnel::open(&host("unreachable"), "localhost", 5432).await.err().unwrap();
-        assert!(e.starts_with("ssh unreachable: ssh: Could not resolve hostname"), "{e}");
+        let e = Tunnel::open(&host("unreachable"), "localhost", 5432)
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            e.starts_with("ssh unreachable: ssh: Could not resolve hostname"),
+            "{e}"
+        );
     });
 }
 
@@ -105,7 +122,10 @@ fn tunnel_forwards_and_reports_ssh_errors() {
 fn sqlite_over_ssh_matches_the_local_driver() {
     fake_ssh();
     let local = sqlite_fixture("ssh-remote");
-    let remote = Connection { ssh: Some(host("box")), ..local.clone() };
+    let remote = Connection {
+        ssh: Some(host("box")),
+        ..local.clone()
+    };
     rt().block_on(async {
         let l = open(&local).await.unwrap();
         let r = open(&remote).await.unwrap();
@@ -148,10 +168,22 @@ fn sqlite_over_ssh_matches_the_local_driver() {
         super::driver_tests::check_transactions(&*r, &*l, "things").await;
     });
     // A missing file isn't created; an unreachable host says so.
-    let gone = Connection { path: Some("/definitely/not/here.db".into()), ..remote.clone() };
+    let gone = Connection {
+        path: Some("/definitely/not/here.db".into()),
+        ..remote.clone()
+    };
     let e = rt().block_on(open(&gone)).err().unwrap();
-    assert!(e.contains("no such file") && e.contains("/definitely/not/here.db"), "{e}");
-    let e = rt().block_on(open(&Connection { ssh: Some(host("unreachable")), ..remote })).err().unwrap();
+    assert!(
+        e.contains("no such file") && e.contains("/definitely/not/here.db"),
+        "{e}"
+    );
+    let e = rt()
+        .block_on(open(&Connection {
+            ssh: Some(host("unreachable")),
+            ..remote
+        }))
+        .err()
+        .unwrap();
     assert!(e.contains("Could not resolve hostname"), "{e}");
     let _ = std::fs::remove_file(local.path.unwrap());
 }

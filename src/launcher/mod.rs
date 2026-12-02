@@ -91,10 +91,17 @@ pub struct Launcher {
 impl Launcher {
     /// Over `entries`, with the cursor on the active connection, else `default`.
     pub fn new(entries: Vec<ConnEntry>, active: Option<String>, default: Option<&str>) -> Self {
-        let mut l = Self { active, ..Default::default() };
+        let mut l = Self {
+            active,
+            ..Default::default()
+        };
         l.set_entries(entries);
         let want = l.active.clone().or(default.map(str::to_string));
-        if let Some(at) = want.and_then(|w| l.items.iter().position(|i| matches!(i, Item::Conn(e, _) if l.entries[*e].name == w))) {
+        if let Some(at) = want.and_then(|w| {
+            l.items
+                .iter()
+                .position(|i| matches!(i, Item::Conn(e, _) if l.entries[*e].name == w))
+        }) {
             l.cursor = at;
         }
         l
@@ -163,11 +170,15 @@ impl Launcher {
             // a word has to be nearly whole: a piece per 3 letters.
             let in_name = fuzzy::score(word, &e.name, usize::MAX).map(|(s, p)| (s + 20, p));
             let pieces = word.chars().count().div_ceil(3).max(1);
-            let elsewhere = [Some(folder.as_str()), e.label.as_deref(), Some(e.summary.as_str())]
-                .into_iter()
-                .flatten()
-                .filter_map(|h| fuzzy::score(word, h, pieces).map(|(s, _)| s))
-                .max();
+            let elsewhere = [
+                Some(folder.as_str()),
+                e.label.as_deref(),
+                Some(e.summary.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(|h| fuzzy::score(word, h, pieces).map(|(s, _)| s))
+            .max();
             match (in_name, elsewhere) {
                 (Some((s, p)), other) if other.is_none_or(|o| s >= o) => {
                     total += s;
@@ -175,7 +186,6 @@ impl Launcher {
                 }
                 (_, Some(o)) => total += o,
                 _ => return None, // (None, None): the guard covers the rest
-
             }
         }
         hits.sort_unstable();
@@ -193,15 +203,23 @@ impl Launcher {
         if self.query.trim().is_empty() {
             items.extend((0..self.entries.len()).map(|i| Item::Conn(i, Vec::new())));
         } else {
-            let mut ranked: Vec<(i32, usize, Vec<usize>)> =
-                self.entries.iter().enumerate().filter_map(|(i, e)| self.rank(e).map(|(s, p)| (s, i, p))).collect();
+            let mut ranked: Vec<(i32, usize, Vec<usize>)> = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| self.rank(e).map(|(s, p)| (s, i, p)))
+                .collect();
             ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
             items.extend(ranked.into_iter().map(|(_, i, p)| Item::Conn(i, p)));
         }
         items.push(Item::New);
         self.items = items;
         self.cursor = keep
-            .and_then(|k| self.items.iter().position(|i| matches!(i, Item::Conn(e, _) if self.entries[*e].name == k)))
+            .and_then(|k| {
+                self.items
+                    .iter()
+                    .position(|i| matches!(i, Item::Conn(e, _) if self.entries[*e].name == k))
+            })
             .unwrap_or(0);
         self.top = 0;
         self.clamp();
@@ -260,7 +278,9 @@ impl Launcher {
             "<Down>" | "<C-n>" | "<C-j>" | "<Tab>" => self.go(1),
             "<Up>" | "<C-p>" | "<C-k>" | "<S-Tab>" => self.go(-1),
             "<PageDown>" | "<C-d>" => self.go(self.body_rows() as isize / 2),
-            "<PageUp>" | "<C-u>" if self.query.is_empty() => self.go(-(self.body_rows() as isize) / 2),
+            "<PageUp>" | "<C-u>" if self.query.is_empty() => {
+                self.go(-(self.body_rows() as isize) / 2)
+            }
             "<C-u>" => {
                 self.query.clear();
                 self.refilter(None);
@@ -271,7 +291,9 @@ impl Launcher {
             }
             "<C-w>" => {
                 let t = self.query.trim_end().len();
-                let cut = self.query[..t].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+                let cut = self.query[..t]
+                    .rfind(char::is_whitespace)
+                    .map_or(0, |i| i + 1);
                 self.query.truncate(cut);
                 self.refilter(None);
             }
@@ -282,11 +304,16 @@ impl Launcher {
                 }
             }
             "<C-x>" => {
-                let Some(Item::Conn(i, _)) = self.items.get(self.cursor) else { return LauncherOutcome::None };
+                let Some(Item::Conn(i, _)) = self.items.get(self.cursor) else {
+                    return LauncherOutcome::None;
+                };
                 let e = &self.entries[*i];
                 match e.source {
                     Source::Settings => {
-                        return LauncherOutcome::Notify(format!("'{}' is in config.lua; remove it there (⌃e opens it)", e.name))
+                        return LauncherOutcome::Notify(format!(
+                            "'{}' is in config.lua; remove it there (⌃e opens it)",
+                            e.name
+                        ))
                     }
                     // Unsaved: nothing to lose but the entry.
                     Source::Temp => return LauncherOutcome::Delete(e.name.clone()),
@@ -316,7 +343,9 @@ impl Launcher {
         if col < x0 || row < y0 || col >= x0 + w || row >= y0 + h {
             return LauncherOutcome::Close;
         }
-        let Some(r) = (row - y0).checked_sub(list_y()) else { return LauncherOutcome::None };
+        let Some(r) = (row - y0).checked_sub(list_y()) else {
+            return LauncherOutcome::None;
+        };
         if r >= self.body_rows() || self.top + r >= self.items.len() {
             return LauncherOutcome::None;
         }

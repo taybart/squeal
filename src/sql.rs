@@ -47,7 +47,9 @@ pub fn split(text: &str) -> Vec<Range<usize>> {
                     .position(|c| !(c.is_ascii_alphanumeric() || *c == b'_'))
                     .map(|p| i + 1 + p);
                 match tag_end {
-                    Some(e) if b[e] == b'$' && !b[i + 1..e].first().is_some_and(u8::is_ascii_digit) => {
+                    Some(e)
+                        if b[e] == b'$' && !b[i + 1..e].first().is_some_and(u8::is_ascii_digit) =>
+                    {
                         let tag = &b[i..=e];
                         let body = e + 1;
                         i = b[body..]
@@ -109,8 +111,13 @@ pub fn statement_at(text: &str, offset: usize) -> Option<&str> {
         .find(|r| r.start <= offset && offset < r.end)
         .or_else(|| {
             // Gap: prefer the statement that ends on the cursor's line.
-            let line_start = text[..offset.min(text.len())].rfind('\n').map_or(0, |p| p + 1);
-            stmts.iter().rev().find(|r| r.end <= offset && r.end > line_start)
+            let line_start = text[..offset.min(text.len())]
+                .rfind('\n')
+                .map_or(0, |p| p + 1);
+            stmts
+                .iter()
+                .rev()
+                .find(|r| r.end <= offset && r.end > line_start)
         })
         .or_else(|| stmts.iter().find(|r| r.start >= offset))
         .or_else(|| stmts.last())?;
@@ -201,10 +208,15 @@ fn tokens(sql: &str) -> Option<Vec<Tok>> {
             }
             c if c.is_alphabetic() || c == '_' => {
                 let start = i;
-                while i < b.len() && (sql[i..].chars().next()?.is_alphanumeric() || b[i] == b'_' || b[i] == b'$') {
+                while i < b.len()
+                    && (sql[i..].chars().next()?.is_alphanumeric() || b[i] == b'_' || b[i] == b'$')
+                {
                     i += sql[i..].chars().next()?.len_utf8();
                 }
-                out.push(Tok::Ident(Ident { text: sql[start..i].to_string(), quoted: false }));
+                out.push(Tok::Ident(Ident {
+                    text: sql[start..i].to_string(),
+                    quoted: false,
+                }));
             }
             c if c.is_ascii_digit() || c == '$' || c == '?' => {
                 i += 1;
@@ -233,7 +245,9 @@ fn kw(t: Option<&Tok>, word: &str) -> bool {
 pub fn changes_data(sql: &str) -> bool {
     let Some(toks) = tokens(sql) else { return true };
     let has = |words: &[&str]| toks.iter().any(|t| words.iter().any(|w| kw(Some(t), w)));
-    let Some(Tok::Ident(first)) = toks.first() else { return !toks.is_empty() };
+    let Some(Tok::Ident(first)) = toks.first() else {
+        return !toks.is_empty();
+    };
     if first.quoted {
         return true;
     }
@@ -241,8 +255,8 @@ pub fn changes_data(sql: &str) -> bool {
         "select" => has(&["into"]),
         "with" => has(&["insert", "update", "delete", "merge", "into", "truncate"]),
         "explain" => has(&["analyze", "analyse"]),
-        "show" | "values" | "table" | "begin" | "start" | "commit" | "end" | "rollback" | "abort" | "savepoint"
-        | "release" | "set" | "reset" => false,
+        "show" | "values" | "table" | "begin" | "start" | "commit" | "end" | "rollback"
+        | "abort" | "savepoint" | "release" | "set" | "reset" => false,
         _ => true,
     }
 }
@@ -250,10 +264,17 @@ pub fn changes_data(sql: &str) -> bool {
 /// Whether a statement changes what tables or columns exist (create, alter,
 /// drop, rename…), so completion and the explorer should list them again.
 pub fn changes_schema(sql: &str) -> bool {
-    let Some(toks) = tokens(sql) else { return false };
-    let Some(Tok::Ident(first)) = toks.first() else { return false };
+    let Some(toks) = tokens(sql) else {
+        return false;
+    };
+    let Some(Tok::Ident(first)) = toks.first() else {
+        return false;
+    };
     !first.quoted
-        && matches!(first.text.to_ascii_lowercase().as_str(), "create" | "alter" | "drop" | "rename" | "import")
+        && matches!(
+            first.text.to_ascii_lowercase().as_str(),
+            "create" | "alter" | "drop" | "rename" | "import"
+        )
 }
 
 /// Whether a statement may open a transaction that outlives it (`begin`,
@@ -263,7 +284,10 @@ pub fn opens_transaction(sql: &str) -> bool {
     let Some(toks) = tokens(sql) else { return true };
     match toks.first() {
         Some(Tok::Ident(first)) if !first.quoted => {
-            matches!(first.text.to_ascii_lowercase().as_str(), "begin" | "start" | "savepoint")
+            matches!(
+                first.text.to_ascii_lowercase().as_str(),
+                "begin" | "start" | "savepoint"
+            )
         }
         _ => false,
     }
@@ -285,7 +309,9 @@ pub fn simple_select(sql: &str) -> Option<(Option<Ident>, Ident)> {
     } else {
         loop {
             match it.next()? {
-                Tok::Ident(id) if !(id.quoted == false && ["distinct", "all", "from"].iter().any(|k| id.matches(k))) => {}
+                Tok::Ident(id)
+                    if !(id.quoted == false
+                        && ["distinct", "all", "from"].iter().any(|k| id.matches(k))) => {}
                 _ => return None,
             }
             match it.peek() {
@@ -299,10 +325,14 @@ pub fn simple_select(sql: &str) -> Option<(Option<Ident>, Ident)> {
     if !kw(it.next(), "from") {
         return None;
     }
-    let Tok::Ident(first) = it.next()? else { return None };
+    let Tok::Ident(first) = it.next()? else {
+        return None;
+    };
     let (schema, table) = if it.peek() == Some(&&Tok::Sym('.')) {
         it.next();
-        let Tok::Ident(t) = it.next()? else { return None };
+        let Tok::Ident(t) = it.next()? else {
+            return None;
+        };
         (Some(first.clone()), t.clone())
     } else {
         (None, first.clone())
@@ -311,10 +341,21 @@ pub fn simple_select(sql: &str) -> Option<(Option<Ident>, Ident)> {
     let rest: Vec<&Tok> = it.collect();
     match rest.first() {
         None | Some(Tok::Sym(';')) => {}
-        Some(t) if ["where", "order", "limit", "offset", "fetch", "for"].iter().any(|k| kw(Some(t), k)) => {}
+        Some(t)
+            if ["where", "order", "limit", "offset", "fetch", "for"]
+                .iter()
+                .any(|k| kw(Some(t), k)) => {}
         _ => return None,
     }
-    let banned = ["union", "intersect", "except", "group", "having", "join", "window"];
+    let banned = [
+        "union",
+        "intersect",
+        "except",
+        "group",
+        "having",
+        "join",
+        "window",
+    ];
     if rest.iter().any(|t| banned.iter().any(|k| kw(Some(t), k))) {
         return None;
     }
@@ -341,10 +382,22 @@ mod select_tests {
     #[test]
     fn editable_shapes() {
         assert_eq!(tbl("select * from users"), Some("users".into()));
-        assert_eq!(tbl("SELECT id, name FROM public.users WHERE id > 3 ORDER BY id LIMIT 10;"), Some("public.users".into()));
-        assert_eq!(tbl("select * from \"Weird \"\"T\"\"\" limit 100"), Some("Weird \"T\"".into()));
-        assert_eq!(tbl("-- hi\nselect * /* c */ from t where s = 'a '' join b'"), Some("t".into()));
-        assert_eq!(tbl("select * from t where id in (select id from u)"), Some("t".into()));
+        assert_eq!(
+            tbl("SELECT id, name FROM public.users WHERE id > 3 ORDER BY id LIMIT 10;"),
+            Some("public.users".into())
+        );
+        assert_eq!(
+            tbl("select * from \"Weird \"\"T\"\"\" limit 100"),
+            Some("Weird \"T\"".into())
+        );
+        assert_eq!(
+            tbl("-- hi\nselect * /* c */ from t where s = 'a '' join b'"),
+            Some("t".into())
+        );
+        assert_eq!(
+            tbl("select * from t where id in (select id from u)"),
+            Some("t".into())
+        );
     }
 
     #[test]
@@ -370,18 +423,37 @@ mod select_tests {
 
     #[test]
     fn schema_changes() {
-        for sql in ["create table t (id int)", "ALTER TABLE t add x int", "-- c\ndrop view v", "create index i on t (x)"] {
+        for sql in [
+            "create table t (id int)",
+            "ALTER TABLE t add x int",
+            "-- c\ndrop view v",
+            "create index i on t (x)",
+        ] {
             assert!(changes_schema(sql), "{sql}");
         }
-        for sql in ["select * from t", "insert into t values (1)", "update t set x = 1", "", "'unterminated"] {
+        for sql in [
+            "select * from t",
+            "insert into t values (1)",
+            "update t set x = 1",
+            "",
+            "'unterminated",
+        ] {
             assert!(!changes_schema(sql), "{sql}");
         }
     }
 
     #[test]
     fn ident_matching() {
-        assert!(Ident { text: "Users".into(), quoted: false }.matches("users"));
-        assert!(!Ident { text: "Users".into(), quoted: true }.matches("users"));
+        assert!(Ident {
+            text: "Users".into(),
+            quoted: false
+        }
+        .matches("users"));
+        assert!(!Ident {
+            text: "Users".into(),
+            quoted: true
+        }
+        .matches("users"));
     }
 }
 
@@ -432,7 +504,10 @@ mod tests {
 
     #[test]
     fn missing_final_semicolon_and_comment_only_chunks() {
-        assert_eq!(at("select 1;\n-- just a comment;\nselect | 2", "|"), "select  2");
+        assert_eq!(
+            at("select 1;\n-- just a comment;\nselect | 2", "|"),
+            "select  2"
+        );
         assert_eq!(split("select 1;\n-- note\n").len(), 1);
     }
 
@@ -444,10 +519,21 @@ mod tests {
 
     #[test]
     fn what_opens_a_transaction() {
-        for open in ["begin", "BEGIN ISOLATION LEVEL serializable;", "start transaction", " -- x\n savepoint a"] {
+        for open in [
+            "begin",
+            "BEGIN ISOLATION LEVEL serializable;",
+            "start transaction",
+            " -- x\n savepoint a",
+        ] {
             assert!(opens_transaction(open), "{open}");
         }
-        for not in ["commit", "select 'begin'", "update t set x = 1", "\"begin\"", ""] {
+        for not in [
+            "commit",
+            "select 'begin'",
+            "update t set x = 1",
+            "\"begin\"",
+            "",
+        ] {
             assert!(!opens_transaction(not), "{not}");
         }
     }

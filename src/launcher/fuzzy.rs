@@ -16,7 +16,10 @@ pub fn score(needle: &str, hay: &str, max_runs: usize) -> Option<(i32, Vec<usize
         return Some((0, Vec::new()));
     }
     let h: Vec<char> = hay.chars().collect();
-    let lower: Vec<char> = h.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+    let lower: Vec<char> = h
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
     // Try each place the first letter appears, matching greedily from there,
     // and keep the best: cheap, and good enough for short names.
     let mut best: Option<(i32, Vec<usize>)> = None;
@@ -25,10 +28,14 @@ pub fn score(needle: &str, hay: &str, max_runs: usize) -> Option<(i32, Vec<usize
         let mut at = start + 1;
         for &c in &n[1..] {
             // Prefer the next letter right here, else at a word start, else anywhere.
-            let next = (at < lower.len() && lower[at] == c).then_some(at).or_else(|| {
-                let rest = at..lower.len();
-                rest.clone().find(|&i| lower[i] == c && boundary(h[i - 1])).or_else(|| rest.clone().find(|&i| lower[i] == c))
-            });
+            let next = (at < lower.len() && lower[at] == c)
+                .then_some(at)
+                .or_else(|| {
+                    let rest = at..lower.len();
+                    rest.clone()
+                        .find(|&i| lower[i] == c && boundary(h[i - 1]))
+                        .or_else(|| rest.clone().find(|&i| lower[i] == c))
+                });
             match next {
                 Some(i) => {
                     pos.push(i);
@@ -83,9 +90,12 @@ mod tests {
         assert!(run > spread);
         // The best start wins, not the first.
         assert_eq!(score("db", "d x db", any).unwrap().1, vec![4, 5]);
-        assert!(score("hl", "harmony local", any).unwrap().0 > score("hl", "the shell", any).unwrap().0);
+        assert!(score("al", "acme local", any).unwrap().0 > score("al", "a small", any).unwrap().0);
         // Limited pieces: scattered letters don't count, a run elsewhere does.
         assert!(score("ssh", "postgres · localhost", 1).is_none());
-        assert_eq!(score("ssh", "sqlite · /srv/x via ssh pi", 1).unwrap().1, vec![20, 21, 22]);
+        assert_eq!(
+            score("ssh", "sqlite · /srv/x via ssh pi", 1).unwrap().1,
+            vec![20, 21, 22]
+        );
     }
 }

@@ -21,8 +21,8 @@ pub use export::Format;
 use super::{clip, window_motion, Focus, Outcome};
 use crate::db::{Cell, QueryResult, TableRef};
 use crate::settings::DbKind;
-use edits::{Changes, Shown};
 use editing::OpenField;
+use edits::{Changes, Shown};
 use std::sync::Arc;
 
 /// Widest a column gets before its values are cut with `…`.
@@ -89,8 +89,16 @@ fn display(c: &Cell) -> String {
 /// a value is a no-op and numbers stay numbers. The database casts the rest.
 fn parse_like(text: String, like: &Cell) -> Cell {
     match like {
-        Cell::Int(_) => text.trim().parse().map(Cell::Int).unwrap_or(Cell::Text(text)),
-        Cell::Float(_) => text.trim().parse().map(Cell::Float).unwrap_or(Cell::Text(text)),
+        Cell::Int(_) => text
+            .trim()
+            .parse()
+            .map(Cell::Int)
+            .unwrap_or(Cell::Text(text)),
+        Cell::Float(_) => text
+            .trim()
+            .parse()
+            .map(Cell::Float)
+            .unwrap_or(Cell::Text(text)),
         Cell::Bool(_) => match text.trim() {
             "true" | "t" | "1" => Cell::Bool(true),
             "false" | "f" | "0" => Cell::Bool(false),
@@ -181,7 +189,13 @@ impl ResultsView {
         if c < self.left {
             self.left = c;
         }
-        while self.left < c && self.widths[self.left..=c].iter().map(|w| w + 2).sum::<usize>() > self.body_cols {
+        while self.left < c
+            && self.widths[self.left..=c]
+                .iter()
+                .map(|w| w + 2)
+                .sum::<usize>()
+                > self.body_cols
+        {
             self.left += 1;
         }
         self.scroll_inspector();
@@ -192,7 +206,11 @@ impl ResultsView {
         if col < self.left || col >= self.cols() {
             return None;
         }
-        let x = self.gutter() + self.widths[self.left..col].iter().map(|w| w + 2).sum::<usize>();
+        let x = self.gutter()
+            + self.widths[self.left..col]
+                .iter()
+                .map(|w| w + 2)
+                .sum::<usize>();
         (x < self.gutter() + self.body_cols).then_some(x)
     }
 
@@ -207,7 +225,10 @@ impl ResultsView {
     }
 
     fn move_to(&mut self, row: usize, col: usize) {
-        self.cursor = (row.min(self.rows().saturating_sub(1)), col.min(self.cols().saturating_sub(1)));
+        self.cursor = (
+            row.min(self.rows().saturating_sub(1)),
+            col.min(self.cols().saturating_sub(1)),
+        );
         self.scroll_into_view();
     }
 
@@ -232,9 +253,16 @@ impl ResultsView {
             return Outcome::Handled;
         }
         if self.cols() == 0 {
-            return if key == "q" { Outcome::Close } else { Outcome::Ignored };
+            return if key == "q" {
+                Outcome::Close
+            } else {
+                Outcome::Ignored
+            };
         }
-        if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() && !(key == "0" && self.pending.is_empty()) {
+        if key.len() == 1
+            && key.as_bytes()[0].is_ascii_digit()
+            && !(key == "0" && self.pending.is_empty())
+        {
             self.pending.push_str(key);
             return Outcome::Handled;
         }
@@ -265,7 +293,10 @@ impl ResultsView {
             (_, "<C-f>" | "<PageDown>") => self.page(self.body_rows as isize),
             (_, "<C-b>" | "<PageUp>") => self.page(-(self.body_rows as isize)),
             (_, "H") => self.move_to(self.top, c),
-            (_, "M") => self.move_to(self.top + self.body_rows.min(self.rows().saturating_sub(self.top)) / 2, c),
+            (_, "M") => self.move_to(
+                self.top + self.body_rows.min(self.rows().saturating_sub(self.top)) / 2,
+                c,
+            ),
             (_, "L") => self.move_to(self.top + self.body_rows - 1, c),
             (_, "y") => return self.yank_cell(),
             (_, "Y") => return self.yank_row(),
@@ -312,7 +343,10 @@ impl ResultsView {
     pub fn scroll(&mut self, lines: isize) {
         let max_top = self.rows().saturating_sub(self.body_rows);
         self.top = (self.top as isize + lines).clamp(0, max_top as isize) as usize;
-        let r = self.cursor.0.clamp(self.top, (self.top + self.body_rows).saturating_sub(1));
+        let r = self
+            .cursor
+            .0
+            .clamp(self.top, (self.top + self.body_rows).saturating_sub(1));
         self.cursor.0 = r.min(self.rows().saturating_sub(1));
         self.scroll_inspector();
     }
@@ -320,8 +354,12 @@ impl ResultsView {
     /// Sideways wheel: shift the first visible column by `n`, stopping once
     /// the last column is in view; the cursor stays on a visible column.
     pub fn scroll_cols(&mut self, n: isize) {
-        let fits = |left: usize| self.widths[left..].iter().map(|w| w + 2).sum::<usize>() <= self.body_cols;
-        let max_left = (0..self.cols()).find(|&l| fits(l)).unwrap_or(self.cols().saturating_sub(1));
+        let fits = |left: usize| {
+            self.widths[left..].iter().map(|w| w + 2).sum::<usize>() <= self.body_cols
+        };
+        let max_left = (0..self.cols())
+            .find(|&l| fits(l))
+            .unwrap_or(self.cols().saturating_sub(1));
         self.left = (self.left as isize + n).clamp(0, max_left as isize) as usize;
         let mut last = self.left;
         let mut x = self.widths.get(self.left).map_or(0, |w| w + 2);
@@ -329,14 +367,20 @@ impl ResultsView {
             last += 1;
             x += self.widths[last] + 2;
         }
-        self.cursor.1 = self.cursor.1.clamp(self.left, last.max(self.left)).min(self.cols().saturating_sub(1));
+        self.cursor.1 = self
+            .cursor
+            .1
+            .clamp(self.left, last.max(self.left))
+            .min(self.cols().saturating_sub(1));
     }
 
     /// The mouse moved to pane row `row` (may be off the pane) with the
     /// button down after a press on a row: select from that row to here,
     /// scrolling when dragged past the top or bottom.
     pub fn drag_rows_to(&mut self, row: isize) -> bool {
-        let Some(anchor) = self.press_row.filter(|_| self.field.is_none()) else { return false };
+        let Some(anchor) = self.press_row.filter(|_| self.field.is_none()) else {
+            return false;
+        };
         let last = self.rows().saturating_sub(1);
         let r = if row < 1 {
             self.top.saturating_sub(1)
@@ -452,18 +496,26 @@ impl ResultsView {
     /// cells of new rows as NULL).
     fn shown_rows(&self, rows: impl Iterator<Item = usize>) -> Vec<Vec<Cell>> {
         rows.filter(|&r| !self.changes.is_deleted(r))
-            .map(|r| (0..self.cols()).map(|c| self.value(r, c).cloned().unwrap_or(Cell::Null)).collect())
+            .map(|r| {
+                (0..self.cols())
+                    .map(|c| self.value(r, c).cloned().unwrap_or(Cell::Null))
+                    .collect()
+            })
             .collect()
     }
 
     fn yank_selection(&mut self) -> Outcome {
-        let Some(sel) = self.selection() else { return Outcome::Handled };
+        let Some(sel) = self.selection() else {
+            return Outcome::Handled;
+        };
         self.visual = None;
         Outcome::Yank(export::tsv_rows(&self.shown_rows(sel)))
     }
 
     fn delete_selection(&mut self) -> Outcome {
-        let Some(sel) = self.selection() else { return Outcome::Handled };
+        let Some(sel) = self.selection() else {
+            return Outcome::Handled;
+        };
         self.visual = None;
         // Last first: removing a new row shifts the ones after it.
         let out = self.edit(|v| sel.clone().rev().for_each(|r| v.changes.toggle_delete(r)));
@@ -480,10 +532,28 @@ impl ResultsView {
         };
         self.visual = None;
         let set = &self.set;
-        let table = set.edit.as_ref().ok().map(|e| &e.table).or(set.table.as_ref());
-        let columns = set.result.columns.iter().map(|c| (c.name.as_str(), c.type_name.as_str())).collect();
+        let table = set
+            .edit
+            .as_ref()
+            .ok()
+            .map(|e| &e.table)
+            .or(set.table.as_ref());
+        let columns = set
+            .result
+            .columns
+            .iter()
+            .map(|c| (c.name.as_str(), c.type_name.as_str()))
+            .collect();
         let n = rows.len();
-        let text = export::export(fmt, &export::Rows { columns, rows, table, kind })?;
+        let text = export::export(
+            fmt,
+            &export::Rows {
+                columns,
+                rows,
+                table,
+                kind,
+            },
+        )?;
         Ok((text, n))
     }
 }

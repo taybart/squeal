@@ -13,7 +13,9 @@ impl App {
         match cmd.sub.as_str() {
             "run" => {
                 let stmts = statements(cmd);
-                let Some(conn) = self.run_conn(cmd) else { return };
+                let Some(conn) = self.run_conn(cmd) else {
+                    return;
+                };
                 if stmts.is_empty() {
                     return nvim.echo("squeal: no statement under cursor", "WarningMsg");
                 }
@@ -44,12 +46,22 @@ impl App {
                     self.describe(&t);
                 }
             }
-            "explorer" if cmd.args.first().is_some_and(|a| a == "toggle") => self.toggle_request = Some(Focus::Explorer),
-            "explorer" if cmd.args.first().is_some_and(|a| a == "window") => self.window_request = Some(crate::panes::Pane::Explorer),
-            "results" if cmd.args.first().is_some_and(|a| a == "window") => self.window_request = Some(crate::panes::Pane::Results),
+            "explorer" if cmd.args.first().is_some_and(|a| a == "toggle") => {
+                self.toggle_request = Some(Focus::Explorer)
+            }
+            "explorer" if cmd.args.first().is_some_and(|a| a == "window") => {
+                self.window_request = Some(crate::panes::Pane::Explorer)
+            }
+            "results" if cmd.args.first().is_some_and(|a| a == "window") => {
+                self.window_request = Some(crate::panes::Pane::Results)
+            }
             "explorer" => self.focus_request = Some(Focus::Explorer),
-            "results" if cmd.args.first().is_some_and(|a| a == "toggle") => self.toggle_request = Some(Focus::Results),
-            "inspector" if cmd.args.first().is_some_and(|a| a == "window") => self.window_request = Some(crate::panes::Pane::Inspector),
+            "results" if cmd.args.first().is_some_and(|a| a == "toggle") => {
+                self.toggle_request = Some(Focus::Results)
+            }
+            "inspector" if cmd.args.first().is_some_and(|a| a == "window") => {
+                self.window_request = Some(crate::panes::Pane::Inspector)
+            }
             "inspector" => self.inspector_toggle = true,
             "save" => {
                 self.save_request = Some(match cmd.args.first().map(String::as_str) {
@@ -62,7 +74,10 @@ impl App {
             }
             "copy" => match Format::parse(cmd.args.first().map_or("tsv", String::as_str)) {
                 Some(f) => self.copy_request = Some(f),
-                None => nvim.echo(&format!("squeal: copy as one of {}", Format::NAMES.join(", ")), "ErrorMsg"),
+                None => nvim.echo(
+                    &format!("squeal: copy as one of {}", Format::NAMES.join(", ")),
+                    "ErrorMsg",
+                ),
             },
             // Internal: a cell buffer was written (see nvim/lua/squeal/cell.lua).
             "cell" => {
@@ -79,7 +94,8 @@ impl App {
             // Internal: a field closed (see nvim/lua/squeal/field.lua).
             "field" => {
                 if let [id, action, ..] = cmd.args.as_slice() {
-                    let text = (action != "cancel").then(|| cmd.lines.first().cloned().unwrap_or_default());
+                    let text = (action != "cancel")
+                        .then(|| cmd.lines.first().cloned().unwrap_or_default());
                     self.field_events.push((id.clone(), action.clone(), text));
                 }
             }
@@ -102,8 +118,10 @@ impl App {
                 },
                 None => nvim.echo("squeal: usage :Squeal new <name>", "ErrorMsg"),
             },
-            // Names may contain spaces ('harmony local'), so join the args.
-            "connect" if cmd.args.iter().all(|a| a.trim().is_empty()) => self.launcher_request = true,
+            // Names may contain spaces ('acme local'), so join the args.
+            "connect" if cmd.args.iter().all(|a| a.trim().is_empty()) => {
+                self.launcher_request = true
+            }
             "connect" => self.connect(&cmd.args.join(" ")),
             // Internal: the 1Password picker's answers (app/onepassword.rs).
             "op_item" | "op_field" => {
@@ -113,11 +131,18 @@ impl App {
             "store_secret" => self.on_store_answer(cmd.args.first().and_then(|a| a.parse().ok())),
             "connection" => match cmd.args.split_first() {
                 Some((save, name)) if save == "save" => {
-                    let name = Some(name.join(" ")).filter(|n| !n.is_empty()).or(self.active.clone());
+                    let name = Some(name.join(" "))
+                        .filter(|n| !n.is_empty())
+                        .or(self.active.clone());
                     match name {
-                        Some(n) if self.settings.connection(&n).is_some() => self.form_request = Some(n),
+                        Some(n) if self.settings.connection(&n).is_some() => {
+                            self.form_request = Some(n)
+                        }
                         Some(n) => nvim.echo(&format!("squeal: no connection '{n}'"), "ErrorMsg"),
-                        None => nvim.echo("squeal: no active connection; :Squeal connection save <name>", "ErrorMsg"),
+                        None => nvim.echo(
+                            "squeal: no active connection; :Squeal connection save <name>",
+                            "ErrorMsg",
+                        ),
                     }
                 }
                 _ => nvim.echo("squeal: usage :Squeal connection save [name]", "ErrorMsg"),
@@ -142,11 +167,18 @@ impl App {
                 _ => {}
             },
             "scratch" => {
-                let name = Some(cmd.args.join(" ")).filter(|n| !n.is_empty()).or(self.active.clone());
+                let name = Some(cmd.args.join(" "))
+                    .filter(|n| !n.is_empty())
+                    .or(self.active.clone());
                 match name {
-                    Some(n) if self.settings.connection(&n).is_some() => self.open_scratch(&n, false),
+                    Some(n) if self.settings.connection(&n).is_some() => {
+                        self.open_scratch(&n, false)
+                    }
                     Some(n) => nvim.echo(&format!("squeal: no connection '{n}'"), "ErrorMsg"),
-                    None => nvim.echo("squeal: no active connection; :Squeal scratch <name>", "ErrorMsg"),
+                    None => nvim.echo(
+                        "squeal: no active connection; :Squeal scratch <name>",
+                        "ErrorMsg",
+                    ),
                 }
             }
             "log" => match &self.log_path {
@@ -159,7 +191,11 @@ impl App {
             "settings" => self.open_settings(),
             "reload" => settings::reload(nvim),
             "" => nvim.echo(
-                &SUBS.iter().map(|s| format!("{:<8} {}", s.name, s.desc)).collect::<Vec<_>>().join("\n"),
+                &SUBS
+                    .iter()
+                    .map(|s| format!("{:<8} {}", s.name, s.desc))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
                 "Normal",
             ),
             other => nvim.echo(&format!("squeal: unknown command '{other}'"), "ErrorMsg"),

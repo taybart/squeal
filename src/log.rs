@@ -18,7 +18,12 @@ pub fn entry(when: &str, conn: &str, sql: &str, result: &Result<QueryResult, Str
             let ms = r.elapsed.as_secs_f64() * 1000.0;
             let what = match r.rows_affected {
                 Some(n) => format!("{n} affected"),
-                None => format!("{}{} row{}", r.rows.len(), if r.truncated { "+" } else { "" }, plural(r.rows.len())),
+                None => format!(
+                    "{}{} row{}",
+                    r.rows.len(),
+                    if r.truncated { "+" } else { "" },
+                    plural(r.rows.len())
+                ),
             };
             format!("{ms:.1} ms · {what}")
         }
@@ -51,7 +56,11 @@ pub fn append_to(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(text.as_bytes())
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(text.as_bytes())
 }
 
 #[cfg(test)]
@@ -62,14 +71,39 @@ mod tests {
 
     #[test]
     fn entries() {
-        let ok = QueryResult { rows: vec![vec![Cell::Int(1)]], elapsed: Duration::from_micros(2500), ..Default::default() };
-        assert_eq!(entry("T", "lite", " select 1 ", &Ok(ok)), "-- T · lite · 2.5 ms · 1 row\nselect 1;\n\n");
-        let cmd = QueryResult { rows_affected: Some(3), ..Default::default() };
-        assert_eq!(entry("T", "pg", "delete from t;", &Ok(cmd)), "-- T · pg · 0.0 ms · 3 affected\ndelete from t;\n\n");
-        let capped = QueryResult { rows: vec![vec![]; 2], truncated: true, ..Default::default() };
+        let ok = QueryResult {
+            rows: vec![vec![Cell::Int(1)]],
+            elapsed: Duration::from_micros(2500),
+            ..Default::default()
+        };
+        assert_eq!(
+            entry("T", "lite", " select 1 ", &Ok(ok)),
+            "-- T · lite · 2.5 ms · 1 row\nselect 1;\n\n"
+        );
+        let cmd = QueryResult {
+            rows_affected: Some(3),
+            ..Default::default()
+        };
+        assert_eq!(
+            entry("T", "pg", "delete from t;", &Ok(cmd)),
+            "-- T · pg · 0.0 ms · 3 affected\ndelete from t;\n\n"
+        );
+        let capped = QueryResult {
+            rows: vec![vec![]; 2],
+            truncated: true,
+            ..Default::default()
+        };
         assert!(entry("T", "pg", "select", &Ok(capped)).contains("2+ rows"));
-        let err = entry("T", "pg", "selec", &Err("syntax error at \"selec\"\nLINE 1".into()));
-        assert_eq!(err, "-- T · pg · error: syntax error at \"selec\"\nselec;\n\n");
+        let err = entry(
+            "T",
+            "pg",
+            "selec",
+            &Err("syntax error at \"selec\"\nLINE 1".into()),
+        );
+        assert_eq!(
+            err,
+            "-- T · pg · error: syntax error at \"selec\"\nselec;\n\n"
+        );
 
         let dir = std::env::temp_dir().join(format!("squeal-log-test-{}", std::process::id()));
         let p = dir.join("log.sql");

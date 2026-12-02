@@ -16,18 +16,29 @@ fn edits_from_elsewhere_reload_settings() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("config.lua");
     let conns = settings::connections_path_for(&path);
-    std::fs::write(&path, "return { connections = { a = { type = 'sqlite', path = '/tmp/a.db' } } }\n").unwrap();
+    std::fs::write(
+        &path,
+        "return { connections = { a = { type = 'sqlite', path = '/tmp/a.db' } } }\n",
+    )
+    .unwrap();
 
     nv.bootstrap();
     settings::load_from(&nv.nvim, &path);
-    let recv = || nv.settings.recv_timeout(Duration::from_secs(5)).expect("settings notification");
+    let recv = || {
+        nv.settings
+            .recv_timeout(Duration::from_secs(5))
+            .expect("settings notification")
+    };
     let count = |l: Loaded| match l {
         Loaded::Ok(s) => s.connections.len(),
         other => panic!("expected settings, got {other:?}"),
     };
     assert_eq!(count(recv()), 1);
     // Nothing changed: no reload.
-    assert!(nv.settings.recv_timeout(Duration::from_millis(600)).is_err());
+    assert!(nv
+        .settings
+        .recv_timeout(Duration::from_millis(600))
+        .is_err());
 
     // Another editor writes config.lua in place.
     std::fs::write(&path, "return { connections = { a = { type = 'sqlite', path = '/tmp/a.db' }, b = { type = 'sqlite', path = '/tmp/b.db' } } }\n")
@@ -36,7 +47,11 @@ fn edits_from_elsewhere_reload_settings() {
 
     // ...or saves by renaming a new file over it (and connections.lua appears).
     let tmp = dir.join("conns.tmp");
-    std::fs::write(&tmp, "return { c = { type = 'sqlite', path = '/tmp/c.db' } }\n").unwrap();
+    std::fs::write(
+        &tmp,
+        "return { c = { type = 'sqlite', path = '/tmp/c.db' } }\n",
+    )
+    .unwrap();
     std::fs::rename(&tmp, &conns).unwrap();
     assert_eq!(count(recv()), 3);
 
@@ -44,6 +59,11 @@ fn edits_from_elsewhere_reload_settings() {
     std::fs::write(&conns, "return {}\n").unwrap();
     settings::reload(&nv.nvim);
     assert_eq!(count(recv()), 2);
-    assert!(nv.settings.recv_timeout(Duration::from_millis(800)).is_err(), "no second reload");
+    assert!(
+        nv.settings
+            .recv_timeout(Duration::from_millis(800))
+            .is_err(),
+        "no second reload"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

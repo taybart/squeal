@@ -2,13 +2,15 @@ use super::*;
 use crate::settings::Source;
 
 fn e(name: &str, folder: &[&str], label: Option<&str>, summary: &str) -> ConnEntry {
+    let folder: Vec<String> = folder.iter().map(|s| s.to_string()).collect();
     ConnEntry {
-        name: name.into(),
+        // Picked by its full name, folders first (as settings.rs names it).
+        name: crate::settings::qualified(&folder, name),
         label: label.map(Into::into),
         color: None,
         summary: summary.into(),
         source: Source::Settings,
-        folder: folder.iter().map(|s| s.to_string()).collect(),
+        folder,
         production: false,
     }
 }
@@ -16,7 +18,12 @@ fn e(name: &str, folder: &[&str], label: Option<&str>, summary: &str) -> ConnEnt
 fn launcher() -> Launcher {
     let mut l = Launcher::new(
         vec![
-            e("api prod", &["work"], Some("PROD"), "postgres · db.internal/app"),
+            e(
+                "api prod",
+                &["work"],
+                Some("PROD"),
+                "postgres · db.internal/app",
+            ),
             e("api dev", &["work"], None, "postgres · localhost/app_dev"),
             e("notes", &[], None, "sqlite · ~/notes.db"),
             e("pi", &["home"], None, "sqlite · /srv/pi.db via ssh pi"),
@@ -41,14 +48,21 @@ fn names(l: &Launcher) -> Vec<String> {
 
 fn typed(l: &mut Launcher, s: &str) {
     for c in s.chars() {
-        l.key(&if c == ' ' { "<Space>".to_string() } else { c.to_string() });
+        l.key(&if c == ' ' {
+            "<Space>".to_string()
+        } else {
+            c.to_string()
+        });
     }
 }
 
 #[test]
 fn lists_by_folder_with_the_default_selected() {
     let l = launcher();
-    assert_eq!(names(&l), ["notes", "pi", "api dev", "api prod", "new"]);
+    assert_eq!(
+        names(&l),
+        ["notes", "home:pi", "work:api dev", "work:api prod", "new"]
+    );
     assert_eq!(names(&l)[l.cursor], "notes");
 }
 
@@ -56,19 +70,23 @@ fn lists_by_folder_with_the_default_selected() {
 fn fuzzy_over_name_folder_badge_and_target() {
     let mut l = launcher();
     typed(&mut l, "apd");
-    assert_eq!(names(&l)[0], "api dev", "{:?}", names(&l));
-    assert!(matches!(&l.items()[0], Item::Conn(_, hits) if *hits == vec![0, 1, 4]));
+    assert_eq!(names(&l)[0], "work:api dev", "{:?}", names(&l));
+    assert!(
+        matches!(&l.items()[0], Item::Conn(_, hits) if *hits == vec![5, 6, 9]),
+        "{:?}",
+        l.items()[0]
+    );
     // Words each match somewhere: folder, then host.
     l.key("<C-u>");
     typed(&mut l, "work internal");
-    assert_eq!(names(&l), ["api prod", "new"]);
+    assert_eq!(names(&l), ["work:api prod", "new"]);
     // The badge and what it points at.
     l.key("<C-u>");
     typed(&mut l, "PROD");
-    assert_eq!(names(&l)[0], "api prod");
+    assert_eq!(names(&l)[0], "work:api prod");
     l.key("<C-u>");
     typed(&mut l, "ssh");
-    assert_eq!(names(&l), ["pi", "new"]);
+    assert_eq!(names(&l), ["home:pi", "new"]);
     // No match: only `+ new connection`, and ↵ there opens the form.
     typed(&mut l, "zzz");
     assert_eq!(names(&l), ["new"]);
@@ -83,8 +101,8 @@ fn keys() {
     let mut l = launcher();
     assert_eq!(l.key("<CR>"), LauncherOutcome::Connect("notes".into()));
     l.key("<C-n>");
-    assert_eq!(l.key("<CR>"), LauncherOutcome::Connect("pi".into()));
-    assert_eq!(l.key("<C-e>"), LauncherOutcome::Edit("pi".into()));
+    assert_eq!(l.key("<CR>"), LauncherOutcome::Connect("home:pi".into()));
+    assert_eq!(l.key("<C-e>"), LauncherOutcome::Edit("home:pi".into()));
     assert_eq!(l.key("<D-n>"), LauncherOutcome::New(vec!["home".into()]));
     l.key("<Up>");
     l.key("<Up>");
@@ -105,7 +123,10 @@ fn clipboard_row_and_reload() {
     assert_eq!(names(&l)[0], "clip");
     assert_eq!(names(&l)[l.cursor], "notes", "the cursor stays put");
     l.key("<Up>");
-    assert_eq!(l.key("<CR>"), LauncherOutcome::Connect("postgres://u@h/x".into()));
+    assert_eq!(
+        l.key("<CR>"),
+        LauncherOutcome::Connect("postgres://u@h/x".into())
+    );
     // Typing hides it.
     typed(&mut l, "n");
     assert!(!names(&l).contains(&"clip".to_string()));
@@ -113,9 +134,9 @@ fn clipboard_row_and_reload() {
     l.key("<C-u>");
     l.key("<Down>");
     l.key("<Down>");
-    assert_eq!(names(&l)[l.cursor], "pi");
+    assert_eq!(names(&l)[l.cursor], "home:pi");
     l.set_entries(vec![e("pi", &["home"], None, ""), e("a", &[], None, "")]);
-    assert_eq!(names(&l)[l.cursor], "pi");
+    assert_eq!(names(&l)[l.cursor], "home:pi");
 }
 
 #[test]
@@ -124,7 +145,10 @@ fn clicks() {
     let y = list_y();
     assert_eq!(l.click(5, y + 1), LauncherOutcome::None);
     assert_eq!(l.cursor, 1);
-    assert_eq!(l.click(5, y + 1), LauncherOutcome::Connect("pi".into()));
+    assert_eq!(
+        l.click(5, y + 1),
+        LauncherOutcome::Connect("home:pi".into())
+    );
     assert_eq!(l.click(5, 0), LauncherOutcome::None);
     assert_eq!(l.click(200, 5), LauncherOutcome::Close);
 }
@@ -158,5 +182,8 @@ fn delete() {
 }
 
 fn from(name: &str, source: Source) -> ConnEntry {
-    ConnEntry { source, ..e(name, &[], None, "") }
+    ConnEntry {
+        source,
+        ..e(name, &[], None, "")
+    }
 }

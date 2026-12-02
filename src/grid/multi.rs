@@ -24,7 +24,15 @@ pub struct Grid {
 }
 
 fn blank_row(width: usize) -> Arc<Row> {
-    Arc::new(Row { cells: vec![Cell { text: " ".into(), hl: 0 }; width] })
+    Arc::new(Row {
+        cells: vec![
+            Cell {
+                text: " ".into(),
+                hl: 0
+            };
+            width
+        ],
+    })
 }
 
 impl Grid {
@@ -34,7 +42,10 @@ impl Grid {
 
     pub fn resize(&mut self, width: usize, height: usize) {
         self.width = width;
-        let blank = Cell { text: " ".into(), hl: 0 };
+        let blank = Cell {
+            text: " ".into(),
+            hl: 0,
+        };
         for row in &mut self.rows {
             Arc::make_mut(row).cells.resize(width, blank.clone());
         }
@@ -52,8 +63,12 @@ impl Grid {
     pub fn line(&mut self, args: &[Value]) {
         let row = u(&args[1]);
         let mut col = u(&args[2]);
-        let Some(Value::Array(cells)) = args.get(3) else { return };
-        let Some(row) = self.rows.get_mut(row) else { return };
+        let Some(Value::Array(cells)) = args.get(3) else {
+            return;
+        };
+        let Some(row) = self.rows.get_mut(row) else {
+            return;
+        };
         let row = Arc::make_mut(row);
         let mut hl = 0u32;
         for cell in cells {
@@ -144,7 +159,9 @@ pub struct Grids {
 /// A window handle: msgpack ext (Window) holding an integer, or a plain int.
 pub fn win_handle(v: &Value) -> Option<i64> {
     match v {
-        Value::Ext(_, data) => rmpv::decode::read_value(&mut data.as_slice()).ok()?.as_i64(),
+        Value::Ext(_, data) => rmpv::decode::read_value(&mut data.as_slice())
+            .ok()?
+            .as_i64(),
         v => v.as_i64(),
     }
 }
@@ -212,7 +229,14 @@ impl Grids {
                 if let Some(w) = args.get(1).and_then(win_handle) {
                     self.external_wins.insert(grid, w);
                 }
-                Placement { row: 0, col: 0, size: None, compindex: None, hidden: false, external: true }
+                Placement {
+                    row: 0,
+                    col: 0,
+                    size: None,
+                    compindex: None,
+                    hidden: false,
+                    external: true,
+                }
             }
             _ => return false,
         };
@@ -226,19 +250,32 @@ impl Grids {
         if grid == GLOBAL {
             return Some((row, col));
         }
-        let p = self.placed.get(&grid).filter(|p| !p.hidden && !p.external)?;
+        let p = self
+            .placed
+            .get(&grid)
+            .filter(|p| !p.hidden && !p.external)?;
         Some((p.row + row, p.col + col))
     }
 
     /// The shown external grid, newest first if there are several.
     pub fn external(&self) -> Option<u64> {
-        self.placed.iter().filter(|(g, p)| p.external && !p.hidden && self.grids.contains_key(g)).map(|(g, _)| *g).max()
+        self.placed
+            .iter()
+            .filter(|(g, p)| p.external && !p.hidden && self.grids.contains_key(g))
+            .map(|(g, _)| *g)
+            .max()
     }
 
     /// Layers in drawing order: (grid id, placement), grid 1 excluded.
     fn layers(&self) -> Vec<(u64, Placement)> {
-        let mut v: Vec<(u64, Placement)> =
-            self.placed.iter().filter(|(g, p)| !p.hidden && !p.external && **g != GLOBAL && self.grids.contains_key(g)).map(|(g, p)| (*g, *p)).collect();
+        let mut v: Vec<(u64, Placement)> = self
+            .placed
+            .iter()
+            .filter(|(g, p)| {
+                !p.hidden && !p.external && **g != GLOBAL && self.grids.contains_key(g)
+            })
+            .map(|(g, p)| (*g, *p))
+            .collect();
         // Splits first (by grid id for a stable order; they don't overlap),
         // then floats by compindex.
         v.sort_by_key(|(g, p)| (p.compindex.is_some(), p.compindex.unwrap_or(0), *g));

@@ -18,7 +18,10 @@ fn pads_follow_connections_and_headers_pick_the_connection() {
     let dir = std::env::temp_dir().join(format!("squeal-scratch-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let conn = |name: &str| Connection { name: name.into(), ..crate::db::driver_tests::sqlite_fixture(&format!("scratch-{name}")) };
+    let conn = |name: &str| Connection {
+        name: name.into(),
+        ..crate::db::driver_tests::sqlite_fixture(&format!("scratch-{name}"))
+    };
     let (dtx, drx) = mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
         // Completion's schema (sent alongside the tables) isn't what these wait for.
@@ -36,7 +39,10 @@ fn pads_follow_connections_and_headers_pick_the_connection() {
     }));
     // Results for a connection's statement (tables loads are skipped).
     let ran_on = || loop {
-        match drx.recv_timeout(Duration::from_secs(10)).expect("db result") {
+        match drx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("db result")
+        {
             JobResult::Executed { conn, result, .. } => {
                 assert!(result.is_ok(), "{result:?}");
                 return conn;
@@ -46,7 +52,10 @@ fn pads_follow_connections_and_headers_pick_the_connection() {
     };
     let run = |app: &mut app::App| {
         nv.nvim.input(":Squeal run<CR>");
-        let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect(":Squeal run");
+        let c = nv
+            .cmds
+            .recv_timeout(Duration::from_secs(5))
+            .expect(":Squeal run");
         app.handle(&c);
     };
 
@@ -61,7 +70,9 @@ fn pads_follow_connections_and_headers_pick_the_connection() {
     // Switching connections moves to b's pad, and autosave wrote a's.
     app.connect("b");
     nv.wait("pad b", |f| screen(f).contains("-- squeal: b"));
-    assert!(std::fs::read_to_string(app.scratch_path("a")).unwrap().contains("select 1 as x;"));
+    assert!(std::fs::read_to_string(app.scratch_path("a"))
+        .unwrap()
+        .contains("select 1 as x;"));
 
     // b is active; entering a file whose header says a switches to a, and
     // it runs on a.
@@ -70,7 +81,10 @@ fn pads_follow_connections_and_headers_pick_the_connection() {
     while nv.buffers.try_recv().is_ok() {}
     nv.nvim.edit(&mine);
     nv.wait("my file", |f| screen(f).contains("select 2 as y;"));
-    let entered = nv.buffers.recv_timeout(Duration::from_secs(5)).expect("buffer event");
+    let entered = nv
+        .buffers
+        .recv_timeout(Duration::from_secs(5))
+        .expect("buffer event");
     assert_eq!(entered.args, ["a"]);
     app.handle(&entered);
     assert_eq!(app.active.as_deref(), Some("a"));
@@ -83,7 +97,10 @@ fn pads_follow_connections_and_headers_pick_the_connection() {
     nv.sync();
     std::thread::sleep(Duration::from_millis(200));
     let last = nv.frames.try_iter().last();
-    assert!(last.is_none_or(|f| screen(&f).contains("select 2 as y;")), "stayed on my file");
+    assert!(
+        last.is_none_or(|f| screen(&f).contains("select 2 as y;")),
+        "stayed on my file"
+    );
     nv.nvim.input(":Squeal scratch<CR>");
     app.handle(&nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap());
     nv.wait("pad a again", |f| screen(f).contains("select 1 as x;"));
@@ -92,7 +109,10 @@ fn pads_follow_connections_and_headers_pick_the_connection() {
     nv.set_lines(0, 1, &["-- squeal: nope"], 3);
     run(&mut app);
     while let Ok(r) = drx.recv_timeout(Duration::from_millis(300)) {
-        assert!(!matches!(r, JobResult::Executed { .. }), "ran despite an unknown header: {r:?}");
+        assert!(
+            !matches!(r, JobResult::Executed { .. }),
+            "ran despite an unknown header: {r:?}"
+        );
     }
 
     let _ = std::fs::remove_dir_all(&dir);

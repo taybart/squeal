@@ -2,8 +2,8 @@
 //! level and the Connection menu).
 
 use super::App;
-use crate::db::worker::Job;
 use crate::commands::set_completion;
+use crate::db::worker::Job;
 use crate::settings::{self, uri, Connection, Settings, Source};
 use rmpv::Value;
 use std::path::PathBuf;
@@ -18,16 +18,21 @@ impl App {
                 Some(c) => self.add_temp(c),
                 None => name.to_string(),
             },
-            Some(_) => name.to_string(),
+            Some(c) => c.name.clone(),
         };
         match self.settings.connection(name) {
             Some(c) => {
-                self.nvim.echo(&format!("active: {} ({})", c.name, c.summary()), "Normal");
+                self.nvim
+                    .echo(&format!("active: {} ({})", c.name, c.summary()), "Normal");
                 self.activate(name);
                 self.open_scratch(name, true);
             }
-            None if name.is_empty() => self.nvim.echo("squeal: usage :Squeal connect <name>", "ErrorMsg"),
-            None => self.nvim.echo(&format!("squeal: no connection '{name}'"), "ErrorMsg"),
+            None if name.is_empty() => self
+                .nvim
+                .echo("squeal: usage :Squeal connect <name>", "ErrorMsg"),
+            None => self
+                .nvim
+                .echo(&format!("squeal: no connection '{name}'"), "ErrorMsg"),
         }
     }
 
@@ -46,12 +51,19 @@ impl App {
     /// Open the file a connection is defined in, on its entry.
     pub fn edit_connection(&self, name: &str) {
         let Some(c) = self.settings.connection(name) else {
-            return self.nvim.echo(&format!("squeal: no connection '{name}'"), "ErrorMsg");
+            return self
+                .nvim
+                .echo(&format!("squeal: no connection '{name}'"), "ErrorMsg");
         };
         let path = match c.source {
             Source::Settings => self.settings_path.clone(),
             Source::Squeal => self.connections_path(),
-            Source::Temp => return self.nvim.echo(&format!("'{name}' isn't saved: :Squeal connection save"), "WarningMsg"),
+            Source::Temp => {
+                return self.nvim.echo(
+                    &format!("'{name}' isn't saved: :Squeal connection save"),
+                    "WarningMsg",
+                )
+            }
         };
         self.nvim.edit(&path);
         self.nvim.exec_lua(
@@ -73,7 +85,11 @@ impl App {
 
     /// Write `conn` to connections.lua (replacing `replacing`, when the form
     /// edited an existing one), reload, and connect to it once loaded.
-    pub fn save_connection(&mut self, conn: Connection, replacing: Option<&str>) -> Result<(), String> {
+    pub fn save_connection(
+        &mut self,
+        conn: Connection,
+        replacing: Option<&str>,
+    ) -> Result<(), String> {
         let name = conn.name.clone();
         self.rewrite_connections(|list| {
             list.retain(|c| Some(c.name.as_str()) != replacing && c.name != name);
@@ -89,7 +105,9 @@ impl App {
     /// Remove a connection from connections.lua (config.lua is yours).
     pub fn delete_connection(&mut self, name: &str) -> Result<(), String> {
         match self.settings.connection(name).map(|c| c.source) {
-            Some(Source::Settings) => return Err(format!("'{name}' is in config.lua; remove it there")),
+            Some(Source::Settings) => {
+                return Err(format!("'{name}' is in config.lua; remove it there"))
+            }
             Some(Source::Temp) => {
                 self.temp_conns.retain(|c| c.name != name);
                 self.settings.connections.retain(|c| c.name != name);
@@ -109,12 +127,22 @@ impl App {
     }
 
     /// Rewrite connections.lua from its loaded connections after `change`, then reload.
-    fn rewrite_connections(&mut self, change: impl FnOnce(&mut Vec<Connection>)) -> Result<(), String> {
+    fn rewrite_connections(
+        &mut self,
+        change: impl FnOnce(&mut Vec<Connection>),
+    ) -> Result<(), String> {
         if self.settings.connections_broken {
-            return Err("connections.lua has an error (see :messages); fix it before saving here".into());
+            return Err(
+                "connections.lua has an error (see :messages); fix it before saving here".into(),
+            );
         }
-        let mut list: Vec<Connection> =
-            self.settings.connections.iter().filter(|c| c.source == Source::Squeal).cloned().collect();
+        let mut list: Vec<Connection> = self
+            .settings
+            .connections
+            .iter()
+            .filter(|c| c.source == Source::Squeal)
+            .cloned()
+            .collect();
         change(&mut list);
         if let Some(e) = settings::write::folder_clash(&list) {
             return Err(e);
@@ -144,7 +172,8 @@ impl App {
         match std::fs::write(path, template) {
             Ok(()) => true,
             Err(e) => {
-                self.nvim.echo(&format!("squeal: {}: {e}", path.display()), "ErrorMsg");
+                self.nvim
+                    .echo(&format!("squeal: {}: {e}", path.display()), "ErrorMsg");
                 false
             }
         }
@@ -153,14 +182,29 @@ impl App {
     /// Add a temporary connection, reusing one for the same database. Its
     /// name gets ` 2`, ` 3`… if taken. Returns the name.
     fn add_temp(&mut self, c: Connection) -> String {
-        if let Some(have) = self.settings.connections.iter().find(|h| uri::same_target(h, &c)) {
+        if let Some(have) = self
+            .settings
+            .connections
+            .iter()
+            .find(|h| uri::same_target(h, &c))
+        {
             return have.name.clone();
         }
         let base = c.name.clone();
-        let name = (1..).map(|i| if i == 1 { base.clone() } else { format!("{base} {i}") })
+        let name = (1..)
+            .map(|i| {
+                if i == 1 {
+                    base.clone()
+                } else {
+                    format!("{base} {i}")
+                }
+            })
             .find(|n| self.settings.connection(n).is_none())
             .unwrap_or(base);
-        let c = Connection { name: name.clone(), ..c };
+        let c = Connection {
+            name: name.clone(),
+            ..c
+        };
         self.temp_conns.push(c.clone());
         self.settings.connections.push(c);
         self.connections_changed();
@@ -170,11 +214,15 @@ impl App {
     /// Put this session's temporary connections back into freshly loaded
     /// settings: dropped once saved (same database), renamed on a clash.
     pub(super) fn merge_temps(&mut self, s: &mut Settings) {
-        self.temp_conns.retain(|t| !s.connections.iter().any(|c| uri::same_target(c, t)));
+        self.temp_conns
+            .retain(|t| !s.connections.iter().any(|c| uri::same_target(c, t)));
         for t in &mut self.temp_conns {
             if s.connection(&t.name).is_some() {
                 let base = t.name.clone();
-                t.name = (2..).map(|i| format!("{base} {i}")).find(|n| s.connection(n).is_none()).unwrap_or(base.clone());
+                t.name = (2..)
+                    .map(|i| format!("{base} {i}"))
+                    .find(|n| s.connection(n).is_none())
+                    .unwrap_or(base.clone());
                 if self.active.as_deref() == Some(&base) {
                     self.active = Some(t.name.clone());
                 }
@@ -186,7 +234,12 @@ impl App {
     /// The connection list changed outside a settings load.
     fn connections_changed(&mut self) {
         self.settings_seq += 1;
-        let names: Vec<String> = self.settings.connections.iter().map(|c| c.name.clone()).collect();
+        let names: Vec<String> = self
+            .settings
+            .connections
+            .iter()
+            .map(|c| c.name.clone())
+            .collect();
         set_completion(&self.nvim, "connections", &names);
     }
 }

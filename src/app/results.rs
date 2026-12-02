@@ -2,8 +2,8 @@
 //! tables and columns, saves, and the query log.
 
 use super::App;
-use crate::db::worker::{DescribeFor, JobResult};
 use crate::db;
+use crate::db::worker::{DescribeFor, JobResult};
 use crate::log;
 use crate::panes::results::{EditInfo, ResultSet};
 use std::sync::Arc;
@@ -21,7 +21,10 @@ impl App {
     fn log(&mut self, text: String) {
         let Some(p) = &self.log_path else { return };
         if let Err(e) = log::append_to(p, &text) {
-            self.nvim.echo(&format!("squeal: query log off ({}: {e})", p.display()), "WarningMsg");
+            self.nvim.echo(
+                &format!("squeal: query log off ({}: {e})", p.display()),
+                "WarningMsg",
+            );
             self.log_path = None;
         }
     }
@@ -33,9 +36,16 @@ impl App {
         let tables = schema
             .iter()
             .map(|(t, cols)| {
-                let cols = cols.iter().map(|c| Value::Array(vec![s(&c.name), s(&c.type_name)])).collect();
+                let cols = cols
+                    .iter()
+                    .map(|c| Value::Array(vec![s(&c.name), s(&c.type_name)]))
+                    .collect();
                 // No `schema` key for sqlite: a msgpack nil would be vim.NIL in Lua.
-                let mut m = vec![(s("name"), s(&t.name)), (s("label"), Value::from(t.label())), (s("columns"), Value::Array(cols))];
+                let mut m = vec![
+                    (s("name"), s(&t.name)),
+                    (s("label"), Value::from(t.label())),
+                    (s("columns"), Value::Array(cols)),
+                ];
                 if let Some(sc) = &t.schema {
                     m.push((s("schema"), s(sc)));
                 }
@@ -43,22 +53,52 @@ impl App {
             })
             .collect();
         let kind = self.settings.connection(conn).map_or("", |c| c.kind.name());
-        self.nvim.exec_lua("require('squeal.complete').set_schema(...)", vec![s(conn), s(kind), Value::Array(tables)]);
+        self.nvim.exec_lua(
+            "require('squeal.complete').set_schema(...)",
+            vec![s(conn), s(kind), Value::Array(tables)],
+        );
     }
 
     pub fn on_db(&mut self, r: JobResult) {
-        if let JobResult::Executed { conn, sql, result, .. } = &r {
+        if let JobResult::Executed {
+            conn, sql, result, ..
+        } = &r
+        {
             self.log(log::entry(&log::now(), conn, sql, result));
         }
-        if let JobResult::Applied { conn, table, result: Ok(n) } = &r {
-            self.log(log::note(&log::now(), conn, &format!("saved {n} row{} in {}", if *n == 1 { "" } else { "s" }, table.label())));
+        if let JobResult::Applied {
+            conn,
+            table,
+            result: Ok(n),
+        } = &r
+        {
+            self.log(log::note(
+                &log::now(),
+                conn,
+                &format!(
+                    "saved {n} row{} in {}",
+                    if *n == 1 { "" } else { "s" },
+                    table.label()
+                ),
+            ));
         }
-        if let JobResult::Executed { conn, sql, result: Ok(_), .. } = &r {
+        if let JobResult::Executed {
+            conn,
+            sql,
+            result: Ok(_),
+            ..
+        } = &r
+        {
             if self.active.as_ref() == Some(conn) && crate::sql::changes_schema(sql) {
                 self.schema_stale = true;
             }
         }
-        if matches!(r, JobResult::Executed { script: false, .. } | JobResult::ScriptDone { .. } | JobResult::RolledBack { .. }) {
+        if matches!(
+            r,
+            JobResult::Executed { script: false, .. }
+                | JobResult::ScriptDone { .. }
+                | JobResult::RolledBack { .. }
+        ) {
             self.query_done();
             // A create/alter/drop ran: list the tables and columns again, once a script is over.
             if std::mem::take(&mut self.schema_stale) {

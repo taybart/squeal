@@ -20,11 +20,18 @@ pub fn program() -> String {
 /// Options and destination: `-o …`, then `-l`/`-p`/`-i` when set, then the
 /// host (which may be an alias from ~/.ssh/config).
 pub fn args(ssh: &Ssh, multiplex: bool) -> Vec<String> {
-    let mut a: Vec<String> = ["BatchMode=yes", "ExitOnForwardFailure=yes", "ServerAliveInterval=30"]
-        .iter()
-        .flat_map(|o| ["-o".to_string(), o.to_string()])
-        .collect();
-    a.extend(["-o".into(), format!("ConnectTimeout={CONNECT_TIMEOUT_SECS}")]);
+    let mut a: Vec<String> = [
+        "BatchMode=yes",
+        "ExitOnForwardFailure=yes",
+        "ServerAliveInterval=30",
+    ]
+    .iter()
+    .flat_map(|o| ["-o".to_string(), o.to_string()])
+    .collect();
+    a.extend([
+        "-o".into(),
+        format!("ConnectTimeout={CONNECT_TIMEOUT_SECS}"),
+    ]);
     if multiplex {
         // One connection reused by every query (each is its own `ssh`).
         if let Some(dir) = control_dir() {
@@ -92,8 +99,16 @@ impl Tunnel {
             .and_then(|l| l.local_addr())
             .map_err(|e| format!("no free local port: {e}"))?
             .port();
-        let target = if host.contains(':') { format!("[{host}]") } else { host.to_string() };
-        let mut a = vec!["-N".to_string(), "-L".into(), format!("127.0.0.1:{local}:{target}:{port}")];
+        let target = if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.to_string()
+        };
+        let mut a = vec![
+            "-N".to_string(),
+            "-L".into(),
+            format!("127.0.0.1:{local}:{target}:{port}"),
+        ];
         a.extend(args(ssh, false));
         let mut child = Command::new(program())
             .args(&a)
@@ -112,11 +127,20 @@ impl Tunnel {
                 }
                 return Err(ssh_error(&err, &ssh.host));
             }
-            if tokio::net::TcpStream::connect(("127.0.0.1", local)).await.is_ok() {
-                return Ok(Tunnel { child: std::sync::Mutex::new(child), port: local });
+            if tokio::net::TcpStream::connect(("127.0.0.1", local))
+                .await
+                .is_ok()
+            {
+                return Ok(Tunnel {
+                    child: std::sync::Mutex::new(child),
+                    port: local,
+                });
             }
             if Instant::now() > deadline {
-                return Err(format!("ssh {}: no tunnel after {CONNECT_TIMEOUT_SECS} s", ssh.host));
+                return Err(format!(
+                    "ssh {}: no tunnel after {CONNECT_TIMEOUT_SECS} s",
+                    ssh.host
+                ));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -124,7 +148,9 @@ impl Tunnel {
 
     /// ssh is still running.
     pub fn alive(&self) -> bool {
-        self.child.lock().is_ok_and(|mut c| matches!(c.try_wait(), Ok(None)))
+        self.child
+            .lock()
+            .is_ok_and(|mut c| matches!(c.try_wait(), Ok(None)))
     }
 }
 
@@ -134,12 +160,23 @@ mod tests {
 
     #[test]
     fn command_lines() {
-        let s = Ssh { host: "box".into(), user: Some("me".into()), port: Some(2222), key: None };
+        let s = Ssh {
+            host: "box".into(),
+            user: Some("me".into()),
+            port: Some(2222),
+            key: None,
+        };
         let a = args(&s, false);
         assert!(a.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
         assert_eq!(&a[a.len() - 5..], ["-l", "me", "-p", "2222", "box"]);
         // An alias alone: everything else comes from ~/.ssh/config.
-        let a = args(&Ssh { host: "prod".into(), ..Default::default() }, true);
+        let a = args(
+            &Ssh {
+                host: "prod".into(),
+                ..Default::default()
+            },
+            true,
+        );
         assert_eq!(a.last().unwrap(), "prod");
         assert!(a.iter().any(|x| x.starts_with("ControlPath=/tmp/squeal-")));
         assert!(!a.contains(&"-l".to_string()));
@@ -151,6 +188,9 @@ mod tests {
         assert_eq!(shell_quote("it's.db"), "'it'\\''s.db'");
         assert_eq!(shell_quote("~/data/a.db"), "~/'data/a.db'");
         let err = "Warning: Permanently added 'box' to known hosts.\nme@box: Permission denied (publickey).\n";
-        assert_eq!(ssh_error(err, "box"), "ssh box: me@box: Permission denied (publickey).");
+        assert_eq!(
+            ssh_error(err, "box"),
+            "ssh box: me@box: Permission denied (publickey)."
+        );
     }
 }

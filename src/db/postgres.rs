@@ -1,12 +1,17 @@
 use super::edit;
-use super::{Cell, ColumnInfo, ColumnMeta, DbResult, Driver, Edit, IndexInfo, QueryResult, TableRef};
+use super::{
+    Cell, ColumnInfo, ColumnMeta, DbResult, Driver, Edit, IndexInfo, QueryResult, TableRef,
+};
 use crate::settings::Connection;
+use futures_util::future::BoxFuture;
 use sqlx::postgres::types::PgInterval;
-use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgRow, PgTypeInfo, PgTypeKind, PgValueFormat};
+use sqlx::postgres::{
+    PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgRow, PgTypeInfo, PgTypeKind,
+    PgValueFormat,
+};
 use sqlx::types::chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use sqlx::types::{Decimal, JsonValue, Uuid};
 use sqlx::{Column, Executor, Row, Statement, TypeInfo, ValueRef};
-use futures_util::future::BoxFuture;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
@@ -38,7 +43,9 @@ impl PgDriver {
     pub async fn probe(conn: &Connection) -> DbResult<()> {
         use sqlx::Connection as _;
         let (opts, _tunnel) = Self::connect_options(conn).await?;
-        let c = sqlx::PgConnection::connect_with(&opts).await.map_err(|e| e.to_string())?;
+        let c = sqlx::PgConnection::connect_with(&opts)
+            .await
+            .map_err(|e| e.to_string())?;
         let _ = c.close().await;
         Ok(())
     }
@@ -57,8 +64,16 @@ impl PgDriver {
         };
         let named = |e: String| format!("'{}': {e}", conn.name);
         let hop = match (&conn.ssh, &conn.proxy) {
-            (Some(ssh), _) => Hop::Ssh(super::ssh::Tunnel::open(ssh, &host, opts.get_port()).await.map_err(named)?),
-            (None, Some(p)) => Hop::Proxy(super::proxy::Forward::open(p, &host, opts.get_port()).await.map_err(named)?),
+            (Some(ssh), _) => Hop::Ssh(
+                super::ssh::Tunnel::open(ssh, &host, opts.get_port())
+                    .await
+                    .map_err(named)?,
+            ),
+            (None, Some(p)) => Hop::Proxy(
+                super::proxy::Forward::open(p, &host, opts.get_port())
+                    .await
+                    .map_err(named)?,
+            ),
             (None, None) => unreachable!(),
         };
         Ok((opts.host("127.0.0.1").port(hop.port()), Some(hop)))
@@ -66,7 +81,9 @@ impl PgDriver {
 
     fn options(conn: &Connection) -> DbResult<PgConnectOptions> {
         let mut opts = match &conn.url {
-            Some(url) => PgConnectOptions::from_str(url).map_err(|e| format!("'{}': {e}", conn.name))?,
+            Some(url) => {
+                PgConnectOptions::from_str(url).map_err(|e| format!("'{}': {e}", conn.name))?
+            }
             None => PgConnectOptions::new(),
         };
         if let Some(h) = &conn.host {
@@ -124,10 +141,18 @@ fn cell(row: &PgRow, i: usize, ti: &PgTypeInfo) -> Cell {
         "DATE" => other(row.try_get::<NaiveDate, _>(i)),
         "TIME" => other(row.try_get::<NaiveTime, _>(i)),
         "BYTEA" => row.try_get::<Vec<u8>, _>(i).map(Cell::Bytes),
-        "TEXT" | "VARCHAR" | "BPCHAR" | "NAME" | "CITEXT" | "CHAR" => row.try_get::<String, _>(i).map(Cell::Text),
-        "INTERVAL" => row.try_get::<PgInterval, _>(i).map(|v| Cell::Other(interval(&v))),
+        "TEXT" | "VARCHAR" | "BPCHAR" | "NAME" | "CITEXT" | "CHAR" => {
+            row.try_get::<String, _>(i).map(Cell::Text)
+        }
+        "INTERVAL" => row
+            .try_get::<PgInterval, _>(i)
+            .map(|v| Cell::Other(interval(&v))),
         "INET" | "CIDR" | "MACADDR" | "MACADDR8" => {
-            match row.try_get_raw(i).ok().and_then(|raw| raw.as_bytes().ok().and_then(|b| network(ty, b))) {
+            match row
+                .try_get_raw(i)
+                .ok()
+                .and_then(|raw| raw.as_bytes().ok().and_then(|b| network(ty, b)))
+            {
                 Some(s) => Ok(Cell::Other(s)),
                 None => return Cell::Unsupported(format!("<{}>", ty.to_lowercase())),
             }
@@ -142,7 +167,10 @@ fn cell(row: &PgRow, i: usize, ti: &PgTypeInfo) -> Cell {
             },
             // Text-format values (rare) are readable as they are.
             _ => match row.try_get_raw(i) {
-                Ok(raw) if raw.format() == PgValueFormat::Text => raw.as_str().map(|s| Cell::Other(s.to_string())).map_err(sqlx::Error::Decode),
+                Ok(raw) if raw.format() == PgValueFormat::Text => raw
+                    .as_str()
+                    .map(|s| Cell::Other(s.to_string()))
+                    .map_err(sqlx::Error::Decode),
                 _ => return Cell::Unsupported(format!("<{}>", ty.to_lowercase())),
             },
         },
@@ -167,7 +195,12 @@ fn interval(v: &PgInterval) -> String {
     }
     if v.microseconds != 0 || parts.is_empty() {
         let us = v.microseconds.unsigned_abs();
-        let (h, m, s, frac) = (us / 3_600_000_000, us / 60_000_000 % 60, us / 1_000_000 % 60, us % 1_000_000);
+        let (h, m, s, frac) = (
+            us / 3_600_000_000,
+            us / 60_000_000 % 60,
+            us / 1_000_000 % 60,
+            us % 1_000_000,
+        );
         let sign = if v.microseconds < 0 { "-" } else { "" };
         let mut t = format!("{sign}{h:02}:{m:02}:{s:02}");
         if frac != 0 {
@@ -181,7 +214,12 @@ fn interval(v: &PgInterval) -> String {
 /// inet / cidr / macaddr from their binary form, printed as postgres does.
 fn network(ty: &str, b: &[u8]) -> Option<String> {
     use std::net::{Ipv4Addr, Ipv6Addr};
-    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(":");
+    let hex = |b: &[u8]| {
+        b.iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<Vec<_>>()
+            .join(":")
+    };
     match ty {
         "MACADDR" if b.len() == 6 => Some(hex(b)),
         "MACADDR8" if b.len() == 8 => Some(hex(b)),
@@ -189,11 +227,21 @@ fn network(ty: &str, b: &[u8]) -> Option<String> {
         "INET" | "CIDR" if b.len() >= 4 && b.len() == 4 + b[3] as usize => {
             let (bits, addr) = (b[1], &b[4..]);
             let (ip, max) = match (b[0], addr.len()) {
-                (2, 4) => (Ipv4Addr::new(addr[0], addr[1], addr[2], addr[3]).to_string(), 32),
-                (3, 16) => (Ipv6Addr::from(<[u8; 16]>::try_from(addr).ok()?).to_string(), 128),
+                (2, 4) => (
+                    Ipv4Addr::new(addr[0], addr[1], addr[2], addr[3]).to_string(),
+                    32,
+                ),
+                (3, 16) => (
+                    Ipv6Addr::from(<[u8; 16]>::try_from(addr).ok()?).to_string(),
+                    128,
+                ),
                 _ => return None,
             };
-            Some(if ty == "CIDR" || bits != max { format!("{ip}/{bits}") } else { ip })
+            Some(if ty == "CIDR" || bits != max {
+                format!("{ip}/{bits}")
+            } else {
+                ip
+            })
         }
         _ => None,
     }
@@ -203,12 +251,18 @@ fn network(ty: &str, b: &[u8]) -> Option<String> {
 /// (`{1,2,NULL}`, `{"a b",c}`) so editing it casts back. None otherwise
 /// (multi-dimensional arrays, element types we don't decode).
 fn array(row: &PgRow, i: usize, elem: &PgTypeInfo) -> Option<String> {
-    fn items<'r, T>(row: &'r PgRow, i: usize, show: impl Fn(T) -> String) -> Option<Vec<Option<String>>>
+    fn items<'r, T>(
+        row: &'r PgRow,
+        i: usize,
+        show: impl Fn(T) -> String,
+    ) -> Option<Vec<Option<String>>>
     where
         T: sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
         Vec<Option<T>>: sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
     {
-        row.try_get::<Vec<Option<T>>, _>(i).ok().map(|v| v.into_iter().map(|x| x.map(&show)).collect())
+        row.try_get::<Vec<Option<T>>, _>(i)
+            .ok()
+            .map(|v| v.into_iter().map(|x| x.map(&show)).collect())
     }
     let s = |x: String| x;
     let v = match elem.name() {
@@ -237,14 +291,19 @@ pub(crate) fn array_literal(items: &[Option<String>]) -> String {
     let quoted = |x: &str| {
         let plain = !x.is_empty()
             && !x.eq_ignore_ascii_case("null")
-            && !x.chars().any(|c| matches!(c, '{' | '}' | ',' | '"' | '\\') || c.is_whitespace());
+            && !x
+                .chars()
+                .any(|c| matches!(c, '{' | '}' | ',' | '"' | '\\') || c.is_whitespace());
         if plain {
             x.to_string()
         } else {
             format!("\"{}\"", x.replace('\\', "\\\\").replace('"', "\\\""))
         }
     };
-    let inner: Vec<String> = items.iter().map(|x| x.as_deref().map_or_else(|| "NULL".into(), quoted)).collect();
+    let inner: Vec<String> = items
+        .iter()
+        .map(|x| x.as_deref().map_or_else(|| "NULL".into(), quoted))
+        .collect();
     format!("{{{}}}", inner.join(","))
 }
 
@@ -257,7 +316,10 @@ fn text_param(c: &Cell) -> Option<String> {
         Cell::Float(f) => Some(f.to_string()),
         Cell::Bool(b) => Some(b.to_string()),
         Cell::Text(s) | Cell::Other(s) | Cell::Unsupported(s) => Some(s.clone()),
-        Cell::Bytes(b) => Some(format!("\\x{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())),
+        Cell::Bytes(b) => Some(format!(
+            "\\x{}",
+            b.iter().map(|x| format!("{x:02x}")).collect::<String>()
+        )),
     }
 }
 
@@ -291,11 +353,24 @@ impl PgDriver {
     /// not `character varying(20)`, which would silently truncate).
     async fn columns_with_casts(&self, t: &TableRef) -> DbResult<Vec<(ColumnInfo, String)>> {
         let rows: Vec<(String, String, String, bool, Option<String>, Option<i32>)> =
-            sqlx::query_as(COLUMNS).bind(t.quoted()).fetch_all(&self.pool).await.map_err(err)?;
+            sqlx::query_as(COLUMNS)
+                .bind(t.quoted())
+                .fetch_all(&self.pool)
+                .await
+                .map_err(err)?;
         Ok(rows
             .into_iter()
             .map(|(name, type_name, cast, nullable, default, pk)| {
-                (ColumnInfo { name, type_name, nullable, default, pk: pk.map(|p| p as u32) }, cast)
+                (
+                    ColumnInfo {
+                        name,
+                        type_name,
+                        nullable,
+                        default,
+                        pk: pk.map(|p| p as u32),
+                    },
+                    cast,
+                )
             })
             .collect())
     }
@@ -304,28 +379,47 @@ impl PgDriver {
 // Plain fns around sqlx's `Executor` calls on a `&mut PgConnection`: they fix
 // the lifetime, which the async blocks below can't prove `Send` across
 // otherwise (rustc's "implementation of `Executor` is not general enough").
-fn prepare<'c, 'q: 'c>(c: &'c mut PgConnection, sql: &'q str) -> BoxFuture<'c, Result<sqlx::postgres::PgStatement<'q>, sqlx::Error>> {
+fn prepare<'c, 'q: 'c>(
+    c: &'c mut PgConnection,
+    sql: &'q str,
+) -> BoxFuture<'c, Result<sqlx::postgres::PgStatement<'q>, sqlx::Error>> {
     c.prepare(sql)
 }
 
-fn execute<'c, 'q: 'c>(c: &'c mut PgConnection, q: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>) -> BoxFuture<'c, Result<sqlx::postgres::PgQueryResult, sqlx::Error>> {
+fn execute<'c, 'q: 'c>(
+    c: &'c mut PgConnection,
+    q: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>,
+) -> BoxFuture<'c, Result<sqlx::postgres::PgQueryResult, sqlx::Error>> {
     c.execute(q)
 }
 
-fn execute_raw<'a>(c: &'a mut PgConnection, sql: &'a str) -> BoxFuture<'a, Result<sqlx::postgres::PgQueryResult, sqlx::Error>> {
+fn execute_raw<'a>(
+    c: &'a mut PgConnection,
+    sql: &'a str,
+) -> BoxFuture<'a, Result<sqlx::postgres::PgQueryResult, sqlx::Error>> {
     c.execute(sqlx::raw_sql(sql))
 }
 
-fn fetch<'c, 'q: 'c>(c: &'c mut PgConnection, q: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>) -> futures_util::stream::BoxStream<'c, Result<PgRow, sqlx::Error>> {
+fn fetch<'c, 'q: 'c>(
+    c: &'c mut PgConnection,
+    q: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>,
+) -> futures_util::stream::BoxStream<'c, Result<PgRow, sqlx::Error>> {
     c.fetch(q)
 }
 
-fn fetch_bool<'a>(c: &'a mut PgConnection, sql: &'a str) -> BoxFuture<'a, Result<PgRow, sqlx::Error>> {
+fn fetch_bool<'a>(
+    c: &'a mut PgConnection,
+    sql: &'a str,
+) -> BoxFuture<'a, Result<PgRow, sqlx::Error>> {
     c.fetch_one(sql)
 }
 
 /// One statement on one connection (a script holds it across statements).
-fn query_on<'a>(c: &'a mut PgConnection, sql: &'a str, max_rows: Option<usize>) -> BoxFuture<'a, DbResult<QueryResult>> {
+fn query_on<'a>(
+    c: &'a mut PgConnection,
+    sql: &'a str,
+    max_rows: Option<usize>,
+) -> BoxFuture<'a, DbResult<QueryResult>> {
     Box::pin(async move {
         let start = Instant::now();
         let stmt = match prepare(c, sql).await {
@@ -334,7 +428,11 @@ fn query_on<'a>(c: &'a mut PgConnection, sql: &'a str, max_rows: Option<usize>) 
                 // Some statements can't be prepared (multi-statement, some utility
                 // commands). Run them as simple queries; keep the clearer error.
                 return match execute_raw(c, sql).await {
-                    Ok(done) => Ok(QueryResult { rows_affected: Some(done.rows_affected()), elapsed: start.elapsed(), ..Default::default() }),
+                    Ok(done) => Ok(QueryResult {
+                        rows_affected: Some(done.rows_affected()),
+                        elapsed: start.elapsed(),
+                        ..Default::default()
+                    }),
                     Err(_) => Err(prep_err.to_string()),
                 };
             }
@@ -342,17 +440,40 @@ fn query_on<'a>(c: &'a mut PgConnection, sql: &'a str, max_rows: Option<usize>) 
         let columns: Vec<ColumnMeta> = stmt
             .columns()
             .iter()
-            .map(|c| ColumnMeta { name: c.name().to_string(), type_name: c.type_info().name().to_string() })
+            .map(|c| ColumnMeta {
+                name: c.name().to_string(),
+                type_name: c.type_info().name().to_string(),
+            })
             .collect();
         if columns.is_empty() {
             let done = execute(c, stmt.query()).await.map_err(|e| e.to_string())?;
-            return Ok(QueryResult { rows_affected: Some(done.rows_affected()), elapsed: start.elapsed(), ..Default::default() });
+            return Ok(QueryResult {
+                rows_affected: Some(done.rows_affected()),
+                elapsed: start.elapsed(),
+                ..Default::default()
+            });
         }
-        let types: Vec<PgTypeInfo> = stmt.columns().iter().map(|c| c.type_info().clone()).collect();
+        let types: Vec<PgTypeInfo> = stmt
+            .columns()
+            .iter()
+            .map(|c| c.type_info().clone())
+            .collect();
         let stream = fetch(c, stmt.query());
-        let (rows, truncated) =
-            super::collect_rows(stream, max_rows, |r: &PgRow| types.iter().enumerate().map(|(i, t)| cell(r, i, t)).collect()).await?;
-        Ok(QueryResult { columns, rows, rows_affected: None, elapsed: start.elapsed(), truncated })
+        let (rows, truncated) = super::collect_rows(stream, max_rows, |r: &PgRow| {
+            types
+                .iter()
+                .enumerate()
+                .map(|(i, t)| cell(r, i, t))
+                .collect()
+        })
+        .await?;
+        Ok(QueryResult {
+            columns,
+            rows,
+            rows_affected: None,
+            elapsed: start.elapsed(),
+            truncated,
+        })
     })
 }
 
@@ -370,7 +491,12 @@ impl Driver for PgDriver {
         query_on(&mut c, sql, max_rows).await
     }
 
-    async fn script(&self, statements: &[String], max_rows: Option<usize>, each: &super::Each<'_>) -> DbResult<bool> {
+    async fn script(
+        &self,
+        statements: &[String],
+        max_rows: Option<usize>,
+        each: &super::Each<'_>,
+    ) -> DbResult<bool> {
         let mut c = self.pool.acquire().await.map_err(|e| e.to_string())?;
         let r = super::run_script(
             &mut *c,
@@ -388,7 +514,14 @@ impl Driver for PgDriver {
                     }
                 })
             },
-            |c| Box::pin(async move { execute_raw(c, "rollback").await.map(|_| ()).map_err(|e| e.to_string()) }),
+            |c| {
+                Box::pin(async move {
+                    execute_raw(c, "rollback")
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                })
+            },
         )
         .await;
         if r.is_err() {
@@ -407,7 +540,13 @@ impl Driver for PgDriver {
         .fetch_all(&self.pool)
         .await
         .map_err(|e| e.to_string())?;
-        Ok(rows.into_iter().map(|(s, name)| TableRef { schema: Some(s), name }).collect())
+        Ok(rows
+            .into_iter()
+            .map(|(s, name)| TableRef {
+                schema: Some(s),
+                name,
+            })
+            .collect())
     }
 
     async fn schema(&self) -> DbResult<super::Schema> {
@@ -427,12 +566,20 @@ impl Driver for PgDriver {
     }
 
     async fn columns(&self, t: &TableRef) -> DbResult<Vec<ColumnInfo>> {
-        Ok(self.columns_with_casts(t).await?.into_iter().map(|(c, _)| c).collect())
+        Ok(self
+            .columns_with_casts(t)
+            .await?
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect())
     }
 
     async fn indexes(&self, t: &TableRef) -> DbResult<Vec<IndexInfo>> {
-        let rows: Vec<(String, bool, bool, Vec<String>, String)> =
-            sqlx::query_as(INDEXES).bind(t.quoted()).fetch_all(&self.pool).await.map_err(err)?;
+        let rows: Vec<(String, bool, bool, Vec<String>, String)> = sqlx::query_as(INDEXES)
+            .bind(t.quoted())
+            .fetch_all(&self.pool)
+            .await
+            .map_err(err)?;
         Ok(rows
             .into_iter()
             .map(|(name, unique, primary, columns, def)| IndexInfo {
@@ -452,14 +599,24 @@ impl Driver for PgDriver {
         }
         let info: Vec<ColumnInfo> = cols.iter().map(|(c, _)| c.clone()).collect();
         let cast = |n: usize, c: &ColumnInfo| {
-            let ty = cols.iter().find(|(x, _)| x.name == c.name).map(|(_, t)| t.as_str()).unwrap_or("text");
+            let ty = cols
+                .iter()
+                .find(|(x, _)| x.name == c.name)
+                .map(|(_, t)| t.as_str())
+                .unwrap_or("text");
             format!("${n}::{ty}")
         };
-        let stmts = edits.iter().map(|e| edit::build(t, e, &info, &cast)).collect::<DbResult<Vec<_>>>()?;
+        let stmts = edits
+            .iter()
+            .map(|e| edit::build(t, e, &info, &cast))
+            .collect::<DbResult<Vec<_>>>()?;
         let mut tx = self.pool.begin().await.map_err(err)?;
         let mut total = 0;
         for (i, (st, e)) in stmts.iter().zip(edits).enumerate() {
-            let q = st.params.iter().fold(sqlx::query(&st.sql), |q, c| q.bind(text_param(c)));
+            let q = st
+                .params
+                .iter()
+                .fold(sqlx::query(&st.sql), |q, c| q.bind(text_param(c)));
             let n = q
                 .execute(&mut *tx)
                 .await
@@ -481,7 +638,13 @@ mod tests {
 
     #[test]
     fn intervals_print_like_postgres() {
-        let iv = |months, days, microseconds| interval(&PgInterval { months, days, microseconds });
+        let iv = |months, days, microseconds| {
+            interval(&PgInterval {
+                months,
+                days,
+                microseconds,
+            })
+        };
         assert_eq!(iv(14, 3, 14_706_500_000), "1 year 2 mons 3 days 04:05:06.5");
         assert_eq!(iv(1, 1, 0), "1 mon 1 day");
         assert_eq!(iv(0, 0, 0), "00:00:00");
@@ -490,22 +653,39 @@ mod tests {
 
     #[test]
     fn networks_decode_from_binary() {
-        assert_eq!(network("INET", &[2, 32, 0, 4, 10, 0, 0, 1]).as_deref(), Some("10.0.0.1"));
-        assert_eq!(network("INET", &[2, 24, 0, 4, 10, 0, 0, 1]).as_deref(), Some("10.0.0.1/24"));
-        assert_eq!(network("CIDR", &[2, 32, 1, 4, 10, 0, 0, 1]).as_deref(), Some("10.0.0.1/32"));
+        assert_eq!(
+            network("INET", &[2, 32, 0, 4, 10, 0, 0, 1]).as_deref(),
+            Some("10.0.0.1")
+        );
+        assert_eq!(
+            network("INET", &[2, 24, 0, 4, 10, 0, 0, 1]).as_deref(),
+            Some("10.0.0.1/24")
+        );
+        assert_eq!(
+            network("CIDR", &[2, 32, 1, 4, 10, 0, 0, 1]).as_deref(),
+            Some("10.0.0.1/32")
+        );
         let mut v6 = vec![3, 64, 0, 16];
         v6.extend([0u8; 15]);
         v6.push(1);
         assert_eq!(network("INET", &v6).as_deref(), Some("::1/64"));
-        assert_eq!(network("MACADDR", &[8, 0, 0x2b, 1, 2, 3]).as_deref(), Some("08:00:2b:01:02:03"));
+        assert_eq!(
+            network("MACADDR", &[8, 0, 0x2b, 1, 2, 3]).as_deref(),
+            Some("08:00:2b:01:02:03")
+        );
         assert_eq!(network("INET", &[2, 32, 0, 9, 1]), None, "truncated");
     }
 
     #[test]
     fn array_literals_quote_like_postgres() {
-        let v = |xs: &[Option<&str>]| array_literal(&xs.iter().map(|x| x.map(str::to_string)).collect::<Vec<_>>());
+        let v = |xs: &[Option<&str>]| {
+            array_literal(&xs.iter().map(|x| x.map(str::to_string)).collect::<Vec<_>>())
+        };
         assert_eq!(v(&[Some("1"), Some("2")]), "{1,2}");
-        assert_eq!(v(&[Some("a b"), None, Some("null"), Some("")]), r#"{"a b",NULL,"null",""}"#);
+        assert_eq!(
+            v(&[Some("a b"), None, Some("null"), Some("")]),
+            r#"{"a b",NULL,"null",""}"#
+        );
         assert_eq!(v(&[Some(r#"q"x\y"#), Some("a,b")]), r#"{"q\"x\\y","a,b"}"#);
         assert_eq!(v(&[]), "{}");
     }

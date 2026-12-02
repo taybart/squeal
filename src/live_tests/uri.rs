@@ -20,7 +20,11 @@ fn uri_connections_are_temporary_until_saved() {
     std::fs::create_dir_all(&dir).unwrap();
     let fixture = crate::db::driver_tests::sqlite_fixture("uri");
     let path = fixture.path.clone().unwrap();
-    let file = std::path::Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
+    let file = std::path::Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let (dtx, drx) = mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
         // Completion's schema (sent alongside the tables) isn't what these wait for.
@@ -37,7 +41,13 @@ fn uri_connections_are_temporary_until_saved() {
         args: args.iter().map(|a| a.to_string()).collect(),
         ..Default::default()
     };
-    let temps = |app: &app::App| app.settings.connections.iter().filter(|c| c.source == Source::Temp).count();
+    let temps = |app: &app::App| {
+        app.settings
+            .connections
+            .iter()
+            .filter(|c| c.source == Source::Temp)
+            .count()
+    };
 
     // A sqlite uri: active under the file's name, its tables load, and its
     // pad is a buffer that never gets written.
@@ -45,15 +55,25 @@ fn uri_connections_are_temporary_until_saved() {
     assert_eq!(app.active.as_deref(), Some(file.as_str()));
     assert_eq!(temps(&app), 1);
     loop {
-        if let JobResult::Tables { result, .. } = drx.recv_timeout(Duration::from_secs(10)).expect("tables") {
+        if let JobResult::Tables { result, .. } =
+            drx.recv_timeout(Duration::from_secs(10)).expect("tables")
+        {
             assert!(result.unwrap().iter().any(|t| t.name == "things"));
             break;
         }
     }
-    nv.wait("unsaved pad", |f| screen(f).contains(&format!("-- squeal: {file}")));
+    nv.wait("unsaved pad", |f| {
+        screen(f).contains(&format!("-- squeal: {file}"))
+    });
     nv.nvim.exec_lua("vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', { sub = '__bt', args = { vim.bo.buftype } })", vec![]);
-    assert_eq!(nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap().args, ["nofile"]);
-    assert!(!app.scratch_dir().join("unsaved").exists(), "nothing written");
+    assert_eq!(
+        nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap().args,
+        ["nofile"]
+    );
+    assert!(
+        !app.scratch_dir().join("unsaved").exists(),
+        "nothing written"
+    );
 
     // The same file as a bare path is the same connection.
     app.connect(&path);
@@ -61,20 +81,40 @@ fn uri_connections_are_temporary_until_saved() {
 
     // A reload keeps it (and keeps it active).
     app.on_settings(Loaded::Ok(Settings::default()));
-    assert_eq!((temps(&app), app.active.as_deref()), (1, Some(file.as_str())));
+    assert_eq!(
+        (temps(&app), app.active.as_deref()),
+        (1, Some(file.as_str()))
+    );
 
     // `:Squeal connection save` asks the workspace for the form.
     app.handle(&cmd("connection", &["save"]));
     assert_eq!(app.form_request.as_deref(), Some(file.as_str()));
 
     // A saved connection with a clashing name pushes it to "<name> 2"...
-    let clash = Connection { name: file.clone(), path: Some("/elsewhere.db".into()), ..fixture.clone() };
-    app.on_settings(Loaded::Ok(Settings { connections: vec![clash], ..Default::default() }));
-    assert!(app.settings.connection(&format!("{file} 2")).is_some_and(|c| c.source == Source::Temp));
+    let clash = Connection {
+        name: file.clone(),
+        path: Some("/elsewhere.db".into()),
+        ..fixture.clone()
+    };
+    app.on_settings(Loaded::Ok(Settings {
+        connections: vec![clash],
+        ..Default::default()
+    }));
+    assert!(app
+        .settings
+        .connection(&format!("{file} 2"))
+        .is_some_and(|c| c.source == Source::Temp));
 
     // ...and once the same database is saved, the temporary one is gone.
-    let saved = Connection { name: "mine".into(), source: Source::Squeal, ..fixture };
-    app.on_settings(Loaded::Ok(Settings { connections: vec![saved], ..Default::default() }));
+    let saved = Connection {
+        name: "mine".into(),
+        source: Source::Squeal,
+        ..fixture
+    };
+    app.on_settings(Loaded::Ok(Settings {
+        connections: vec![saved],
+        ..Default::default()
+    }));
     assert_eq!(temps(&app), 0);
 
     // Forgetting one: `dd` in the explorer.

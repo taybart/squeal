@@ -41,7 +41,10 @@ impl WinRect {
     }
 
     pub fn bounds(&self) -> gpui::Bounds<gpui::Pixels> {
-        gpui::Bounds::new(gpui::point(gpui::px(self.x), gpui::px(self.y)), gpui::size(gpui::px(self.w), gpui::px(self.h)))
+        gpui::Bounds::new(
+            gpui::point(gpui::px(self.x), gpui::px(self.y)),
+            gpui::size(gpui::px(self.w), gpui::px(self.h)),
+        )
     }
 
     /// The bounds to open with, if the window would land on a display that's
@@ -49,10 +52,18 @@ impl WinRect {
     pub fn window_bounds(&self, cx: &gpui::App) -> Option<gpui::WindowBounds> {
         let b = self.bounds();
         // At least a corner's worth of title bar on some display.
-        let grab = gpui::Bounds::new(b.origin, gpui::size(gpui::px(self.w.min(80.)), gpui::px(30.)));
+        let grab = gpui::Bounds::new(
+            b.origin,
+            gpui::size(gpui::px(self.w.min(80.)), gpui::px(30.)),
+        );
         let on_screen = cx.displays().iter().any(|d| d.bounds().intersects(&grab));
-        (on_screen && self.w >= 100. && self.h >= 60.)
-            .then(|| if self.maximized { gpui::WindowBounds::Maximized(b) } else { gpui::WindowBounds::Windowed(b) })
+        (on_screen && self.w >= 100. && self.h >= 60.).then(|| {
+            if self.maximized {
+                gpui::WindowBounds::Maximized(b)
+            } else {
+                gpui::WindowBounds::Windowed(b)
+            }
+        })
     }
 
     fn to_json(self) -> Value {
@@ -77,7 +88,11 @@ pub enum SavedTab {
     /// A file (a script, a scratch pad, config.lua…).
     File(String),
     /// A table opened from the explorer: its connection, label and text (its select).
-    Table { conn: String, label: String, text: String },
+    Table {
+        conn: String,
+        label: String,
+        text: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -100,14 +115,18 @@ fn pane_named(name: &str) -> Option<Pane> {
 
 impl Session {
     pub fn to_json(&self) -> String {
-        let windows: serde_json::Map<String, Value> =
-            Pane::ALL.iter().filter_map(|p| Some((p.name().to_string(), self.windows.get(p)?.to_json()))).collect();
+        let windows: serde_json::Map<String, Value> = Pane::ALL
+            .iter()
+            .filter_map(|p| Some((p.name().to_string(), self.windows.get(p)?.to_json())))
+            .collect();
         let tabs: Vec<Value> = self
             .tabs
             .iter()
             .map(|t| match t {
                 SavedTab::File(path) => json!({ "file": path }),
-                SavedTab::Table { conn, label, text } => json!({ "table": label, "conn": conn, "text": text }),
+                SavedTab::Table { conn, label, text } => {
+                    json!({ "table": label, "conn": conn, "text": text })
+                }
             })
             .collect();
         let v = json!({
@@ -128,7 +147,11 @@ impl Session {
         let windows = v
             .get("windows")
             .and_then(Value::as_object)
-            .map(|m| m.iter().filter_map(|(k, r)| Some((pane_named(k)?, WinRect::from_json(r)?))).collect())
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, r)| Some((pane_named(k)?, WinRect::from_json(r)?)))
+                    .collect()
+            })
             .unwrap_or_default();
         let detached = v
             .get("detached")
@@ -155,7 +178,10 @@ impl Session {
             main: v.get("main").and_then(WinRect::from_json),
             windows,
             detached,
-            explorer_open: v.get("explorer_open").and_then(Value::as_bool).unwrap_or(true),
+            explorer_open: v
+                .get("explorer_open")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
             active: str_of(&v, "active"),
             tabs,
             current: v.get("current").and_then(Value::as_u64).map(|n| n as usize),
@@ -191,9 +217,11 @@ pub fn saved_tabs(tabs: &crate::tabs::Tabs) -> (Vec<SavedTab>, Option<usize>) {
     for t in &tabs.list {
         let saved = match (&t.path, t.table, &t.conn) {
             (Some(p), _, _) => SavedTab::File(p.clone()),
-            (None, true, Some(conn)) => {
-                SavedTab::Table { conn: conn.clone(), label: t.name.clone(), text: t.text.clone().unwrap_or_default() }
-            }
+            (None, true, Some(conn)) => SavedTab::Table {
+                conn: conn.clone(),
+                label: t.name.clone(),
+                text: t.text.clone().unwrap_or_default(),
+            },
             _ => continue,
         };
         if tabs.current == Some(t.buf) {
@@ -210,16 +238,29 @@ mod tests {
 
     #[test]
     fn round_trips() {
-        let r = WinRect { x: 10., y: 20., w: 900., h: 420., maximized: false };
+        let r = WinRect {
+            x: 10.,
+            y: 20.,
+            w: 900.,
+            h: 420.,
+            maximized: false,
+        };
         let s = Session {
-            main: Some(WinRect { maximized: true, ..r }),
+            main: Some(WinRect {
+                maximized: true,
+                ..r
+            }),
             windows: HashMap::from([(Pane::Results, r)]),
             detached: vec![Pane::Results, Pane::Explorer],
             explorer_open: false,
             active: Some("prod".into()),
             tabs: vec![
                 SavedTab::File("/tmp/a.sql".into()),
-                SavedTab::Table { conn: "prod".into(), label: "public.users".into(), text: "-- squeal: prod\nselect 1".into() },
+                SavedTab::Table {
+                    conn: "prod".into(),
+                    label: "public.users".into(),
+                    text: "-- squeal: prod\nselect 1".into(),
+                },
             ],
             current: Some(1),
         };
@@ -227,18 +268,33 @@ mod tests {
         assert_eq!(Session::from_json("not json"), None);
         // Missing keys are defaults; unknown panes are skipped.
         let s = Session::from_json(r#"{"detached":["results","nope"]}"#).unwrap();
-        assert_eq!((s.detached, s.explorer_open, s.tabs.len()), (vec![Pane::Results], true, 0));
+        assert_eq!(
+            (s.detached, s.explorer_open, s.tabs.len()),
+            (vec![Pane::Results], true, 0)
+        );
     }
 
     #[test]
     fn keeps_files_and_tables() {
         use crate::tabs::{Tab, Tabs};
-        let tab = |buf, name: &str| Tab { buf, name: name.into(), ..Default::default() };
+        let tab = |buf, name: &str| Tab {
+            buf,
+            name: name.into(),
+            ..Default::default()
+        };
         let tabs = Tabs {
             list: vec![
-                Tab { path: Some("/s/a.sql".into()), ..tab(1, "a.sql") },
+                Tab {
+                    path: Some("/s/a.sql".into()),
+                    ..tab(1, "a.sql")
+                },
                 tab(2, ""),
-                Tab { table: true, conn: Some("c".into()), text: Some("select 1".into()), ..tab(3, "users") },
+                Tab {
+                    table: true,
+                    conn: Some("c".into()),
+                    text: Some("select 1".into()),
+                    ..tab(3, "users")
+                },
             ],
             current: Some(3),
         };
@@ -247,7 +303,11 @@ mod tests {
             saved,
             [
                 SavedTab::File("/s/a.sql".into()),
-                SavedTab::Table { conn: "c".into(), label: "users".into(), text: "select 1".into() }
+                SavedTab::Table {
+                    conn: "c".into(),
+                    label: "users".into(),
+                    text: "select 1".into()
+                }
             ]
         );
         assert_eq!(current, Some(1));

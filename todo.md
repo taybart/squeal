@@ -36,7 +36,7 @@
 - [x] allow other fields to be pulled from 1pass (username, host, port, etc)
 - [x] scratch pads should live in ~/.local/state or somewhere (probably not ~/.cache because they are long lived session scripts) that isn't XDG_CONFIG
     - [x] maybe add config entry for where it is with a default (`scratch = { dir = … }`)
-- [ ] prefix folder name for connections so harmony { local, prod } becomes harmony:local, harmony:prod in the connection picker and makes it so you can name "prod" connections "prod" without conflicting each other
+- [x] prefix folder name for connections so acme { local, prod } becomes acme:local, acme:prod in the connection picker and makes it so you can name "prod" connections "prod" without conflicting each other
 
 # UI
 - [x] put status in title bar or in a new bottom most bar (gpui status bar: connection state, edits, query time; title starts with the connection)

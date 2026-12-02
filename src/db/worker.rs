@@ -22,25 +22,60 @@ pub enum Job {
     /// too, so the grid can decide whether the result is editable.
     /// `max_rows`: keep only the first rows of a big result.
     /// `tab`: the nvim buffer it ran from (its results go to that tab), as is.
-    Execute { conn: Connection, sql: String, source: Option<TableRef>, max_rows: Option<usize>, tab: Option<i64> },
+    Execute {
+        conn: Connection,
+        sql: String,
+        source: Option<TableRef>,
+        max_rows: Option<usize>,
+        tab: Option<i64>,
+    },
     /// Several statements run in order on one connection (so `begin … commit`
     /// is one transaction), each reported as `Executed`; stops at the first
     /// error. `ScriptDone` comes last.
-    Script { conn: Connection, statements: Vec<String>, max_rows: Option<usize>, tab: Option<i64> },
-    Tables { conn: Connection },
+    Script {
+        conn: Connection,
+        statements: Vec<String>,
+        max_rows: Option<usize>,
+        tab: Option<i64>,
+    },
+    Tables {
+        conn: Connection,
+    },
     /// Every table's columns, for completion in the editor.
-    Schema { conn: Connection },
-    Describe { conn: Connection, table: TableRef, to: DescribeFor },
+    Schema {
+        conn: Connection,
+    },
+    Describe {
+        conn: Connection,
+        table: TableRef,
+        to: DescribeFor,
+    },
     /// Grid edits, applied in one transaction.
-    Apply { conn: Connection, table: TableRef, edits: Vec<Edit> },
+    Apply {
+        conn: Connection,
+        table: TableRef,
+        edits: Vec<Edit>,
+    },
     /// Try a connection (the connection form): open it fresh, uncached, and
     /// report the server version and table count. `token` comes back as is.
-    Test { conn: Connection, token: u64 },
+    Test {
+        conn: Connection,
+        token: u64,
+    },
     /// The form's 1Password picker: item titles, then one item's field labels.
     OpItems,
-    OpFields { id: String, title: String },
+    OpFields {
+        id: String,
+        title: String,
+    },
     /// The form's typed password: store it, get back its reference.
-    StoreSecret { to: crate::secrets::Store, conn: String, user: Option<String>, host: Option<String>, password: String },
+    StoreSecret {
+        to: crate::secrets::Store,
+        conn: String,
+        user: Option<String>,
+        host: Option<String>,
+        password: String,
+    },
 }
 
 #[derive(Debug)]
@@ -58,18 +93,44 @@ pub enum JobResult {
     /// A script finished. `rolled_back`: it left a transaction open (failed
     /// inside one, or never committed), which was rolled back; Err if even
     /// that failed (the connection is dropped then).
-    ScriptDone { conn: String, rolled_back: Result<bool, String> },
+    ScriptDone {
+        conn: String,
+        rolled_back: Result<bool, String>,
+    },
     /// A single statement that opened a transaction (`begin` on its own) was
     /// rolled back: one can't stay open between runs.
-    RolledBack { conn: String },
-    Tables { conn: String, result: Result<Vec<TableRef>, String> },
-    Schema { conn: String, result: Result<Schema, String> },
-    Described { conn: String, table: TableRef, to: DescribeFor, result: Result<TableInfo, String> },
-    Applied { conn: String, table: TableRef, result: Result<u64, String> },
+    RolledBack {
+        conn: String,
+    },
+    Tables {
+        conn: String,
+        result: Result<Vec<TableRef>, String>,
+    },
+    Schema {
+        conn: String,
+        result: Result<Schema, String>,
+    },
+    Described {
+        conn: String,
+        table: TableRef,
+        to: DescribeFor,
+        result: Result<TableInfo, String>,
+    },
+    Applied {
+        conn: String,
+        table: TableRef,
+        result: Result<u64, String>,
+    },
     /// "PostgreSQL 16.4 · 38 ms · 23 tables", or why it failed.
-    Tested { token: u64, result: Result<String, String> },
+    Tested {
+        token: u64,
+        result: Result<String, String>,
+    },
     OpItems(Result<Vec<OpItem>, String>),
-    OpFields { title: String, result: Result<Vec<OpField>, String> },
+    OpFields {
+        title: String,
+        result: Result<Vec<OpField>, String>,
+    },
     /// The reference for a stored password.
     Stored(Result<String, String>),
 }
@@ -126,7 +187,9 @@ async fn driver(conn: &Connection, cache: &Cache) -> Result<Arc<dyn Driver>, Str
             return Ok(d.clone());
         }
     }
-    let resolved = crate::secrets::resolve(conn, &cache.secrets).await.map_err(|e| format!("'{}': {e}", conn.name))?;
+    let resolved = crate::secrets::resolve(conn, &cache.secrets)
+        .await
+        .map_err(|e| format!("'{}': {e}", conn.name))?;
     let d = open(&resolved).await?;
     c.insert(conn.name.clone(), (conn.clone(), d.clone()));
     Ok(d)
@@ -154,13 +217,27 @@ async fn test(conn: &Connection, cache: &Cache) -> Result<String, String> {
         .map_err(|_| "no answer after 10 s".to_string())??;
     let ms = start.elapsed().as_millis();
     // "PostgreSQL 16.4 on aarch64-apple-darwin…" → "PostgreSQL 16.4".
-    let v = version.rows.first().and_then(|r| r.first()).map(|c| c.display()).unwrap_or_default();
+    let v = version
+        .rows
+        .first()
+        .and_then(|r| r.first())
+        .map(|c| c.display())
+        .unwrap_or_default();
     let v: String = v.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
-    Ok(format!("{v} · {ms} ms · {tables} table{}", if tables == 1 { "" } else { "s" }))
+    Ok(format!(
+        "{v} · {ms} ms · {tables} table{}",
+        if tables == 1 { "" } else { "s" }
+    ))
 }
 
 async fn run(job: Job, cache: &Cache, emit: &(dyn Fn(JobResult) + Send + Sync)) {
-    if let Job::Script { conn, statements, max_rows, tab } = job {
+    if let Job::Script {
+        conn,
+        statements,
+        max_rows,
+        tab,
+    } = job
+    {
         return script(conn, statements, max_rows, tab, cache, emit).await;
     }
     emit(run_one(job, cache).await);
@@ -178,34 +255,85 @@ async fn script(
         Ok(d) => d,
         Err(e) => {
             let sql = statements.into_iter().next().unwrap_or_default();
-            emit(JobResult::Executed { conn: conn.name.clone(), sql, result: Err(e), source: None, script: true, tab });
-            return emit(JobResult::ScriptDone { conn: conn.name, rolled_back: Ok(false) });
+            emit(JobResult::Executed {
+                conn: conn.name.clone(),
+                sql,
+                result: Err(e),
+                source: None,
+                script: true,
+                tab,
+            });
+            return emit(JobResult::ScriptDone {
+                conn: conn.name,
+                rolled_back: Ok(false),
+            });
         }
     };
     let name = conn.name.clone();
-    let each = move |sql: &str, result| emit(JobResult::Executed { conn: name.clone(), sql: sql.to_string(), result, source: None, script: true, tab });
+    let each = move |sql: &str, result| {
+        emit(JobResult::Executed {
+            conn: name.clone(),
+            sql: sql.to_string(),
+            result,
+            source: None,
+            script: true,
+            tab,
+        })
+    };
     let rolled_back = d.script(&statements, max_rows, &each).await;
-    emit(JobResult::ScriptDone { conn: conn.name, rolled_back });
+    emit(JobResult::ScriptDone {
+        conn: conn.name,
+        rolled_back,
+    });
 }
 
 async fn run_one(job: Job, cache: &Cache) -> JobResult {
     match job {
         Job::Script { .. } => unreachable!("handled by run"),
-        Job::Execute { conn, sql, source, max_rows, tab } => {
+        Job::Execute {
+            conn,
+            sql,
+            source,
+            max_rows,
+            tab,
+        } => {
             let d = match driver(&conn, cache).await {
                 Ok(d) => d,
-                Err(e) => return JobResult::Executed { conn: conn.name, sql, result: Err(e), source: None, script: false, tab },
+                Err(e) => {
+                    return JobResult::Executed {
+                        conn: conn.name,
+                        sql,
+                        result: Err(e),
+                        source: None,
+                        script: false,
+                        tab,
+                    }
+                }
             };
             // A lone `begin` would leave a pooled connection inside a
             // transaction for whatever runs next on it: run it as a
             // one-statement script, which rolls back what it leaves open.
             if crate::sql::opens_transaction(&sql) {
                 let got = std::sync::Mutex::new(None);
-                let rolled_back = d.script(std::slice::from_ref(&sql), max_rows, &|_, r| *got.lock().unwrap() = Some(r)).await;
-                let result = got.into_inner().unwrap().unwrap_or_else(|| rolled_back.clone().map(|_| QueryResult::default()));
+                let rolled_back = d
+                    .script(std::slice::from_ref(&sql), max_rows, &|_, r| {
+                        *got.lock().unwrap() = Some(r)
+                    })
+                    .await;
+                let result = got
+                    .into_inner()
+                    .unwrap()
+                    .unwrap_or_else(|| rolled_back.clone().map(|_| QueryResult::default()));
                 return match rolled_back {
                     Ok(true) => JobResult::RolledBack { conn: conn.name },
-                    _ => JobResult::Executed { conn: conn.name, sql, result, source: None, script: false, tab },
+                    _ => JobResult::Executed {
+                        conn: conn.name,
+                        sql,
+                        result,
+                        source: None,
+                        script: false,
+                        tab,
+                    },
                 };
             }
             let result = d.query(&sql, max_rows).await;
@@ -216,30 +344,51 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
                 }
                 _ => None,
             };
-            JobResult::Executed { conn: conn.name, sql, result, source, script: false, tab }
+            JobResult::Executed {
+                conn: conn.name,
+                sql,
+                result,
+                source,
+                script: false,
+                tab,
+            }
         }
         Job::Tables { conn } => {
             let result = match driver(&conn, cache).await {
                 Ok(d) => d.tables().await,
                 Err(e) => Err(e),
             };
-            JobResult::Tables { conn: conn.name, result }
+            JobResult::Tables {
+                conn: conn.name,
+                result,
+            }
         }
         Job::Schema { conn } => {
             let result = match driver(&conn, cache).await {
                 Ok(d) => d.schema().await,
                 Err(e) => Err(e),
             };
-            JobResult::Schema { conn: conn.name, result }
+            JobResult::Schema {
+                conn: conn.name,
+                result,
+            }
         }
         Job::Describe { conn, table, to } => {
             let result = match driver(&conn, cache).await {
                 Ok(d) => d.describe(&table).await,
                 Err(e) => Err(e),
             };
-            JobResult::Described { conn: conn.name, table, to, result }
+            JobResult::Described {
+                conn: conn.name,
+                table,
+                to,
+                result,
+            }
         }
-        Job::Test { conn, token } => JobResult::Tested { token, result: test(&conn, cache).await },
+        Job::Test { conn, token } => JobResult::Tested {
+            token,
+            result: test(&conn, cache).await,
+        },
         // `op` may wait on Touch ID: off the runtime's threads.
         Job::OpItems => JobResult::OpItems(
             tokio::task::spawn_blocking(|| picker::items(&crate::secrets::op_program()))
@@ -248,12 +397,20 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
         ),
         Job::OpFields { id, title } => JobResult::OpFields {
             title,
-            result: tokio::task::spawn_blocking(move || picker::fields(&crate::secrets::op_program(), &id))
-                .await
-                .unwrap_or_else(|e| Err(e.to_string())),
+            result: tokio::task::spawn_blocking(move || {
+                picker::fields(&crate::secrets::op_program(), &id)
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string())),
         },
         // Keychain access or `op` may wait on a prompt: off the runtime's threads.
-        Job::StoreSecret { to, conn, user, host, password } => JobResult::Stored(
+        Job::StoreSecret {
+            to,
+            conn,
+            user,
+            host,
+            password,
+        } => JobResult::Stored(
             tokio::task::spawn_blocking(move || {
                 crate::secrets::store(to, &conn, user.as_deref(), host.as_deref(), &password)
             })
@@ -265,7 +422,11 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
                 Ok(d) => d.apply(&table, &edits).await,
                 Err(e) => Err(e),
             };
-            JobResult::Applied { conn: conn.name, table, result }
+            JobResult::Applied {
+                conn: conn.name,
+                table,
+                result,
+            }
         }
     }
 }

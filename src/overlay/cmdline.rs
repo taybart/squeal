@@ -8,7 +8,11 @@ impl Overlay<'_> {
         let (fg, bg) = self.colors(&["NormalFloat", "Pmenu"]);
         let accent = self.fg(&["FloatTitle", "Title", "Special"]).unwrap_or(fg);
         let cursor = self.colors(&["Cursor"]);
-        let cursor_color = if self.group("Cursor").is_some() { cursor.1 } else { fg };
+        let cursor_color = if self.group("Cursor").is_some() {
+            cursor.1
+        } else {
+            fg
+        };
 
         let rows = self.frame.ext.block.len() + 1;
         let prefix = format!("{}{}{}", cl.firstc, cl.prompt, " ".repeat(cl.indent));
@@ -30,7 +34,10 @@ impl Overlay<'_> {
         let view = scroll(total + special, cursor, avail);
 
         let content = slice_chars(&cl.content, view.start, view.end.min(total));
-        let (before, after) = split_at(&content, byte_of(&content, cursor.saturating_sub(view.start)));
+        let (before, after) = split_at(
+            &content,
+            byte_of(&content, cursor.saturating_sub(view.start)),
+        );
         let mut row = div()
             .flex()
             .flex_row()
@@ -42,9 +49,12 @@ impl Overlay<'_> {
         if view.left {
             row = row.child(div().text_color(hsla(accent)).child("…"));
         }
-        row = row
-            .child(self.styled(&before, fg))
-            .child(div().w(px(2.0)).h(self.m.cell_h * 0.85).bg(hsla(cursor_color)));
+        row = row.child(self.styled(&before, fg)).child(
+            div()
+                .w(px(2.0))
+                .h(self.m.cell_h * 0.85)
+                .bg(hsla(cursor_color)),
+        );
         if let Some((c, _shift)) = &cl.special {
             row = row.child(div().text_color(hsla(accent)).child(c.clone()));
         }
@@ -94,10 +104,22 @@ impl Overlay<'_> {
         };
         panel = panel.flex().flex_col();
         for line in &self.frame.ext.block {
-            panel = panel.child(div().h(self.m.cell_h).whitespace_nowrap().child(self.styled(line, fg)));
+            panel = panel.child(
+                div()
+                    .h(self.m.cell_h)
+                    .whitespace_nowrap()
+                    .child(self.styled(line, fg)),
+            );
         }
         panel = panel.child(row);
-        Some((panel.into_any_element(), CmdGeom { top, height, text_x: text_x + shift }))
+        Some((
+            panel.into_any_element(),
+            CmdGeom {
+                top,
+                height,
+                text_x: text_x + shift,
+            },
+        ))
     }
 }
 
@@ -116,7 +138,12 @@ pub struct View {
 pub fn scroll(total: usize, cursor: usize, avail: usize) -> View {
     // Room for the cursor bar past the last char.
     if total < avail {
-        return View { start: 0, end: total, left: false, right: false };
+        return View {
+            start: 0,
+            end: total,
+            left: false,
+            right: false,
+        };
     }
     const AHEAD: usize = 8;
     // Columns for text when both markers show.
@@ -129,11 +156,25 @@ pub fn scroll(total: usize, cursor: usize, avail: usize) -> View {
     if start == 0 {
         // No left marker: one more column for text.
         let end = (avail - 1).min(total);
-        return View { start: 0, end, left: false, right: end < total };
+        return View {
+            start: 0,
+            end,
+            left: false,
+            right: end < total,
+        };
     }
-    let room = if start + (avail - 1) > total { avail - 1 } else { inner };
+    let room = if start + (avail - 1) > total {
+        avail - 1
+    } else {
+        inner
+    };
     let end = (start + room).min(total);
-    View { start, end, left: true, right: end < total }
+    View {
+        start,
+        end,
+        left: true,
+        right: end < total,
+    }
 }
 
 /// Chars `from..to` of a line, keeping each chunk's style.
@@ -163,8 +204,14 @@ pub fn split_at(line: &Line, pos: usize) -> (Line, Line) {
             while !c.text.is_char_boundary(cut) {
                 cut -= 1;
             }
-            before.push(Chunk { text: c.text[..cut].to_string(), style: c.style.clone() });
-            after.push(Chunk { text: c.text[cut..].to_string(), style: c.style.clone() });
+            before.push(Chunk {
+                text: c.text[..cut].to_string(),
+                style: c.style.clone(),
+            });
+            after.push(Chunk {
+                text: c.text[cut..].to_string(),
+                style: c.style.clone(),
+            });
         }
         off = end;
     }
@@ -185,19 +232,34 @@ mod tests {
     use super::*;
 
     fn line(parts: &[(&str, u32)]) -> Line {
-        parts.iter().map(|(t, a)| Chunk { text: t.to_string(), style: ChunkStyle::Attr(*a) }).collect()
+        parts
+            .iter()
+            .map(|(t, a)| Chunk {
+                text: t.to_string(),
+                style: ChunkStyle::Attr(*a),
+            })
+            .collect()
     }
 
     #[test]
     fn split_inside_and_between_chunks() {
         let l = line(&[("echo ", 1), ("'hé'", 2)]);
         let (b, a) = split_at(&l, 5);
-        assert_eq!((line_text(&b), line_text(&a)), ("echo ".into(), "'hé'".into()));
+        assert_eq!(
+            (line_text(&b), line_text(&a)),
+            ("echo ".into(), "'hé'".into())
+        );
         let (b, a) = split_at(&l, 7);
-        assert_eq!((line_text(&b), line_text(&a)), ("echo 'h".into(), "é'".into()));
+        assert_eq!(
+            (line_text(&b), line_text(&a)),
+            ("echo 'h".into(), "é'".into())
+        );
         assert_eq!(b.len(), 2);
         let (b, a) = split_at(&l, 100);
-        assert_eq!((line_text(&b), line_text(&a)), ("echo 'hé'".into(), "".into()));
+        assert_eq!(
+            (line_text(&b), line_text(&a)),
+            ("echo 'hé'".into(), "".into())
+        );
     }
 
     #[test]
@@ -213,13 +275,19 @@ mod tests {
         assert_eq!(shown(&scroll(100, 0, 20)), (0, 19, false, true));
         // In the middle: context ahead of the cursor, both markers.
         let v = scroll(100, 50, 20);
-        assert!(v.left && v.right && v.start < 50 && 50 + 6 <= v.end, "{v:?}");
+        assert!(
+            v.left && v.right && v.start < 50 && 50 + 6 <= v.end,
+            "{v:?}"
+        );
         assert!(v.end - v.start + 2 <= 20);
         // Cursor always inside the view.
         for avail in [3, 5, 20, 80] {
             for cursor in 0..=120 {
                 let v = scroll(120, cursor, avail);
-                assert!(v.start <= cursor && cursor <= v.end, "{avail} {cursor} {v:?}");
+                assert!(
+                    v.start <= cursor && cursor <= v.end,
+                    "{avail} {cursor} {v:?}"
+                );
                 let cols = v.end - v.start + usize::from(v.left) + usize::from(v.right);
                 assert!(cols <= avail, "{avail} {cursor} {v:?}");
             }

@@ -1,10 +1,15 @@
 use super::edit;
-use super::{Cell, ColumnInfo, ColumnMeta, DbResult, Driver, Edit, IndexInfo, QueryResult, TableRef};
+use super::{
+    Cell, ColumnInfo, ColumnMeta, DbResult, Driver, Edit, IndexInfo, QueryResult, TableRef,
+};
 use crate::settings::Connection;
-use sqlx::query::Query;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
-use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions, SqliteRow};
+use sqlx::query::Query;
+use sqlx::sqlite::{
+    SqliteArguments, SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions,
+    SqliteRow,
+};
 use sqlx::Sqlite;
 use sqlx::{Column, Executor, Row, Statement, TypeInfo, ValueRef};
 use std::time::{Duration, Instant};
@@ -15,7 +20,10 @@ pub struct SqliteDriver {
 
 impl SqliteDriver {
     pub async fn open(conn: &Connection) -> DbResult<Self> {
-        let path = conn.path.as_deref().ok_or("sqlite connection has no path")?;
+        let path = conn
+            .path
+            .as_deref()
+            .ok_or("sqlite connection has no path")?;
         if !std::path::Path::new(path).exists() {
             return Err(format!("'{}': no such file {path}", conn.name));
         }
@@ -49,7 +57,10 @@ fn cell(row: &SqliteRow, i: usize) -> Cell {
     r.unwrap_or_else(|e| Cell::Unsupported(format!("<{e}>")))
 }
 
-fn bind<'q>(q: Query<'q, Sqlite, SqliteArguments<'q>>, c: &Cell) -> Query<'q, Sqlite, SqliteArguments<'q>> {
+fn bind<'q>(
+    q: Query<'q, Sqlite, SqliteArguments<'q>>,
+    c: &Cell,
+) -> Query<'q, Sqlite, SqliteArguments<'q>> {
     match c {
         Cell::Null => q.bind(None::<String>),
         Cell::Int(i) => q.bind(*i),
@@ -66,41 +77,72 @@ fn err(e: sqlx::Error) -> String {
 
 // Plain fns around sqlx's `Executor` calls on a `&mut SqliteConnection`, so
 // the async blocks can be proven `Send` (see postgres.rs).
-fn prepare<'c, 'q: 'c>(c: &'c mut SqliteConnection, sql: &'q str) -> BoxFuture<'c, Result<sqlx::sqlite::SqliteStatement<'q>, sqlx::Error>> {
+fn prepare<'c, 'q: 'c>(
+    c: &'c mut SqliteConnection,
+    sql: &'q str,
+) -> BoxFuture<'c, Result<sqlx::sqlite::SqliteStatement<'q>, sqlx::Error>> {
     c.prepare(sql)
 }
 
-fn execute<'c, 'q: 'c>(c: &'c mut SqliteConnection, q: Query<'q, Sqlite, SqliteArguments<'q>>) -> BoxFuture<'c, Result<sqlx::sqlite::SqliteQueryResult, sqlx::Error>> {
+fn execute<'c, 'q: 'c>(
+    c: &'c mut SqliteConnection,
+    q: Query<'q, Sqlite, SqliteArguments<'q>>,
+) -> BoxFuture<'c, Result<sqlx::sqlite::SqliteQueryResult, sqlx::Error>> {
     c.execute(q)
 }
 
-fn execute_raw<'c, 'q: 'c>(c: &'c mut SqliteConnection, sql: &'q str) -> BoxFuture<'c, Result<sqlx::sqlite::SqliteQueryResult, sqlx::Error>> {
+fn execute_raw<'c, 'q: 'c>(
+    c: &'c mut SqliteConnection,
+    sql: &'q str,
+) -> BoxFuture<'c, Result<sqlx::sqlite::SqliteQueryResult, sqlx::Error>> {
     c.execute(sqlx::raw_sql(sql))
 }
 
-fn fetch<'c, 'q: 'c>(c: &'c mut SqliteConnection, q: Query<'q, Sqlite, SqliteArguments<'q>>) -> BoxStream<'c, Result<SqliteRow, sqlx::Error>> {
+fn fetch<'c, 'q: 'c>(
+    c: &'c mut SqliteConnection,
+    q: Query<'q, Sqlite, SqliteArguments<'q>>,
+) -> BoxStream<'c, Result<SqliteRow, sqlx::Error>> {
     c.fetch(q)
 }
 
 /// One statement on one connection (a script holds it across statements).
-fn query_on<'a>(c: &'a mut SqliteConnection, sql: &'a str, max_rows: Option<usize>) -> BoxFuture<'a, DbResult<QueryResult>> {
+fn query_on<'a>(
+    c: &'a mut SqliteConnection,
+    sql: &'a str,
+    max_rows: Option<usize>,
+) -> BoxFuture<'a, DbResult<QueryResult>> {
     Box::pin(async move {
         let start = Instant::now();
         let stmt = prepare(c, sql).await.map_err(err)?;
         let columns: Vec<ColumnMeta> = stmt
             .columns()
             .iter()
-            .map(|c| ColumnMeta { name: c.name().to_string(), type_name: c.type_info().name().to_string() })
+            .map(|c| ColumnMeta {
+                name: c.name().to_string(),
+                type_name: c.type_info().name().to_string(),
+            })
             .collect();
         if columns.is_empty() {
             let done = execute(c, stmt.query()).await.map_err(err)?;
-            return Ok(QueryResult { rows_affected: Some(done.rows_affected()), elapsed: start.elapsed(), ..Default::default() });
+            return Ok(QueryResult {
+                rows_affected: Some(done.rows_affected()),
+                elapsed: start.elapsed(),
+                ..Default::default()
+            });
         }
         let n = columns.len();
         let stream = fetch(c, stmt.query());
-        let (rows, truncated) =
-            super::collect_rows(stream, max_rows, |r: &SqliteRow| (0..n).map(|i| cell(r, i)).collect()).await?;
-        Ok(QueryResult { columns, rows, rows_affected: None, elapsed: start.elapsed(), truncated })
+        let (rows, truncated) = super::collect_rows(stream, max_rows, |r: &SqliteRow| {
+            (0..n).map(|i| cell(r, i)).collect()
+        })
+        .await?;
+        Ok(QueryResult {
+            columns,
+            rows,
+            rows_affected: None,
+            elapsed: start.elapsed(),
+            truncated,
+        })
     })
 }
 
@@ -111,7 +153,12 @@ impl Driver for SqliteDriver {
         query_on(&mut c, sql, max_rows).await
     }
 
-    async fn script(&self, statements: &[String], max_rows: Option<usize>, each: &super::Each<'_>) -> DbResult<bool> {
+    async fn script(
+        &self,
+        statements: &[String],
+        max_rows: Option<usize>,
+        each: &super::Each<'_>,
+    ) -> DbResult<bool> {
         let mut c = self.pool.acquire().await.map_err(err)?;
         let r = super::run_script(
             &mut *c,
@@ -148,11 +195,16 @@ impl Driver for SqliteDriver {
         .fetch_all(&self.pool)
         .await
         .map_err(|e| e.to_string())?;
-        Ok(rows.into_iter().map(|(name,)| TableRef { schema: None, name }).collect())
+        Ok(rows
+            .into_iter()
+            .map(|(name,)| TableRef { schema: None, name })
+            .collect())
     }
 
     async fn schema(&self) -> DbResult<super::Schema> {
-        Ok(super::group_schema(self.query(super::SQLITE_SCHEMA, None).await?))
+        Ok(super::group_schema(
+            self.query(super::SQLITE_SCHEMA, None).await?,
+        ))
     }
 
     async fn columns(&self, t: &TableRef) -> DbResult<Vec<ColumnInfo>> {
@@ -177,12 +229,13 @@ impl Driver for SqliteDriver {
     }
 
     async fn indexes(&self, t: &TableRef) -> DbResult<Vec<IndexInfo>> {
-        let list: Vec<(String, bool, String)> =
-            sqlx::query_as("select name, \"unique\", origin from pragma_index_list(?) order by name")
-                .bind(&t.name)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(err)?;
+        let list: Vec<(String, bool, String)> = sqlx::query_as(
+            "select name, \"unique\", origin from pragma_index_list(?) order by name",
+        )
+        .bind(&t.name)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(err)?;
         let mut out = Vec::new();
         for (name, unique, origin) in list {
             let cols: Vec<(Option<String>,)> =
@@ -199,7 +252,10 @@ impl Driver for SqliteDriver {
                     .map_err(err)?;
             out.push(IndexInfo {
                 name,
-                columns: cols.into_iter().map(|(c,)| c.unwrap_or_else(|| "<expr>".into())).collect(),
+                columns: cols
+                    .into_iter()
+                    .map(|(c,)| c.unwrap_or_else(|| "<expr>".into()))
+                    .collect(),
                 unique,
                 primary: origin == "pk",
                 definition: definition.and_then(|(d,)| d),
@@ -212,13 +268,16 @@ impl Driver for SqliteDriver {
             let mut pk: Vec<&ColumnInfo> = cols.iter().filter(|c| c.pk.is_some()).collect();
             pk.sort_by_key(|c| c.pk);
             if !pk.is_empty() {
-                out.insert(0, IndexInfo {
-                    name: "primary key".into(),
-                    columns: pk.iter().map(|c| c.name.clone()).collect(),
-                    unique: true,
-                    primary: true,
-                    definition: None,
-                });
+                out.insert(
+                    0,
+                    IndexInfo {
+                        name: "primary key".into(),
+                        columns: pk.iter().map(|c| c.name.clone()).collect(),
+                        unique: true,
+                        primary: true,
+                        definition: None,
+                    },
+                );
             }
         }
         Ok(out)

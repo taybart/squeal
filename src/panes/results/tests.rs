@@ -2,11 +2,21 @@ use super::*;
 use crate::db::{ColumnMeta, Edit, TableRef};
 
 fn set(rows: usize, cols: usize, editable: bool) -> ResultSet {
-    let columns = (0..cols).map(|i| ColumnMeta { name: format!("c{i}"), type_name: "INTEGER".into() }).collect();
-    let rows = (0..rows).map(|r| (0..cols).map(|c| Cell::Int((r * 10 + c) as i64)).collect()).collect();
+    let columns = (0..cols)
+        .map(|i| ColumnMeta {
+            name: format!("c{i}"),
+            type_name: "INTEGER".into(),
+        })
+        .collect();
+    let rows = (0..rows)
+        .map(|r| (0..cols).map(|c| Cell::Int((r * 10 + c) as i64)).collect())
+        .collect();
     let edit = if editable {
         Ok(EditInfo {
-            table: TableRef { schema: None, name: "t".into() },
+            table: TableRef {
+                schema: None,
+                name: "t".into(),
+            },
             columns: (0..cols).map(|i| format!("c{i}")).collect(),
             types: vec!["INTEGER".into(); cols],
             pk: vec![0],
@@ -14,7 +24,18 @@ fn set(rows: usize, cols: usize, editable: bool) -> ResultSet {
     } else {
         Err("not a single-table select".into())
     };
-    ResultSet { conn: "t".into(), sql: "select".into(), result: QueryResult { columns, rows, ..Default::default() }, edit, table: None, tab: None }
+    ResultSet {
+        conn: "t".into(),
+        sql: "select".into(),
+        result: QueryResult {
+            columns,
+            rows,
+            ..Default::default()
+        },
+        edit,
+        table: None,
+        tab: None,
+    }
 }
 
 fn view_of(s: ResultSet) -> ResultsView {
@@ -38,12 +59,17 @@ fn keys(v: &mut ResultsView, ks: &[&str]) -> Outcome {
 /// Open a field with `ks`, then close it as nvim would: with `text`
 /// (None: cancelled) and where to go next.
 fn field(v: &mut ResultsView, ks: &[&str], text: Option<&str>, action: &str) -> Outcome {
-    let Outcome::OpenField { id, .. } = keys(v, ks) else { panic!("expected a field from {ks:?}") };
+    let Outcome::OpenField { id, .. } = keys(v, ks) else {
+        panic!("expected a field from {ks:?}")
+    };
     v.field_done(&id, action, text.map(str::to_string))
 }
 
 fn kv(pairs: &[(&str, Cell)]) -> Vec<(String, Cell)> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
 }
 
 #[test]
@@ -81,7 +107,11 @@ fn horizontal_scroll_keeps_cursor_column_visible() {
 
     // Sideways wheel: 6-cell columns, 25 cells → 4 visible; stops at the end.
     v.scroll_cols(3);
-    assert_eq!((v.left, v.cursor.1), (3, 3), "cursor pulled onto a visible column");
+    assert_eq!(
+        (v.left, v.cursor.1),
+        (3, 3),
+        "cursor pulled onto a visible column"
+    );
     v.scroll_cols(100);
     assert_eq!(v.left, 16);
     keys(&mut v, &["$"]);
@@ -99,7 +129,10 @@ fn rerun_keeps_scroll_position() {
     v.scroll_cols(3);
     keys(&mut v, &["j", "j", "l"]);
     let (top, left, cursor) = (v.top, v.left, v.cursor);
-    assert!(cursor.0 > top && cursor.1 > left, "cursor away from the top-left corner");
+    assert!(
+        cursor.0 > top && cursor.1 > left,
+        "cursor away from the top-left corner"
+    );
     let mut next = ResultsView::new(v.set.clone(), 8);
     next.carry_position(&v);
     assert_eq!((next.top, next.left, next.cursor), (top, left, cursor));
@@ -111,7 +144,10 @@ fn rerun_keeps_scroll_position() {
 fn window_keys_yank_close() {
     let mut v = view(3, 3);
     assert_eq!(keys(&mut v, &["<C-w>", "k"]), Outcome::Focus(Focus::Editor));
-    assert_eq!(keys(&mut v, &["<C-w>", "h"]), Outcome::Focus(Focus::Explorer));
+    assert_eq!(
+        keys(&mut v, &["<C-w>", "h"]),
+        Outcome::Focus(Focus::Explorer)
+    );
     assert_eq!(keys(&mut v, &["j", "l", "y"]), Outcome::Yank("11".into()));
     assert_eq!(keys(&mut v, &["Y"]), Outcome::Yank("10\t11\t12".into()));
     assert_eq!(keys(&mut v, &["q"]), Outcome::Close);
@@ -136,8 +172,19 @@ fn edit_cells_and_save() {
     let mut v = view(3, 3);
     // Change (1,1) from 11 to 42: typed text becomes an Int like the original.
     keys(&mut v, &["j", "l"]);
-    let Outcome::OpenField { id, text, width, start } = keys(&mut v, &["c"]) else { panic!() };
-    assert_eq!((id.as_str(), text.as_str(), width, start), ("7:1:1", "", 4, "a"));
+    let Outcome::OpenField {
+        id,
+        text,
+        width,
+        start,
+    } = keys(&mut v, &["c"])
+    else {
+        panic!()
+    };
+    assert_eq!(
+        (id.as_str(), text.as_str(), width, start),
+        ("7:1:1", "", 4, "a")
+    );
     assert!(v.editing());
     assert_eq!(v.field_at(), Some((2, 3 + 6 + 1, 4))); // under the header, past the 3-cell gutter and c0
     assert_eq!(keys(&mut v, &["j"]), Outcome::Ignored); // nvim's key while the field is open
@@ -145,14 +192,23 @@ fn edit_cells_and_save() {
     assert!(!v.editing());
     // Retyping the original value is not a change.
     keys(&mut v, &["l"]);
-    let Outcome::OpenField { id, text, start, .. } = keys(&mut v, &["a"]) else { panic!() };
+    let Outcome::OpenField {
+        id, text, start, ..
+    } = keys(&mut v, &["a"])
+    else {
+        panic!()
+    };
     assert_eq!((text.as_str(), start), ("12", "a"));
     v.field_done(&id, "cancel", None);
     // `i` lands at the end too; only `I` starts at the beginning.
-    let Outcome::OpenField { id, start, .. } = keys(&mut v, &["i"]) else { panic!() };
+    let Outcome::OpenField { id, start, .. } = keys(&mut v, &["i"]) else {
+        panic!()
+    };
     assert_eq!(start, "a");
     v.field_done(&id, "cancel", None);
-    let Outcome::OpenField { id, start, .. } = keys(&mut v, &["I"]) else { panic!() };
+    let Outcome::OpenField { id, start, .. } = keys(&mut v, &["I"]) else {
+        panic!()
+    };
     assert_eq!(start, "i");
     v.field_done(&id, "stay", Some("12".into()));
     assert_eq!(v.dirty(), 1);
@@ -172,15 +228,27 @@ fn edit_cells_and_save() {
     assert!(!v.saving);
     assert_eq!(v.dirty(), 4);
     keys(&mut v, &["<D-s>"]);
-    let Outcome::Save { table, edits } = keys(&mut v, &["y"]) else { panic!("expected save") };
+    let Outcome::Save { table, edits } = keys(&mut v, &["y"]) else {
+        panic!("expected save")
+    };
     assert_eq!(table.name, "t");
     assert_eq!(
         edits,
         vec![
-            Edit::Delete { key: kv(&[("c0", Cell::Int(20))]) },
-            Edit::Update { key: kv(&[("c0", Cell::Int(0))]), set: kv(&[("c2", Cell::Null)]) },
-            Edit::Update { key: kv(&[("c0", Cell::Int(10))]), set: kv(&[("c1", Cell::Int(42))]) },
-            Edit::Insert { values: kv(&[("c1", Cell::Text("9".into()))]) },
+            Edit::Delete {
+                key: kv(&[("c0", Cell::Int(20))])
+            },
+            Edit::Update {
+                key: kv(&[("c0", Cell::Int(0))]),
+                set: kv(&[("c2", Cell::Null)])
+            },
+            Edit::Update {
+                key: kv(&[("c0", Cell::Int(10))]),
+                set: kv(&[("c1", Cell::Int(42))])
+            },
+            Edit::Insert {
+                values: kv(&[("c1", Cell::Text("9".into()))])
+            },
         ]
     );
     // While saving, edits are refused; a failure re-enables them.
@@ -199,13 +267,18 @@ fn cancel_paste_and_nvim_round_trip() {
     // `<CR>` in a field keeps the value and moves down; a stale field is refused.
     field(&mut v, &["i"], Some("3"), "down");
     assert_eq!((v.value(0, 0), v.cursor), (Some(&Cell::Int(3)), (1, 0)));
-    assert_eq!(v.field_done("6:0:0", "stay", Some("x".into())), Outcome::Notify("that cell's result is gone; edit not applied".into()));
+    assert_eq!(
+        v.field_done("6:0:0", "stay", Some("x".into())),
+        Outcome::Notify("that cell's result is gone; edit not applied".into())
+    );
     keys(&mut v, &["k"]);
     assert_eq!(keys(&mut v, &["p"]), Outcome::Paste);
     v.paste("5\n");
     assert_eq!(v.value(0, 0), Some(&Cell::Int(5)));
 
-    let Outcome::EditInNvim { id, text, .. } = keys(&mut v, &["l", "E"]) else { panic!() };
+    let Outcome::EditInNvim { id, text, .. } = keys(&mut v, &["l", "E"]) else {
+        panic!()
+    };
     assert_eq!((id.as_str(), text.as_str()), ("7:0:1", "1"));
     assert!(v.set_from_nvim(&id, "{\"a\": 1}"));
     assert_eq!(v.value(0, 1), Some(&Cell::Text("{\"a\": 1}".into())));
@@ -215,8 +288,14 @@ fn cancel_paste_and_nvim_round_trip() {
 #[test]
 fn read_only_results_explain_why() {
     let mut v = view_of(set(2, 2, false));
-    assert_eq!(keys(&mut v, &["i"]), Outcome::Notify("read-only: not a single-table select".into()));
-    assert_eq!(keys(&mut v, &["d", "d"]), Outcome::Notify("read-only: not a single-table select".into()));
+    assert_eq!(
+        keys(&mut v, &["i"]),
+        Outcome::Notify("read-only: not a single-table select".into())
+    );
+    assert_eq!(
+        keys(&mut v, &["d", "d"]),
+        Outcome::Notify("read-only: not a single-table select".into())
+    );
     // E still opens the value, read-only.
     assert!(matches!(keys(&mut v, &["E"]), Outcome::EditInNvim { id, .. } if id.is_empty()));
 }
@@ -227,7 +306,10 @@ fn widths_are_capped() {
         conn: "t".into(),
         sql: "s".into(),
         result: QueryResult {
-            columns: vec![ColumnMeta { name: "body".into(), type_name: String::new() }],
+            columns: vec![ColumnMeta {
+                name: "body".into(),
+                type_name: String::new(),
+            }],
             rows: vec![vec![Cell::Text("x".repeat(100))], vec![Cell::Null]],
             ..Default::default()
         },
@@ -256,7 +338,10 @@ fn row_selection_yank_delete_and_copy() {
     // A selection narrows the copy; INSERT names the table.
     keys(&mut v, &["G", "V"]);
     let (sql, n) = v.export(Format::Insert, DbKind::Sqlite).unwrap();
-    assert_eq!((sql.as_str(), n), ("insert into \"t\" (\"c0\", \"c1\") values (30, 31);\n", 1));
+    assert_eq!(
+        (sql.as_str(), n),
+        ("insert into \"t\" (\"c0\", \"c1\") values (30, 31);\n", 1)
+    );
     // Esc ends a selection without doing anything.
     keys(&mut v, &["V", "<Esc>"]);
     assert_eq!(v.selection(), None);
@@ -316,7 +401,7 @@ fn inspector_follows_the_cursor_and_scrolls() {
     keys(&mut v, &["K"]);
     assert!(v.inspecting());
     v.layout_inspector(40, 11); // 10 lines and a statusline
-    // One line per field here; the cursor's field stays in view.
+                                // One line per field here; the cursor's field stays in view.
     assert_eq!(v.inspect_lines(40).len(), 30);
     keys(&mut v, &["$"]);
     assert_eq!(v.cursor.1, 29);

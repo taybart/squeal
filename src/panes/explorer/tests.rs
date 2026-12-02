@@ -1,7 +1,10 @@
 use super::*;
 
 fn t(schema: Option<&str>, name: &str) -> TableRef {
-    TableRef { schema: schema.map(Into::into), name: name.into() }
+    TableRef {
+        schema: schema.map(Into::into),
+        name: name.into(),
+    }
 }
 
 fn view() -> ExplorerView {
@@ -9,13 +12,24 @@ fn view() -> ExplorerView {
     v.layout(8);
     v.set_tables(
         Some("db".into()),
-        vec![t(Some("public"), "users"), t(Some("public"), "orders"), t(Some("audit"), "log"), t(None, "notes")],
+        vec![
+            t(Some("public"), "users"),
+            t(Some("public"), "orders"),
+            t(Some("audit"), "log"),
+            t(None, "notes"),
+        ],
     );
     v
 }
 
 fn info() -> TableInfo {
-    let col = |n: &str, pk| ColumnInfo { name: n.into(), type_name: "int4".into(), nullable: false, default: None, pk };
+    let col = |n: &str, pk| ColumnInfo {
+        name: n.into(),
+        type_name: "int4".into(),
+        nullable: false,
+        default: None,
+        pk,
+    };
     let idx = |n: &str, primary| IndexInfo {
         name: n.into(),
         columns: vec!["id".into()],
@@ -23,7 +37,10 @@ fn info() -> TableInfo {
         primary,
         definition: None,
     };
-    TableInfo { columns: vec![col("id", Some(1)), col("total", None)], indexes: vec![idx("pk", true), idx("ix", false)] }
+    TableInfo {
+        columns: vec![col("id", Some(1)), col("total", None)],
+        indexes: vec![idx("pk", true), idx("ix", false)],
+    }
 }
 
 #[test]
@@ -37,7 +54,10 @@ fn select_describe_and_motions() {
     v.key("g");
     v.key("g");
     assert_eq!(v.cursor, 0);
-    assert_eq!((v.key("<C-w>"), v.key("l")), (Outcome::Handled, Outcome::Focus(Focus::Editor)));
+    assert_eq!(
+        (v.key("<C-w>"), v.key("l")),
+        (Outcome::Handled, Outcome::Focus(Focus::Editor))
+    );
 }
 
 #[test]
@@ -64,7 +84,10 @@ fn expand_into_columns_and_indexes() {
     assert_eq!(v.visible().len(), 7);
     // A refresh drops loaded info and asks to reload what's open.
     let tables = v.tables.clone();
-    assert_eq!(v.set_tables(Some("db".into()), tables), vec![orders.clone()]);
+    assert_eq!(
+        v.set_tables(Some("db".into()), tables),
+        vec![orders.clone()]
+    );
     assert!(matches!(v.visible()[2], Row::Loading(_)));
     // Another connection starts collapsed.
     assert!(v.set_tables(Some("other".into()), vec![orders]).is_empty());
@@ -101,10 +124,16 @@ fn empty_and_clicks() {
     v.key("l");
     assert_eq!(v.key("h"), Outcome::Handled);
     assert_eq!(v.click(1, 5), None); // first click selects
-    assert_eq!(v.click(1, 5), Some(Outcome::Select(t(Some("public"), "orders"))));
+    assert_eq!(
+        v.click(1, 5),
+        Some(Outcome::Select(t(Some("public"), "orders")))
+    );
     assert_eq!(v.click(9, 5), None);
     // The arrow column toggles.
-    assert_eq!(v.click(0, 1), Some(Outcome::Expand(t(Some("public"), "users"))));
+    assert_eq!(
+        v.click(0, 1),
+        Some(Outcome::Expand(t(Some("public"), "users")))
+    );
 }
 
 #[test]
@@ -120,7 +149,10 @@ fn switching_connections_keeps_each_ones_place() {
     v.key("j");
     // Back: orders is open again (to reload) with the cursor on it.
     let tables = view().tables.clone();
-    assert_eq!(v.set_tables(Some("db".into()), tables), vec![orders.clone()]);
+    assert_eq!(
+        v.set_tables(Some("db".into()), tables),
+        vec![orders.clone()]
+    );
     assert_eq!(v.selected(), Some(&orders));
     // And the other one kept its cursor.
     v.set_tables(Some("other".into()), other);

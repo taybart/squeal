@@ -4,7 +4,10 @@
 
 use super::{NvimView, PAD, SIDE_STEP};
 use crate::panes::Focus;
-use gpui::{Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Window};
+use gpui::{
+    Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollWheelEvent, Window,
+};
 use std::time::Instant;
 
 impl NvimView {
@@ -16,7 +19,12 @@ impl NvimView {
         (col >= 0.0 && row >= 0.0).then_some((col as usize, row as usize))
     }
 
-    pub(super) fn on_mouse_down(&mut self, ev: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_mouse_down(
+        &mut self,
+        ev: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.ws.menu.as_ref().is_some_and(|m| m.window.is_some()) {
             // Open in a pane's window: a click here just closes it.
             self.ws.menu = None;
@@ -25,14 +33,18 @@ impl NvimView {
         }
         if self.ws.menu.is_some() {
             // An item, or anywhere else just closes it.
-            let (col, row) = self.cell_at(ev.position).unwrap_or((usize::MAX, usize::MAX));
+            let (col, row) = self
+                .cell_at(ev.position)
+                .unwrap_or((usize::MAX, usize::MAX));
             let action = self.ws.menu_click(col, row, &mut self.app);
             self.run_action(action, cx);
             return;
         }
         if self.ws.launcher.is_some() {
             if let Some((col, row)) = self.cell_at(ev.position) {
-                if let crate::workspace::Action::Feed(keys) = self.ws.launcher_click(col, row, &mut self.app) {
+                if let crate::workspace::Action::Feed(keys) =
+                    self.ws.launcher_click(col, row, &mut self.app)
+                {
                     self.nvim.input(&keys);
                 }
                 self.report_focus();
@@ -63,7 +75,9 @@ impl NvimView {
                 return;
             }
         }
-        let Some((col, row)) = self.cell_at(ev.position) else { return };
+        let Some((col, row)) = self.cell_at(ev.position) else {
+            return;
+        };
         if self.field_click(col, row) {
             return;
         }
@@ -89,10 +103,13 @@ impl NvimView {
             cx.notify();
             return;
         }
-        let Some((pane, c, r)) = self.ws.hit(col, row) else { return };
+        let Some((pane, c, r)) = self.ws.hit(col, row) else {
+            return;
+        };
         self.ws.click(pane, c, r, ev.click_count, &mut self.app);
         if pane == Focus::Editor {
-            self.nvim.input_mouse("left", "press", "", r as u64, c as u64);
+            self.nvim
+                .input_mouse("left", "press", "", r as u64, c as u64);
             self.editor_press = Some((r as u64, c as u64));
         }
         self.report_focus();
@@ -122,8 +139,15 @@ impl NvimView {
 
     /// Right-click: the pane's menu, with its cursor moved there first (in
     /// the editor, unless there's a visual selection to act on).
-    pub(super) fn on_right_down(&mut self, ev: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some((col, row)) = self.cell_at(ev.position) else { return };
+    pub(super) fn on_right_down(
+        &mut self,
+        ev: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((col, row)) = self.cell_at(ev.position) else {
+            return;
+        };
         if self.ws.form.is_some() || self.ws.launcher.is_some() || row >= self.ws.layout.rows {
             return;
         }
@@ -133,8 +157,10 @@ impl NvimView {
         let visual = self.frame.as_ref().is_some_and(|f| f.visual);
         if let Some((crate::panes::Focus::Editor, c, r)) = self.ws.hit(col, row) {
             if !visual {
-                self.nvim.input_mouse("left", "press", "", r as u64, c as u64);
-                self.nvim.input_mouse("left", "release", "", r as u64, c as u64);
+                self.nvim
+                    .input_mouse("left", "press", "", r as u64, c as u64);
+                self.nvim
+                    .input_mouse("left", "release", "", r as u64, c as u64);
             }
         }
         self.ws.open_menu(col, row, visual);
@@ -142,7 +168,12 @@ impl NvimView {
         cx.notify();
     }
 
-    pub(super) fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_mouse_move(
+        &mut self,
+        ev: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(m) = &self.ws.menu {
             if m.window.is_some() {
                 return;
@@ -182,7 +213,12 @@ impl NvimView {
         }
     }
 
-    pub(super) fn on_mouse_up(&mut self, _ev: &MouseUpEvent, _window: &mut Window, _cx: &mut Context<Self>) {
+    pub(super) fn on_mouse_up(
+        &mut self,
+        _ev: &MouseUpEvent,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
         if self.border_drag.take().is_some() {
             self.ws.save_splits();
         }
@@ -192,7 +228,12 @@ impl NvimView {
         }
     }
 
-    pub(super) fn on_scroll(&mut self, ev: &ScrollWheelEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_scroll(
+        &mut self,
+        ev: &ScrollWheelEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(m) = self.metrics else { return };
         if self.ws.form.is_some() {
             return;
@@ -217,10 +258,15 @@ impl NvimView {
         }
         // Positive is wheel up / left: show earlier rows / columns.
         let (lines, cells) = match ev.delta {
-            ScrollDelta::Pixels(p) => (f32::from(p.y) / f32::from(m.cell_h), f32::from(p.x) / f32::from(m.cell_w)),
+            ScrollDelta::Pixels(p) => (
+                f32::from(p.y) / f32::from(m.cell_h),
+                f32::from(p.x) / f32::from(m.cell_w),
+            ),
             ScrollDelta::Lines(l) => (l.y, l.x * SIDE_STEP),
         };
-        let Some((gcol, grow)) = self.cell_at(ev.position) else { return };
+        let Some((gcol, grow)) = self.cell_at(ev.position) else {
+            return;
+        };
         if self.ws.inspector_row(gcol, grow).is_some() {
             self.scroll_acc += lines;
             let whole = self.scroll_acc.trunc();
@@ -231,7 +277,9 @@ impl NvimView {
             }
             return;
         }
-        let Some((pane, col, row)) = self.ws.hit(gcol, grow) else { return };
+        let Some((pane, col, row)) = self.ws.hit(gcol, grow) else {
+            return;
+        };
         self.scroll_acc += lines;
         self.scroll_acc_x += cells;
         let side = (self.scroll_acc_x / SIDE_STEP).trunc();

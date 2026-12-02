@@ -7,7 +7,16 @@ use std::process::Command;
 fn completion_contexts() {
     let dir = env!("CARGO_MANIFEST_DIR");
     let bin = std::env::var("SQUEAL_NVIM").unwrap_or_else(|_| "nvim".into());
-    let Ok(out) = Command::new(bin).args(["--headless", "--clean", "-l", "nvim/tests/complete_spec.lua"]).current_dir(dir).output() else {
+    let Ok(out) = Command::new(bin)
+        .args([
+            "--headless",
+            "--clean",
+            "-l",
+            "nvim/tests/complete_spec.lua",
+        ])
+        .current_dir(dir)
+        .output()
+    else {
         eprintln!("nvim not found, skipping");
         return;
     };

@@ -86,7 +86,7 @@ Queries run on a tokio runtime in a background thread, and results come back to 
 
 ### 2c. Secrets via 1Password  ✓ done (Keychain still later)
 - Same idea as the `op::read` helper in `rest`: credentials stay in 1Password and are never stored by squeal.
-- settings.lua gets a helper, e.g. `password = squeal.op('op://Private/harmony-db/password')`. It returns a marker (`{ __op = 'op://…' }`), *not* the secret, so loading settings never triggers `op` or a Touch ID prompt.
+- settings.lua gets a helper, e.g. `password = squeal.op('op://Private/acme-db/password')`. It returns a marker (`{ __op = 'op://…' }`), *not* the secret, so loading settings never triggers `op` or a Touch ID prompt.
 - The app runs `op read <ref>` when a connection is first opened, caches the value in memory for the session only, and never writes or logs it. A failed or cancelled `op read` shows as a connect error.
 - The same marker works for any string field (`url`, `user`, ssh key passphrase), so a whole url can live in 1Password.
 - Later: a macOS Keychain backend behind the same marker (`squeal.keychain('service', 'account')`).

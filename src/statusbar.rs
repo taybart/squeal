@@ -1,5 +1,5 @@
 //! The status bar along the bottom of the window: the active connection
-//! (a state dot, its name, badge, folder and what it points at, or why it
+//! (a state dot, its name with its folders, badge and what it points at, or why it
 //! failed) on the left; pending grid edits and the running query's time,
 //! or the last result's rows and time, on the right. Painted on the cell
 //! grid like the panes; clicking it opens the launcher.
@@ -19,7 +19,6 @@ pub struct Conn {
     pub name: String,
     pub label: Option<String>,
     pub color: Option<String>,
-    pub folder: String,
     pub summary: String,
     pub production: bool,
     pub unsaved: bool,
@@ -39,16 +38,23 @@ pub struct StatusBar {
 
 impl StatusBar {
     pub fn new(app: &App, ws: &Workspace) -> Self {
-        let conn = app.active.as_deref().and_then(|a| app.settings.connection(a)).map(|c| Conn {
-            name: c.name.clone(),
-            label: c.label.clone(),
-            color: c.color.clone(),
-            folder: c.folder.join("/"),
-            summary: c.summary(),
-            production: c.production,
-            unsaved: c.source == Source::Temp,
-        });
-        let state = if conn.is_some() { app.conn_state.clone() } else { ConnState::Idle };
+        let conn = app
+            .active
+            .as_deref()
+            .and_then(|a| app.settings.connection(a))
+            .map(|c| Conn {
+                name: c.name.clone(),
+                label: c.label.clone(),
+                color: c.color.clone(),
+                summary: c.summary(),
+                production: c.production,
+                unsaved: c.source == Source::Temp,
+            });
+        let state = if conn.is_some() {
+            app.conn_state.clone()
+        } else {
+            ConnState::Idle
+        };
         // The showing tab's last result.
         let last = ws.results.as_ref().map(|r| {
             let res = &r.set.result;
@@ -56,7 +62,11 @@ impl StatusBar {
                 Some(n) if res.columns.is_empty() => format!("{n} affected"),
                 _ => {
                     let n = res.rows.len();
-                    format!("{n}{} row{}", if res.truncated { "+" } else { "" }, if n == 1 { "" } else { "s" })
+                    format!(
+                        "{n}{} row{}",
+                        if res.truncated { "+" } else { "" },
+                        if n == 1 { "" } else { "s" }
+                    )
                 }
             };
             format!("{what} · {}", duration(res.elapsed))
@@ -74,7 +84,11 @@ impl StatusBar {
     pub fn right(&self) -> String {
         let mut parts = Vec::new();
         if self.dirty > 0 {
-            parts.push(format!("{} unsaved edit{}", self.dirty, if self.dirty == 1 { "" } else { "s" }));
+            parts.push(format!(
+                "{} unsaved edit{}",
+                self.dirty,
+                if self.dirty == 1 { "" } else { "s" }
+            ));
         }
         match (self.running, &self.last) {
             (Some(d), _) => parts.push(format!("running {}", duration(d))),
@@ -86,10 +100,21 @@ impl StatusBar {
 
     /// Paint across `cols` cells; `p.origin` is the bar's first cell, and
     /// `full` the whole strip (window edge to edge) to fill.
-    pub fn paint(&self, p: &Painter, full: Bounds<gpui::Pixels>, window: &mut Window, cx: &mut gpui::App, cols: usize, t: &Theme) {
+    pub fn paint(
+        &self,
+        p: &Painter,
+        full: Bounds<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+        cols: usize,
+        t: &Theme,
+    ) {
         let (fg, bg) = t.status_nc;
         window.paint_quad(gpui::fill(full, hsla(bg)));
-        window.paint_quad(gpui::fill(Bounds::new(full.origin, size(full.size.width, px(1.0))), hsla(t.separator)));
+        window.paint_quad(gpui::fill(
+            Bounds::new(full.origin, size(full.size.width, px(1.0))),
+            hsla(t.separator),
+        ));
         let muted = t.comment;
 
         // Right first, so the left knows how much room it has.
@@ -99,14 +124,36 @@ impl StatusBar {
         if rw > 0 && rw + 20 < cols {
             let x = right_x;
             if self.dirty > 0 {
-                let d = format!("{} unsaved edit{}", self.dirty, if self.dirty == 1 { "" } else { "s" });
-                p.text(window, cx, 0, x, &d, TextStyle::fg(t.badge_color(Some("warn"))));
-                p.text(window, cx, 0, x + d.chars().count(), &right[d.len()..], TextStyle::fg(fg));
+                let d = format!(
+                    "{} unsaved edit{}",
+                    self.dirty,
+                    if self.dirty == 1 { "" } else { "s" }
+                );
+                p.text(
+                    window,
+                    cx,
+                    0,
+                    x,
+                    &d,
+                    TextStyle::fg(t.badge_color(Some("warn"))),
+                );
+                p.text(
+                    window,
+                    cx,
+                    0,
+                    x + d.chars().count(),
+                    &right[d.len()..],
+                    TextStyle::fg(fg),
+                );
             } else {
                 p.text(window, cx, 0, x, &right, TextStyle::fg(fg));
             }
         }
-        let end = if rw > 0 && rw + 20 < cols { right_x.saturating_sub(2) } else { cols.saturating_sub(1) };
+        let end = if rw > 0 && rw + 20 < cols {
+            right_x.saturating_sub(2)
+        } else {
+            cols.saturating_sub(1)
+        };
         let room = |x: usize| end.saturating_sub(x);
 
         let (dot, dot_fg) = match &self.state {
@@ -118,33 +165,84 @@ impl StatusBar {
         p.text(window, cx, 0, 1, dot, TextStyle::fg(dot_fg));
         let mut x = 3;
         let Some(c) = &self.conn else {
-            p.text(window, cx, 0, x, &clip("not connected   ⌘O connects", room(x)), TextStyle { fg: muted, italic: true, ..Default::default() });
+            p.text(
+                window,
+                cx,
+                0,
+                x,
+                &clip("not connected   ⌘O connects", room(x)),
+                TextStyle {
+                    fg: muted,
+                    italic: true,
+                    ..Default::default()
+                },
+            );
             return;
         };
         let name = clip(&c.name, room(x));
         let name_fg = if c.production { t.error } else { fg };
-        p.text(window, cx, 0, x, &name, TextStyle { fg: name_fg, bold: true, underline: c.production, ..Default::default() });
+        p.text(
+            window,
+            cx,
+            0,
+            x,
+            &name,
+            TextStyle {
+                fg: name_fg,
+                bold: true,
+                underline: c.production,
+                ..Default::default()
+            },
+        );
         x += name.chars().count() + 1;
         if let Some(label) = &c.label {
             let b = format!(" {} ", clip(label, 12));
             let bw = b.chars().count();
             if bw < room(x) {
                 p.fill(window, 0, x, bw, t.badge_color(c.color.as_deref()));
-                p.text(window, cx, 0, x, &b, TextStyle { fg: t.bg, bold: true, ..Default::default() });
+                p.text(
+                    window,
+                    cx,
+                    0,
+                    x,
+                    &b,
+                    TextStyle {
+                        fg: t.bg,
+                        bold: true,
+                        ..Default::default()
+                    },
+                );
                 x += bw + 1;
             }
         }
         if c.unsaved && 8 < room(x) {
-            p.text(window, cx, 0, x, "unsaved", TextStyle { fg: t.badge_color(Some("warn")), italic: true, ..Default::default() });
+            p.text(
+                window,
+                cx,
+                0,
+                x,
+                "unsaved",
+                TextStyle {
+                    fg: t.badge_color(Some("warn")),
+                    italic: true,
+                    ..Default::default()
+                },
+            );
             x += 8;
         }
-        if !c.folder.is_empty() && c.folder.chars().count() < room(x) {
-            p.text(window, cx, 0, x, &c.folder, TextStyle::fg(t.directory));
-            x += c.folder.chars().count() + 1;
-        }
         let (rest, st) = match &self.state {
-            ConnState::Connecting => ("connecting…".to_string(), TextStyle { fg: muted, italic: true, ..Default::default() }),
-            ConnState::Failed(e) => (format!("couldn't connect: {}", first_line(e)), TextStyle::fg(t.error)),
+            ConnState::Connecting => (
+                "connecting…".to_string(),
+                TextStyle {
+                    fg: muted,
+                    italic: true,
+                    ..Default::default()
+                },
+            ),
+            ConnState::Failed(e) => (
+                format!("couldn't connect: {}", first_line(e)),
+                TextStyle::fg(t.error),
+            ),
             _ => (c.summary.clone(), TextStyle::fg(muted)),
         };
         if room(x) > 4 {
@@ -182,16 +280,29 @@ mod tests {
     use super::*;
 
     fn bar() -> StatusBar {
-        StatusBar { conn: None, state: ConnState::Idle, running: None, last: None, dirty: 0 }
+        StatusBar {
+            conn: None,
+            state: ConnState::Idle,
+            running: None,
+            last: None,
+            dirty: 0,
+        }
     }
 
     #[test]
     fn right_side() {
         assert_eq!(bar().right(), "");
-        let b = StatusBar { last: Some("42 rows · 12 ms".into()), ..bar() };
+        let b = StatusBar {
+            last: Some("42 rows · 12 ms".into()),
+            ..bar()
+        };
         assert_eq!(b.right(), "42 rows · 12 ms");
         // Running wins over the last result; edits come first.
-        let b = StatusBar { running: Some(Duration::from_millis(2340)), dirty: 1, ..b };
+        let b = StatusBar {
+            running: Some(Duration::from_millis(2340)),
+            dirty: 1,
+            ..b
+        };
         assert_eq!(b.right(), "1 unsaved edit   running 2.3 s");
     }
 
@@ -200,7 +311,10 @@ mod tests {
         assert_eq!(duration(Duration::from_millis(12)), "12 ms");
         assert_eq!(duration(Duration::from_millis(1500)), "1.5 s");
         assert_eq!(duration(Duration::from_secs(125)), "2m 05s");
-        assert_eq!(title(Some("api"), Some("q.sql")).as_deref(), Some("api — q.sql"));
+        assert_eq!(
+            title(Some("api"), Some("q.sql")).as_deref(),
+            Some("api — q.sql")
+        );
         assert_eq!(title(Some("api"), None).as_deref(), Some("api — squeal"));
         assert_eq!(title(None, Some("q.sql")).as_deref(), Some("q.sql"));
         assert_eq!(first_line("\n  boom\nmore"), "boom");

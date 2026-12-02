@@ -109,7 +109,11 @@ pub struct AppCommand {
 
 fn strs(v: &Value) -> Vec<String> {
     v.as_array()
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -120,7 +124,9 @@ fn pair(v: &Value) -> Option<(usize, usize)> {
 
 /// Parse the `squeal_cmd` notification params.
 pub fn parse(params: &[Value]) -> Option<AppCommand> {
-    let Value::Map(m) = params.first()? else { return None };
+    let Value::Map(m) = params.first()? else {
+        return None;
+    };
     let mut c = AppCommand::default();
     for (k, v) in m {
         match k.as_str().unwrap_or_default() {
@@ -144,11 +150,17 @@ pub fn statements(cmd: &AppCommand) -> Vec<String> {
     if let Some((l1, l2)) = cmd.range {
         let (a, b) = (l1.saturating_sub(1), l2.min(cmd.lines.len()));
         let text = cmd.lines.get(a..b).unwrap_or_default().join("\n");
-        return sql::statements(&text).into_iter().map(str::to_string).collect();
+        return sql::statements(&text)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
     }
     let text = cmd.lines.join("\n");
     let off = sql::offset_of(&cmd.lines, cmd.cursor.0, cmd.cursor.1);
-    sql::statement_at(&text, off).map(str::to_string).into_iter().collect()
+    sql::statement_at(&text, off)
+        .map(str::to_string)
+        .into_iter()
+        .collect()
 }
 
 /// Saved scripts under `$SQUEAL_DIR/scripts` (default ~/.config/squeal/scripts).
@@ -158,13 +170,17 @@ pub struct Scripts {
 
 impl Scripts {
     pub fn from_env() -> Self {
-        Self { dir: squeal_dir().join("scripts") }
+        Self {
+            dir: squeal_dir().join("scripts"),
+        }
     }
 
     /// Relative paths of all .sql files, sorted.
     pub fn list(&self) -> Vec<String> {
         fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
-            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                return;
+            };
             for e in rd.flatten() {
                 let p = e.path();
                 if p.is_dir() {
@@ -185,7 +201,11 @@ impl Scripts {
     /// Resolve a script name, refusing anything that escapes the scripts dir.
     pub fn path(&self, name: &str) -> Option<PathBuf> {
         let rel = Path::new(name);
-        if rel.is_absolute() || rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        if rel.is_absolute()
+            || rel
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
             return None;
         }
         let mut p = self.dir.join(rel);
@@ -210,9 +230,15 @@ impl Scripts {
 }
 
 /// Descriptions shown in the palette next to completion items.
-pub fn descriptions(scripts: &[String], settings: &Settings, tables: &[TableRef]) -> HashMap<String, String> {
-    let mut d: HashMap<String, String> =
-        SUBS.iter().map(|s| (s.name.to_string(), s.desc.to_string())).collect();
+pub fn descriptions(
+    scripts: &[String],
+    settings: &Settings,
+    tables: &[TableRef],
+) -> HashMap<String, String> {
+    let mut d: HashMap<String, String> = SUBS
+        .iter()
+        .map(|s| (s.name.to_string(), s.desc.to_string()))
+        .collect();
     d.insert("Squeal".into(), "squeal app commands".into());
     for c in &settings.connections {
         d.insert(c.name.clone(), c.summary());
@@ -243,10 +269,19 @@ mod tests {
     #[test]
     fn run_uses_cursor_statement_or_range() {
         let lines = ["select 1;", "select 2", "  from t;", "select 3;"];
-        assert_eq!(statements(&cmd(&lines, (2, 3), None)), ["select 2\n  from t;"]);
-        assert_eq!(statements(&cmd(&lines, (0, 0), Some((1, 4)))), ["select 1;", "select 2\n  from t;", "select 3;"]);
+        assert_eq!(
+            statements(&cmd(&lines, (2, 3), None)),
+            ["select 2\n  from t;"]
+        );
+        assert_eq!(
+            statements(&cmd(&lines, (0, 0), Some((1, 4)))),
+            ["select 1;", "select 2\n  from t;", "select 3;"]
+        );
         let commented = ["-- setup", "select 1; -- one", "-- trailing"];
-        assert_eq!(statements(&cmd(&commented, (0, 0), Some((1, 3)))), ["select 1;"]);
+        assert_eq!(
+            statements(&cmd(&commented, (0, 0), Some((1, 3)))),
+            ["select 1;"]
+        );
         assert!(statements(&cmd(&["-- nothing"], (0, 0), Some((1, 1)))).is_empty());
     }
 
@@ -254,20 +289,25 @@ mod tests {
     fn parse_payload() {
         let p = Value::Map(vec![
             ("sub".into(), "open".into()),
-            ("args".into(), Value::Array(vec!["Harmony/q.sql".into()])),
+            ("args".into(), Value::Array(vec!["Acme/q.sql".into()])),
             ("cursor".into(), Value::Array(vec![2.into(), 5.into()])),
         ]);
         let c = parse(&[p]).unwrap();
         assert_eq!(c.sub, "open");
-        assert_eq!(c.args, vec!["Harmony/q.sql"]);
+        assert_eq!(c.args, vec!["Acme/q.sql"]);
         assert_eq!(c.cursor, (2, 5));
         assert_eq!(c.range, None);
     }
 
     #[test]
     fn script_paths_stay_inside_dir() {
-        let s = Scripts { dir: PathBuf::from("/tmp/x/scripts") };
-        assert_eq!(s.path("a/b").unwrap(), PathBuf::from("/tmp/x/scripts/a/b.sql"));
+        let s = Scripts {
+            dir: PathBuf::from("/tmp/x/scripts"),
+        };
+        assert_eq!(
+            s.path("a/b").unwrap(),
+            PathBuf::from("/tmp/x/scripts/a/b.sql")
+        );
         assert!(s.path("../etc/passwd").is_none());
         assert!(s.path("/etc/passwd").is_none());
     }

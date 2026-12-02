@@ -65,7 +65,10 @@ pub struct CmdGeom {
 }
 
 pub fn is_error(kind: &str) -> bool {
-    matches!(kind, "emsg" | "echoerr" | "lua_error" | "rpc_error" | "shell_err")
+    matches!(
+        kind,
+        "emsg" | "echoerr" | "lua_error" | "rpc_error" | "shell_err"
+    )
 }
 
 impl Overlay<'_> {
@@ -148,9 +151,10 @@ impl Overlay<'_> {
                         color: a.sp.map(hsla),
                         wavy: a.undercurl,
                     }),
-                    strikethrough: a
-                        .strikethrough
-                        .then(|| StrikethroughStyle { thickness: px(1.0), color: None }),
+                    strikethrough: a.strikethrough.then(|| StrikethroughStyle {
+                        thickness: px(1.0),
+                        color: None,
+                    }),
                     fade_out: None,
                 },
             ));
@@ -172,7 +176,8 @@ impl Overlay<'_> {
     }
 
     fn border(&self) -> u32 {
-        self.fg(&["FloatBorder", "WinSeparator"]).unwrap_or(self.colors(&["Comment"]).0)
+        self.fg(&["FloatBorder", "WinSeparator"])
+            .unwrap_or(self.colors(&["Comment"]).0)
     }
 }
 

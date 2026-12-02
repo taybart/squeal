@@ -17,7 +17,11 @@ fn production_asks_before_changes() {
     let dir = std::env::temp_dir().join(format!("squeal-prod-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let conn = Connection { name: "p".into(), production: true, ..crate::db::driver_tests::sqlite_fixture("prod") };
+    let conn = Connection {
+        name: "p".into(),
+        production: true,
+        ..crate::db::driver_tests::sqlite_fixture("prod")
+    };
     let (dtx, drx) = mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
         // Completion's schema (sent alongside the tables) isn't what these wait for.
@@ -28,7 +32,10 @@ fn production_asks_before_changes() {
     let mut app = app::App::new(nv.nvim.clone(), worker);
     app.settings_path = dir.join("config.lua");
     nv.bootstrap();
-    app.on_settings(Loaded::Ok(Settings { connections: vec![conn], ..Default::default() }));
+    app.on_settings(Loaded::Ok(Settings {
+        connections: vec![conn],
+        ..Default::default()
+    }));
     app.connect("p");
     nv.wait("pad", |f| screen(f).contains("-- squeal: p"));
 
@@ -41,7 +48,10 @@ fn production_asks_before_changes() {
     };
     let run = |app: &mut app::App| {
         nv.nvim.input(":Squeal run<CR>");
-        let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect(":Squeal run");
+        let c = nv
+            .cmds
+            .recv_timeout(Duration::from_secs(5))
+            .expect(":Squeal run");
         app.handle(&c);
     };
     // A new dialog each time: an answered one's message lingers in the list.
@@ -49,14 +59,19 @@ fn production_asks_before_changes() {
     let dialog = || {
         let f = nv.wait("production dialog", |f| {
             f.ext.messages.iter().any(|m| {
-                m.seq > seen.get() && crate::ext::line_text(&m.content).contains("'p' is production. Run a statement")
+                m.seq > seen.get()
+                    && crate::ext::line_text(&m.content)
+                        .contains("'p' is production. Run a statement")
             })
         });
         seen.set(f.ext.messages.iter().map(|m| m.seq).max().unwrap_or(0));
     };
     let answer = |app: &mut app::App, key: &str, want: &str| {
         nv.nvim.input(key);
-        let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("dialog answer");
+        let c = nv
+            .cmds
+            .recv_timeout(Duration::from_secs(5))
+            .expect("dialog answer");
         assert_eq!(c.sub, want);
         app.handle(&c);
     };
@@ -64,14 +79,21 @@ fn production_asks_before_changes() {
     // A read runs without asking.
     nv.set_lines(2, -1, &["select count(*) from things;"], 3);
     run(&mut app);
-    assert_eq!(executed(&drx, Duration::from_secs(10)).map(|(_, ok)| ok), Some(true));
+    assert_eq!(
+        executed(&drx, Duration::from_secs(10)).map(|(_, ok)| ok),
+        Some(true)
+    );
 
     // A change asks; cancelling runs nothing.
     nv.set_lines(2, -1, &["delete from things where id = 2;"], 3);
     run(&mut app);
     dialog();
     answer(&mut app, "c", "run_cancelled");
-    assert_eq!(executed(&drx, Duration::from_millis(400)), None, "cancelled, so nothing ran");
+    assert_eq!(
+        executed(&drx, Duration::from_millis(400)),
+        None,
+        "cancelled, so nothing ran"
+    );
 
     // Confirming runs it.
     run(&mut app);

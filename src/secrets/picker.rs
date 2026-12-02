@@ -27,7 +27,11 @@ fn run(program: &str, args: &[&str]) -> Result<String, String> {
         .map_err(|e| format!("couldn't run 1Password's `op` ({e}); is the CLI installed?"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        let line = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
+        let line = err
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("failed")
+            .trim();
         return Err(format!("op {}: {line}", args[..2].join(" ")));
     }
     String::from_utf8(out.stdout).map_err(|_| "op: output isn't text".into())
@@ -45,12 +49,19 @@ pub fn fields(program: &str, id: &str) -> Result<Vec<OpField>, String> {
 /// A new Database item holding `password` (and user/host when known), in
 /// your default vault; returns its password field's reference. The item
 /// goes to `op` as JSON on stdin, so the password is never an argument.
-pub fn create(program: &str, title: &str, user: Option<&str>, host: Option<&str>, password: &str) -> Result<String, String> {
+pub fn create(
+    program: &str,
+    title: &str,
+    user: Option<&str>,
+    host: Option<&str>,
+    password: &str,
+) -> Result<String, String> {
     use std::io::Write;
-    let field = |id: &str, kind: &str, label: &str, value: &str| {
-        serde_json::json!({ "id": id, "type": kind, "label": label, "value": value })
-    };
-    let mut fields = vec![field("database_type", "MENU", "type", "postgresql"), field("password", "CONCEALED", "password", password)];
+    let field = |id: &str, kind: &str, label: &str, value: &str| serde_json::json!({ "id": id, "type": kind, "label": label, "value": value });
+    let mut fields = vec![
+        field("database_type", "MENU", "type", "postgresql"),
+        field("password", "CONCEALED", "password", password),
+    ];
     fields.extend(user.map(|u| field("username", "STRING", "username", u)));
     fields.extend(host.map(|h| field("hostname", "STRING", "server", h)));
     let item = serde_json::json!({ "title": title, "category": "DATABASE", "fields": fields });
@@ -63,12 +74,20 @@ pub fn create(program: &str, title: &str, user: Option<&str>, host: Option<&str>
         .map_err(|e| format!("couldn't run 1Password's `op` ({e}); is the CLI installed?"))?;
     // Dropped after writing, so op sees end of input.
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(item.to_string().as_bytes()).map_err(|e| format!("op item create: {e}"))?;
+        stdin
+            .write_all(item.to_string().as_bytes())
+            .map_err(|e| format!("op item create: {e}"))?;
     }
-    let out = child.wait_with_output().map_err(|e| format!("op item create: {e}"))?;
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("op item create: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        let line = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
+        let line = err
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("failed")
+            .trim();
         return Err(format!("op item create: {line}"));
     }
     created_reference(&String::from_utf8_lossy(&out.stdout))
@@ -87,13 +106,18 @@ fn created_reference(json: &str) -> Result<String, String> {
     let vault = v.get("vault").map(|x| s(x, "id")).unwrap_or_default();
     match given {
         Some(r) => Ok(r),
-        None if !vault.is_empty() && !s(&v, "id").is_empty() => Ok(format!("op://{vault}/{}/password", s(&v, "id"))),
+        None if !vault.is_empty() && !s(&v, "id").is_empty() => {
+            Ok(format!("op://{vault}/{}/password", s(&v, "id")))
+        }
         None => Err("op item create: no item in its output".into()),
     }
 }
 
 fn s(v: &Value, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
+    v.get(k)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn parse_items(json: &str) -> Result<Vec<OpItem>, String> {
@@ -110,7 +134,14 @@ fn parse_items(json: &str) -> Result<Vec<OpItem>, String> {
         .iter()
         .map(|i| {
             let vault = i.get("vault").map(|v| s(v, "name")).unwrap_or_default();
-            (rank(&s(i, "category")), OpItem { id: s(i, "id"), title: s(i, "title"), vault })
+            (
+                rank(&s(i, "category")),
+                OpItem {
+                    id: s(i, "id"),
+                    title: s(i, "title"),
+                    vault,
+                },
+            )
         })
         .filter(|(_, i)| !i.id.is_empty())
         .collect();
@@ -132,7 +163,11 @@ fn parse_fields(json: &str) -> Result<Vec<OpField>, String> {
                         return None;
                     }
                     let section = f.get("section").map(|x| s(x, "label")).unwrap_or_default();
-                    let label = if section.is_empty() { label } else { format!("{section} › {label}") };
+                    let label = if section.is_empty() {
+                        label
+                    } else {
+                        format!("{section} › {label}")
+                    };
                     // Concealed (passwords) first.
                     Some((s(f, "type") != "CONCEALED", OpField { label, reference }))
                 })
@@ -166,16 +201,30 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let r = create(&fake.to_string_lossy(), "squeal: pg", Some("me"), Some("db"), "hunter2").unwrap();
+        let r = create(
+            &fake.to_string_lossy(),
+            "squeal: pg",
+            Some("me"),
+            Some("db"),
+            "hunter2",
+        )
+        .unwrap();
         assert_eq!(r, "op://Private/squeal: pg/password");
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
         assert!(!args.contains("hunter2"), "never an argument: {args}");
         let sent: Value = serde_json::from_str(&std::fs::read_to_string(&seen).unwrap()).unwrap();
         assert_eq!(sent["title"], "squeal: pg");
-        assert!(sent["fields"].as_array().unwrap().iter().any(|f| f["id"] == "password" && f["value"] == "hunter2"));
+        assert!(sent["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["id"] == "password" && f["value"] == "hunter2"));
         let _ = std::fs::remove_dir_all(dir);
         // Without a reference in the output, one from the ids.
-        assert_eq!(created_reference(r#"{"id":"i","vault":{"id":"v"},"fields":[]}"#).unwrap(), "op://v/i/password");
+        assert_eq!(
+            created_reference(r#"{"id":"i","vault":{"id":"v"},"fields":[]}"#).unwrap(),
+            "op://v/i/password"
+        );
     }
 
     #[test]
@@ -186,7 +235,10 @@ mod tests {
           {"id":"c3","title":"Wifi","category":"WIRELESS_ROUTER","vault":{"id":"v","name":"Private"}}
         ]"#;
         let items = parse_items(json).unwrap();
-        assert_eq!(items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["prod db", "github", "Wifi"]);
+        assert_eq!(
+            items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+            ["prod db", "github", "Wifi"]
+        );
         assert_eq!(items[0].vault, "Eng");
         assert!(parse_items("{}").is_err());
     }
@@ -200,8 +252,17 @@ mod tests {
           {"id":"h","type":"STRING","label":"host","section":{"id":"s","label":"server"},"value":"db","reference":"op://Eng/prod db/server/host"}
         ]}"#;
         let fs = parse_fields(json).unwrap();
-        assert_eq!(fs[0], OpField { label: "password".into(), reference: "op://Eng/prod db/password".into() });
-        assert_eq!(fs.iter().map(|f| f.label.as_str()).collect::<Vec<_>>(), ["password", "username", "server › host"]);
+        assert_eq!(
+            fs[0],
+            OpField {
+                label: "password".into(),
+                reference: "op://Eng/prod db/password".into()
+            }
+        );
+        assert_eq!(
+            fs.iter().map(|f| f.label.as_str()).collect::<Vec<_>>(),
+            ["password", "username", "server › host"]
+        );
         assert!(!format!("{fs:?}").contains("hunter2"));
     }
 }

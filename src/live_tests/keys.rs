@@ -23,7 +23,10 @@ fn ctrl_w_past_the_edge_focuses_panes() {
     });
     let mut app = app::App::new(nv.nvim.clone(), worker);
     // A mapping of the user's own (a Lua function) must survive setup.
-    nv.nvim.exec_lua("vim.keymap.set('n', '<C-w>k', function() vim.g.mine = 1 end, { desc = 'mine' })", vec![]);
+    nv.nvim.exec_lua(
+        "vim.keymap.set('n', '<C-w>k', function() vim.g.mine = 1 end, { desc = 'mine' })",
+        vec![],
+    );
     nv.bootstrap();
     app.on_settings(Loaded::Ok(Settings::default()));
     let mut ws = Workspace::new();
@@ -31,7 +34,10 @@ fn ctrl_w_past_the_edge_focuses_panes() {
     ws.set_focus(Focus::Editor);
 
     let focus_cmd = |app: &mut app::App, ws: &mut Workspace| {
-        let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("a focus command");
+        let c = nv
+            .cmds
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a focus command");
         assert_eq!(c.sub, "focus");
         app.handle(&c);
         ws.sync(app);
@@ -50,7 +56,11 @@ fn ctrl_w_past_the_edge_focuses_panes() {
     nv.sync();
     nv.nvim.exec_lua("vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', { sub = '__win', args = { tostring(vim.fn.winnr()) } })", vec![]);
     let c = nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!((c.sub.as_str(), c.args[0].as_str()), ("__win", "2"), "moved to the right window, not to a pane");
+    assert_eq!(
+        (c.sub.as_str(), c.args[0].as_str()),
+        ("__win", "2"),
+        "moved to the right window, not to a pane"
+    );
     nv.nvim.input("<C-w>l");
     focus_cmd(&mut app, &mut ws);
     assert_eq!(ws.focus, Focus::Editor);
@@ -89,7 +99,10 @@ fn cmd_v_pastes_and_cmd_c_copies() {
     let ask = |lua: &str| {
         nv.nvim.exec_lua(&format!("vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', {{ sub = '__q', args = {{ {lua} }} }})"), vec![]);
         loop {
-            let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("answer");
+            let c = nv
+                .cmds
+                .recv_timeout(Duration::from_secs(5))
+                .expect("answer");
             if c.sub == "__q" {
                 return c.args.first().cloned().unwrap_or_default();
             }
@@ -103,7 +116,10 @@ fn cmd_v_pastes_and_cmd_c_copies() {
 
     nv.nvim.input(":<D-v>");
     nv.wait("pasted into the cmdline", |f| {
-        f.ext.cmdlines.last().is_some_and(|c| crate::ext::line_text(&c.content) == "id 42")
+        f.ext
+            .cmdlines
+            .last()
+            .is_some_and(|c| crate::ext::line_text(&c.content) == "id 42")
     });
     nv.nvim.input("<Esc>");
 
@@ -125,12 +141,20 @@ fn cmd_k_cmdline_and_shift_cmd_k_picker() {
     nv.bootstrap();
     nv.wait("first frame", |_| true);
     let cmdline_is = |want: &'static str| {
-        nv.wait(want, |f| f.ext.cmdlines.last().is_some_and(|c| line_text(&c.content) == want));
+        nv.wait(want, |f| {
+            f.ext
+                .cmdlines
+                .last()
+                .is_some_and(|c| line_text(&c.content) == want)
+        });
     };
     nv.nvim.input("<D-k>");
     cmdline_is("Squeal ");
     nv.nvim.input("explorer<CR>");
-    assert_eq!(nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap().sub, "explorer");
+    assert_eq!(
+        nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap().sub,
+        "explorer"
+    );
     // From insert mode (and back to insert after).
     nv.nvim.input("i<D-k>");
     cmdline_is("Squeal ");
@@ -158,8 +182,14 @@ fn cmd_k_cmdline_and_shift_cmd_k_picker() {
     // nvim_input is "fast" and can overtake the queued stub; wait for it.
     nv.sync();
     nv.nvim.input("<D-S-k>");
-    let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("picked command");
-    assert_eq!((c.sub.as_str(), c.args.join(" ")), ("connect", "pg dev".into()));
+    let c = nv
+        .cmds
+        .recv_timeout(Duration::from_secs(5))
+        .expect("picked command");
+    assert_eq!(
+        (c.sub.as_str(), c.args.join(" ")),
+        ("connect", "pg dev".into())
+    );
     // A subcommand with a typed argument goes to the cmdline instead.
     nv.nvim.exec_lua(
         "vim.ui.select = function(items, opts, cb)
@@ -171,7 +201,6 @@ fn cmd_k_cmdline_and_shift_cmd_k_picker() {
     nv.nvim.input("<D-S-k>");
     cmdline_is("Squeal new ");
 }
-
 
 #[test]
 fn keys_setting_remaps_in_nvim_and_panes() {
@@ -189,9 +218,13 @@ fn keys_setting_remaps_in_nvim_and_panes() {
     let mut app = app::App::new(nv.nvim.clone(), worker);
     nv.bootstrap();
     let keys = vec![("<C-f>".to_string(), "<C-w>".to_string())];
-    app.on_settings(Loaded::Ok(Settings { keys, ..Default::default() }));
+    app.on_settings(Loaded::Ok(Settings {
+        keys,
+        ..Default::default()
+    }));
     // What config.lua's loader does with the same table.
-    nv.nvim.exec_lua("_G.squeal.apply_keys({ ['<C-f>'] = '<C-w>' })", vec![]);
+    nv.nvim
+        .exec_lua("_G.squeal.apply_keys({ ['<C-f>'] = '<C-w>' })", vec![]);
     nv.sync();
     let mut ws = Workspace::new();
     ws.sync(&mut app);
@@ -199,7 +232,10 @@ fn keys_setting_remaps_in_nvim_and_panes() {
 
     // In nvim: <C-f>h is <C-w>h, so past the only window it's the explorer.
     nv.nvim.input("<C-f>h");
-    let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("a focus command");
+    let c = nv
+        .cmds
+        .recv_timeout(Duration::from_secs(5))
+        .expect("a focus command");
     assert_eq!(c.sub, "focus");
     app.handle(&c);
     ws.sync(&mut app);

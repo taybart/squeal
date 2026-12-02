@@ -24,7 +24,11 @@ fn colorscheme_from_settings_applies_and_warns() {
     nv.bootstrap();
     let before = nv.wait("first frame", |_| true).default_bg;
     let with = |name: &str| Settings {
-        look: Look { dark: Some(name.into()), light: Some(name.into()), background: None },
+        look: Look {
+            dark: Some(name.into()),
+            light: Some(name.into()),
+            background: None,
+        },
         ..Default::default()
     };
 
@@ -39,7 +43,12 @@ fn colorscheme_from_settings_applies_and_warns() {
 
     // A typo warns and keeps the current scheme.
     app.on_settings(Loaded::Ok(with("nope-such")));
-    let f = nv.wait("warning", |f| f.ext.messages.iter().any(|m| line_text(&m.content).contains("colorscheme nope-such")));
+    let f = nv.wait("warning", |f| {
+        f.ext
+            .messages
+            .iter()
+            .any(|m| line_text(&m.content).contains("colorscheme nope-such"))
+    });
     assert_eq!(f.default_bg, 0x000087);
 }
 
@@ -71,8 +80,15 @@ fn background_follows_system_appearance() {
     nv.wait("first frame", |_| true);
 
     // Per-mode schemes follow the system; retrobox reads `background` itself.
-    let look = Look { dark: Some("retrobox".into()), light: Some("morning".into()), background: Some(Background::System) };
-    app.on_settings(Loaded::Ok(Settings { look, ..Default::default() }));
+    let look = Look {
+        dark: Some("retrobox".into()),
+        light: Some("morning".into()),
+        background: Some(Background::System),
+    };
+    app.on_settings(Loaded::Ok(Settings {
+        look,
+        ..Default::default()
+    }));
     assert_eq!(current(&nv), ("dark".into(), "retrobox".into()));
     let dark_bg = nv.wait("retrobox", |f| f.default_bg != 0).default_bg;
     app.set_system_dark(false);
@@ -82,16 +98,31 @@ fn background_follows_system_appearance() {
     assert_eq!(current(&nv), ("dark".into(), "retrobox".into()));
 
     // One scheme with background = 'system': the same scheme switches variant.
-    let look = Look { dark: Some("retrobox".into()), light: Some("retrobox".into()), background: Some(Background::System) };
-    app.on_settings(Loaded::Ok(Settings { look, ..Default::default() }));
-    let dark = nv.wait("retrobox dark", |f| f.default_bg == dark_bg).default_bg;
+    let look = Look {
+        dark: Some("retrobox".into()),
+        light: Some("retrobox".into()),
+        background: Some(Background::System),
+    };
+    app.on_settings(Loaded::Ok(Settings {
+        look,
+        ..Default::default()
+    }));
+    let dark = nv
+        .wait("retrobox dark", |f| f.default_bg == dark_bg)
+        .default_bg;
     app.set_system_dark(false);
     assert_eq!(current(&nv), ("light".into(), "retrobox".into()));
     nv.wait("retrobox light", |f| f.default_bg != dark);
 
     // A fixed background ignores the system.
-    let look = Look { background: Some(Background::Dark), ..Default::default() };
-    app.on_settings(Loaded::Ok(Settings { look, ..Default::default() }));
+    let look = Look {
+        background: Some(Background::Dark),
+        ..Default::default()
+    };
+    app.on_settings(Loaded::Ok(Settings {
+        look,
+        ..Default::default()
+    }));
     assert_eq!(current(&nv).0, "dark");
     app.set_system_dark(true);
     app.set_system_dark(false);

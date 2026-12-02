@@ -11,13 +11,21 @@ use crate::settings::Source;
 impl Workspace {
     fn taken(app: &App) -> Vec<(String, Source)> {
         // Temporary connections aren't a clash: saving one replaces it.
-        app.settings.connections.iter().filter(|c| c.source != Source::Temp).map(|c| (c.name.clone(), c.source)).collect()
+        app.settings
+            .connections
+            .iter()
+            .filter(|c| c.source != Source::Temp)
+            .map(|c| (c.name.clone(), c.source))
+            .collect()
     }
 
     /// The form for a new connection, in `folder`.
     pub fn open_new_form(&mut self, app: &App, folder: &[String]) {
         if app.settings.connections_broken {
-            return app.nvim.echo("squeal: connections.lua has an error; fix it first (it's open)", "ErrorMsg");
+            return app.nvim.echo(
+                "squeal: connections.lua has an error; fix it first (it's open)",
+                "ErrorMsg",
+            );
         }
         let mut f = ConnForm::new(Self::taken(app));
         f.folder = folder.join("/");
@@ -29,7 +37,10 @@ impl Workspace {
     pub fn open_edit_form(&mut self, app: &App, name: &str) {
         match app.settings.connection(name) {
             Some(c) if c.source != Source::Settings && app.settings.connections_broken => {
-                app.nvim.echo("squeal: connections.lua has an error; fix it first", "ErrorMsg");
+                app.nvim.echo(
+                    "squeal: connections.lua has an error; fix it first",
+                    "ErrorMsg",
+                );
             }
             Some(c) if c.source == Source::Squeal => {
                 self.form = Some(ConnForm::edit(c, Self::taken(app)));
@@ -44,7 +55,9 @@ impl Workspace {
                 app.edit_connection(name);
                 self.set_focus(Focus::Editor);
             }
-            None => app.nvim.echo(&format!("squeal: no connection '{name}'"), "ErrorMsg"),
+            None => app
+                .nvim
+                .echo(&format!("squeal: no connection '{name}'"), "ErrorMsg"),
         }
     }
 
@@ -74,13 +87,19 @@ impl Workspace {
     pub(super) fn apply_form(&mut self, out: FormOutcome, app: &mut App) {
         match out {
             FormOutcome::None => {}
-            FormOutcome::OpenField { id, text, width, start } => app.open_field(&id, &text, width, start),
+            FormOutcome::OpenField {
+                id,
+                text,
+                width,
+                start,
+            } => app.open_field(&id, &text, width, start),
             FormOutcome::Test { conn, token } => app.test_connection(conn, token),
             FormOutcome::Write { conn, replacing } => {
                 let name = conn.name.clone();
                 match app.save_connection(conn, replacing.as_deref()) {
                     Ok(()) => {
-                        app.nvim.echo(&format!("saved '{name}' to connections.lua"), "Normal");
+                        app.nvim
+                            .echo(&format!("saved '{name}' to connections.lua"), "Normal");
                         self.form = None;
                         self.set_focus(Focus::Editor);
                     }
@@ -90,7 +109,12 @@ impl Workspace {
             FormOutcome::Cancel => self.form = None,
             FormOutcome::Notify(m) => app.nvim.echo(&format!("squeal: {m}"), "WarningMsg"),
             FormOutcome::PickSecret => app.pick_op(),
-            FormOutcome::StorePassword { conn, user, host, password } => app.store_password(conn, user, host, password),
+            FormOutcome::StorePassword {
+                conn,
+                user,
+                host,
+                password,
+            } => app.store_password(conn, user, host, password),
         }
     }
 

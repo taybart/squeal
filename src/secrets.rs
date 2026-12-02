@@ -44,8 +44,14 @@ pub const KEYCHAIN: &str = "keychain:";
 /// `keychain:svc`.
 pub fn marker(v: &Value) -> Option<(String, Option<String>)> {
     let Value::Map(m) = v else { return None };
-    let get = |key| m.iter().find(|(k, _)| k.as_str() == Some(key)).and_then(|(_, v)| v.as_str());
-    let account = get("account").map(str::to_string).filter(|a| !a.trim().is_empty());
+    let get = |key| {
+        m.iter()
+            .find(|(k, _)| k.as_str() == Some(key))
+            .and_then(|(_, v)| v.as_str())
+    };
+    let account = get("account")
+        .map(str::to_string)
+        .filter(|a| !a.trim().is_empty());
     match (get("__op"), get("__keychain")) {
         (Some(r), _) => Some((r.to_string(), account)),
         (None, Some(svc)) => Some((format!("{KEYCHAIN}{svc}"), None)),
@@ -55,7 +61,9 @@ pub fn marker(v: &Value) -> Option<(String, Option<String>)> {
 
 /// Text that's a reference rather than a value (form fields).
 pub fn is_reference(s: &str) -> bool {
-    s.starts_with("op://") || s.strip_prefix(KEYCHAIN).is_some_and(|svc| !svc.trim().is_empty())
+    s.starts_with("op://")
+        || s.strip_prefix(KEYCHAIN)
+            .is_some_and(|svc| !svc.trim().is_empty())
 }
 
 /// The config.lua call that produces `s`.
@@ -85,14 +93,26 @@ pub enum Store {
 
 /// Save `password` for connection `conn` (blocking) and return the
 /// reference to use instead. `user`/`host` label the item.
-pub fn store(to: Store, conn: &str, user: Option<&str>, host: Option<&str>, password: &str) -> Result<String, String> {
+pub fn store(
+    to: Store,
+    conn: &str,
+    user: Option<&str>,
+    host: Option<&str>,
+    password: &str,
+) -> Result<String, String> {
     match to {
         Store::Keychain => {
             let service = format!("squeal: {conn}");
             keychain::write(&service, user.unwrap_or("squeal"), password)?;
             Ok(format!("{KEYCHAIN}{service}"))
         }
-        Store::OnePassword => picker::create(&op_program(), &format!("squeal: {conn}"), user, host, password),
+        Store::OnePassword => picker::create(
+            &op_program(),
+            &format!("squeal: {conn}"),
+            user,
+            host,
+            password,
+        ),
     }
 }
 
@@ -109,9 +129,16 @@ pub mod keychain {
             .load_data(true)
             .limit(Limit::Max(1))
             .search()
-            .map_err(|e| format!("keychain '{service}': {}", e.message().unwrap_or_else(|| e.to_string())))?;
+            .map_err(|e| {
+                format!(
+                    "keychain '{service}': {}",
+                    e.message().unwrap_or_else(|| e.to_string())
+                )
+            })?;
         match found.into_iter().next() {
-            Some(SearchResult::Data(d)) => String::from_utf8(d).map_err(|_| format!("keychain '{service}': not text")),
+            Some(SearchResult::Data(d)) => {
+                String::from_utf8(d).map_err(|_| format!("keychain '{service}': not text"))
+            }
             _ => Err(format!("keychain '{service}': not found")),
         }
     }
@@ -119,7 +146,12 @@ pub mod keychain {
     #[cfg(not(test))]
     pub fn write(service: &str, account: &str, password: &str) -> Result<(), String> {
         security_framework::passwords::set_generic_password(service, account, password.as_bytes())
-            .map_err(|e| format!("keychain '{service}': {}", e.message().unwrap_or_else(|| e.to_string())))
+            .map_err(|e| {
+                format!(
+                    "keychain '{service}': {}",
+                    e.message().unwrap_or_else(|| e.to_string())
+                )
+            })
     }
 
     // Tests never reach your real Keychain.
@@ -147,7 +179,15 @@ pub fn apply(conn: &Connection, values: &HashMap<String, String>) -> Connection 
             "database" => c.database = v,
             "port" => c.port = v.and_then(|p| p.trim().parse().ok()),
             // Over ssh the path is on the other machine (`~` is its home).
-            "path" => c.path = v.map(|p| if conn.ssh.is_some() { p } else { crate::settings::expand(&p) }),
+            "path" => {
+                c.path = v.map(|p| {
+                    if conn.ssh.is_some() {
+                        p
+                    } else {
+                        crate::settings::expand(&p)
+                    }
+                })
+            }
             _ => {}
         }
     }
@@ -172,7 +212,11 @@ pub fn op_program() -> String {
 
 /// Run `<program> read --no-newline <reference> [--account <account>]`
 /// (blocking; may wait on a Touch ID prompt).
-pub fn op_read_with(program: &str, reference: &str, account: Option<&str>) -> Result<String, String> {
+pub fn op_read_with(
+    program: &str,
+    reference: &str,
+    account: Option<&str>,
+) -> Result<String, String> {
     let mut args = vec!["read", "--no-newline", reference];
     if let Some(a) = account {
         args.extend(["--account", a]);
@@ -184,14 +228,21 @@ pub fn op_read_with(program: &str, reference: &str, account: Option<&str>) -> Re
         .map_err(|e| format!("couldn't run 1Password's `op` ({e}); is the CLI installed?"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        let line = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
+        let line = err
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("failed")
+            .trim();
         return Err(format!("op read {reference}: {line}"));
     }
     String::from_utf8(out.stdout).map_err(|_| format!("op read {reference}: not text"))
 }
 
 /// Fill a connection's secrets, reading each reference once per session.
-pub async fn resolve(conn: &Connection, cache: &Mutex<HashMap<String, String>>) -> Result<Connection, String> {
+pub async fn resolve(
+    conn: &Connection,
+    cache: &Mutex<HashMap<String, String>>,
+) -> Result<Connection, String> {
     if conn.secrets.is_empty() {
         return Ok(conn.clone());
     }
@@ -224,8 +275,14 @@ mod tests {
         let m = Value::Map(vec![("__op".into(), "op://Private/db/password".into())]);
         assert_eq!(marker(&m), Some(("op://Private/db/password".into(), None)));
         assert_eq!(marker(&Value::from("plain")), None);
-        let acct = Value::Map(vec![("__op".into(), "op://W/db/pw".into()), ("account".into(), "work.1password.com".into())]);
-        assert_eq!(marker(&acct), Some(("op://W/db/pw".into(), Some("work.1password.com".into()))));
+        let acct = Value::Map(vec![
+            ("__op".into(), "op://W/db/pw".into()),
+            ("account".into(), "work.1password.com".into()),
+        ]);
+        assert_eq!(
+            marker(&acct),
+            Some(("op://W/db/pw".into(), Some("work.1password.com".into())))
+        );
 
         let payload = Value::Map(vec![
             ("type".into(), "postgres".into()),
@@ -234,14 +291,25 @@ mod tests {
         ]);
         let c = crate::settings::parse_connection_for_test("pg", &payload).unwrap();
         assert_eq!(c.password, None, "loading settings never holds the secret");
-        assert_eq!(c.secrets, vec![SecretRef { field: "password", reference: "op://Private/db/password".into(), account: None }]);
-        let values = HashMap::from([("op://Private/db/password".to_string(), "s3cret".to_string())]);
+        assert_eq!(
+            c.secrets,
+            vec![SecretRef {
+                field: "password",
+                reference: "op://Private/db/password".into(),
+                account: None
+            }]
+        );
+        let values =
+            HashMap::from([("op://Private/db/password".to_string(), "s3cret".to_string())]);
         assert_eq!(apply(&c, &values).password.as_deref(), Some("s3cret"));
 
         // A secret url satisfies "postgres needs a url or host".
         let only_url = Value::Map(vec![
             ("type".into(), "postgres".into()),
-            ("url".into(), Value::Map(vec![("__op".into(), "op://v/i/url".into())])),
+            (
+                "url".into(),
+                Value::Map(vec![("__op".into(), "op://v/i/url".into())]),
+            ),
         ]);
         let c = crate::settings::parse_connection_for_test("pg", &only_url).unwrap();
         assert_eq!(c.summary(), "postgres · op://v/i/url");
@@ -250,7 +318,10 @@ mod tests {
         let port = Value::Map(vec![
             ("type".into(), "postgres".into()),
             ("host".into(), "db".into()),
-            ("port".into(), Value::Map(vec![("__op".into(), "op://v/i/port".into())])),
+            (
+                "port".into(),
+                Value::Map(vec![("__op".into(), "op://v/i/port".into())]),
+            ),
         ]);
         let c = crate::settings::parse_connection_for_test("pg", &port).unwrap();
         assert_eq!((c.port, c.secrets[0].field), (None, "port"));
@@ -267,13 +338,25 @@ mod tests {
             reference: reference.into(),
             account: account.map(str::to_string),
         };
-        assert_eq!(lua_call(&r("keychain:squeal: pg", None)), "squeal.keychain('squeal: pg')");
+        assert_eq!(
+            lua_call(&r("keychain:squeal: pg", None)),
+            "squeal.keychain('squeal: pg')"
+        );
         assert_eq!(lua_call(&r("op://v/i/f", None)), "squeal.op('op://v/i/f')");
-        assert_eq!(lua_call(&r("op://v/i/f", Some("work"))), "squeal.op('op://v/i/f', 'work')");
-        assert_ne!(r("op://v/i/f", Some("work")).key(), r("op://v/i/f", None).key(), "cached apart");
+        assert_eq!(
+            lua_call(&r("op://v/i/f", Some("work"))),
+            "squeal.op('op://v/i/f', 'work')"
+        );
+        assert_ne!(
+            r("op://v/i/f", Some("work")).key(),
+            r("op://v/i/f", None).key(),
+            "cached apart"
+        );
         assert!(is_reference("op://v/i/f") && is_reference("keychain:x"));
         assert!(!is_reference("hunter2") && !is_reference("keychain:"));
-        assert!(read(&r("keychain:x", None)).unwrap_err().contains("not in tests"));
+        assert!(read(&r("keychain:x", None))
+            .unwrap_err()
+            .contains("not in tests"));
     }
 
     #[test]
@@ -292,9 +375,17 @@ mod tests {
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let p = fake.to_string_lossy();
         assert_eq!(op_read_with(&p, "op://ok/item/pw", None).unwrap(), "s3cret");
-        assert_eq!(op_read_with(&p, "op://ok/item/pw", Some("work")).unwrap(), "s3cretwork");
-        assert_eq!(op_read_with(&p, "op://nope/x/y", None).unwrap_err(), "op read op://nope/x/y: [ERROR] item not found");
-        assert!(op_read_with("/definitely/not/op", "op://x", None).unwrap_err().contains("installed"));
+        assert_eq!(
+            op_read_with(&p, "op://ok/item/pw", Some("work")).unwrap(),
+            "s3cretwork"
+        );
+        assert_eq!(
+            op_read_with(&p, "op://nope/x/y", None).unwrap_err(),
+            "op read op://nope/x/y: [ERROR] item not found"
+        );
+        assert!(op_read_with("/definitely/not/op", "op://x", None)
+            .unwrap_err()
+            .contains("installed"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

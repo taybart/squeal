@@ -19,24 +19,28 @@ pub struct EditInfo {
 
 impl EditInfo {
     /// `Err` says why the result is read-only.
-    pub fn build(table: &TableRef, table_cols: &[ColumnInfo], result_cols: &[ColumnMeta]) -> Result<Self, String> {
+    pub fn build(
+        table: &TableRef,
+        table_cols: &[ColumnInfo],
+        result_cols: &[ColumnMeta],
+    ) -> Result<Self, String> {
         let find = |name: &str| {
-            table_cols
-                .iter()
-                .find(|c| c.name == name)
-                .or_else(|| {
-                    // sqlite echoes column names as typed (`select ID`).
-                    let mut ci = table_cols.iter().filter(|c| c.name.eq_ignore_ascii_case(name));
-                    match (ci.next(), ci.next()) {
-                        (Some(c), None) => Some(c),
-                        _ => None,
-                    }
-                })
+            table_cols.iter().find(|c| c.name == name).or_else(|| {
+                // sqlite echoes column names as typed (`select ID`).
+                let mut ci = table_cols
+                    .iter()
+                    .filter(|c| c.name.eq_ignore_ascii_case(name));
+                match (ci.next(), ci.next()) {
+                    (Some(c), None) => Some(c),
+                    _ => None,
+                }
+            })
         };
         let mut columns = Vec::new();
         let mut types = Vec::new();
         for rc in result_cols {
-            let c = find(&rc.name).ok_or_else(|| format!("{} isn't a column of {}", rc.name, table.label()))?;
+            let c = find(&rc.name)
+                .ok_or_else(|| format!("{} isn't a column of {}", rc.name, table.label()))?;
             columns.push(c.name.clone());
             types.push(c.type_name.clone());
         }
@@ -54,7 +58,12 @@ impl EditInfo {
                     .ok_or_else(|| format!("primary key column {} isn't selected", k.name))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { table: table.clone(), columns, types, pk })
+        Ok(Self {
+            table: table.clone(),
+            columns,
+            types,
+            pk,
+        })
     }
 }
 
@@ -70,11 +79,20 @@ pub enum Shown<'a> {
 #[derive(Clone, Debug)]
 enum Op {
     /// `prev`: the pending value before (None = unchanged / DEFAULT).
-    Set { row: usize, col: usize, prev: Option<Cell> },
-    Delete { row: usize },
+    Set {
+        row: usize,
+        col: usize,
+        prev: Option<Cell>,
+    },
+    Delete {
+        row: usize,
+    },
     Insert,
     /// Removing a new row (`dd` on it) keeps its values for undo.
-    Uninsert { index: usize, values: Vec<Option<Cell>> },
+    Uninsert {
+        index: usize,
+        values: Vec<Option<Cell>>,
+    },
     /// Discard-all, undone as a whole.
     Reset(Box<Changes>),
 }
@@ -92,7 +110,11 @@ pub struct Changes {
 
 impl Changes {
     pub fn new(base: usize, cols: usize) -> Self {
-        Self { base, cols, ..Default::default() }
+        Self {
+            base,
+            cols,
+            ..Default::default()
+        }
     }
 
     /// Result rows plus new rows.
@@ -114,8 +136,12 @@ impl Changes {
 
     /// Rows that will be written: changed + deleted + new.
     pub fn count(&self) -> usize {
-        let changed: BTreeSet<usize> =
-            self.updated.keys().map(|(r, _)| *r).filter(|r| !self.deleted.contains(r)).collect();
+        let changed: BTreeSet<usize> = self
+            .updated
+            .keys()
+            .map(|(r, _)| *r)
+            .filter(|r| !self.deleted.contains(r))
+            .collect();
         changed.len() + self.deleted.len() + self.inserted.len()
     }
 
@@ -140,10 +166,18 @@ impl Changes {
     /// Set a cell. Setting a result cell back to its original value clears the change.
     pub fn set(&mut self, rows: &[Vec<Cell>], row: usize, col: usize, value: Cell) {
         let prev = if self.is_new(row) {
-            let Some(slot) = self.inserted.get_mut(row - self.base).and_then(|r| r.get_mut(col)) else { return };
+            let Some(slot) = self
+                .inserted
+                .get_mut(row - self.base)
+                .and_then(|r| r.get_mut(col))
+            else {
+                return;
+            };
             std::mem::replace(slot, Some(value))
         } else {
-            let Some(orig) = rows.get(row).and_then(|r| r.get(col)) else { return };
+            let Some(orig) = rows.get(row).and_then(|r| r.get(col)) else {
+                return;
+            };
             if *orig == value {
                 self.updated.remove(&(row, col))
             } else {
@@ -190,7 +224,11 @@ impl Changes {
         match self.undo.pop()? {
             Op::Set { row, col, prev } => {
                 if self.is_new(row) {
-                    if let Some(slot) = self.inserted.get_mut(row - self.base).and_then(|r| r.get_mut(col)) {
+                    if let Some(slot) = self
+                        .inserted
+                        .get_mut(row - self.base)
+                        .and_then(|r| r.get_mut(col))
+                    {
                         *slot = prev;
                     }
                 } else {
@@ -226,22 +264,38 @@ impl Changes {
     /// (delete pk 5, then insert pk 5).
     pub fn edits(&self, info: &EditInfo, rows: &[Vec<Cell>]) -> Vec<Edit> {
         let key = |row: usize| -> Vec<(String, Cell)> {
-            info.pk.iter().map(|&c| (info.columns[c].clone(), rows[row][c].clone())).collect()
+            info.pk
+                .iter()
+                .map(|&c| (info.columns[c].clone(), rows[row][c].clone()))
+                .collect()
         };
-        let mut out: Vec<Edit> = self.deleted.iter().map(|&r| Edit::Delete { key: key(r) }).collect();
+        let mut out: Vec<Edit> = self
+            .deleted
+            .iter()
+            .map(|&r| Edit::Delete { key: key(r) })
+            .collect();
         let mut by_row: BTreeMap<usize, Vec<(String, Cell)>> = BTreeMap::new();
         for ((r, c), v) in &self.updated {
             if !self.deleted.contains(r) {
-                by_row.entry(*r).or_default().push((info.columns[*c].clone(), v.clone()));
+                by_row
+                    .entry(*r)
+                    .or_default()
+                    .push((info.columns[*c].clone(), v.clone()));
             }
         }
-        out.extend(by_row.into_iter().map(|(r, set)| Edit::Update { key: key(r), set }));
-        out.extend(self.inserted.iter().map(|vals| Edit::Insert {
-            values: vals
-                .iter()
-                .enumerate()
-                .filter_map(|(c, v)| v.clone().map(|v| (info.columns[c].clone(), v)))
-                .collect(),
+        out.extend(
+            by_row
+                .into_iter()
+                .map(|(r, set)| Edit::Update { key: key(r), set }),
+        );
+        out.extend(self.inserted.iter().map(|vals| {
+            Edit::Insert {
+                values: vals
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(c, v)| v.clone().map(|v| (info.columns[c].clone(), v)))
+                    .collect(),
+            }
         }));
         out
     }
@@ -252,12 +306,19 @@ mod tests {
     use super::*;
 
     fn rows() -> Vec<Vec<Cell>> {
-        vec![vec![Cell::Int(1), "a".into()], vec![Cell::Int(2), "b".into()], vec![Cell::Int(3), "c".into()]]
+        vec![
+            vec![Cell::Int(1), "a".into()],
+            vec![Cell::Int(2), "b".into()],
+            vec![Cell::Int(3), "c".into()],
+        ]
     }
 
     fn info() -> EditInfo {
         EditInfo {
-            table: TableRef { schema: None, name: "t".into() },
+            table: TableRef {
+                schema: None,
+                name: "t".into(),
+            },
             columns: vec!["id".into(), "name".into()],
             types: vec!["INTEGER".into(), "TEXT".into()],
             pk: vec![0],
@@ -265,7 +326,10 @@ mod tests {
     }
 
     fn kv(pairs: &[(&str, Cell)]) -> Vec<(String, Cell)> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect()
     }
 
     #[test]
@@ -281,9 +345,16 @@ mod tests {
         assert_eq!(
             c.edits(&info(), &r),
             vec![
-                Edit::Delete { key: kv(&[("id", Cell::Int(2))]) },
-                Edit::Update { key: kv(&[("id", Cell::Int(1))]), set: kv(&[("name", "A".into())]) },
-                Edit::Insert { values: kv(&[("name", "new".into())]) },
+                Edit::Delete {
+                    key: kv(&[("id", Cell::Int(2))])
+                },
+                Edit::Update {
+                    key: kv(&[("id", Cell::Int(1))]),
+                    set: kv(&[("name", "A".into())])
+                },
+                Edit::Insert {
+                    values: kv(&[("name", "new".into())])
+                },
             ]
         );
         assert_eq!(c.shown(&r, 3, 0), Some(Shown::Default));
@@ -314,15 +385,36 @@ mod tests {
 
     #[test]
     fn edit_info_rules() {
-        let t = TableRef { schema: None, name: "t".into() };
-        let col = |n: &str, pk| ColumnInfo { name: n.into(), type_name: "TEXT".into(), nullable: true, default: None, pk };
-        let meta = |n: &str| ColumnMeta { name: n.into(), type_name: String::new() };
+        let t = TableRef {
+            schema: None,
+            name: "t".into(),
+        };
+        let col = |n: &str, pk| ColumnInfo {
+            name: n.into(),
+            type_name: "TEXT".into(),
+            nullable: true,
+            default: None,
+            pk,
+        };
+        let meta = |n: &str| ColumnMeta {
+            name: n.into(),
+            type_name: String::new(),
+        };
         let cols = vec![col("id", Some(1)), col("name", None)];
         let e = EditInfo::build(&t, &cols, &[meta("ID"), meta("name")]).unwrap();
-        assert_eq!((e.columns, e.pk), (vec!["id".to_string(), "name".to_string()], vec![0]));
-        assert!(EditInfo::build(&t, &cols, &[meta("name")]).unwrap_err().contains("primary key column id"));
-        assert!(EditInfo::build(&t, &cols, &[meta("nope")]).unwrap_err().contains("isn't a column"));
+        assert_eq!(
+            (e.columns, e.pk),
+            (vec!["id".to_string(), "name".to_string()], vec![0])
+        );
+        assert!(EditInfo::build(&t, &cols, &[meta("name")])
+            .unwrap_err()
+            .contains("primary key column id"));
+        assert!(EditInfo::build(&t, &cols, &[meta("nope")])
+            .unwrap_err()
+            .contains("isn't a column"));
         let nokey = vec![col("a", None)];
-        assert!(EditInfo::build(&t, &nokey, &[meta("a")]).unwrap_err().contains("no primary key"));
+        assert!(EditInfo::build(&t, &nokey, &[meta("a")])
+            .unwrap_err()
+            .contains("no primary key"));
     }
 }

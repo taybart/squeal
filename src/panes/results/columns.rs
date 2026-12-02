@@ -15,8 +15,15 @@ pub(super) fn auto_widths(set: &ResultSet) -> Vec<usize> {
         .iter()
         .enumerate()
         .map(|(i, c)| {
-            let w = r.rows.iter().take(SAMPLE).map(|row| clip(&display(&row[i]), MAX_COL).chars().count());
-            w.chain([c.name.chars().count(), 4]).max().unwrap_or(4).clamp(1, MAX_COL)
+            let w = r
+                .rows
+                .iter()
+                .take(SAMPLE)
+                .map(|row| clip(&display(&row[i]), MAX_COL).chars().count());
+            w.chain([c.name.chars().count(), 4])
+                .max()
+                .unwrap_or(4)
+                .clamp(1, MAX_COL)
         })
         .collect()
 }
@@ -71,7 +78,9 @@ impl ResultsView {
 
     /// The mouse moved to pane column `col` during a resize drag.
     pub fn drag_to(&mut self, col: usize) -> bool {
-        let Some((c, x)) = self.drag else { return false };
+        let Some((c, x)) = self.drag else {
+            return false;
+        };
         self.widths[c] = col.saturating_sub(x + 1).clamp(1, MAX_MANUAL);
         true
     }

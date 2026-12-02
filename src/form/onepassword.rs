@@ -10,7 +10,9 @@ impl ConnForm {
     pub(super) fn start_pick(&mut self) -> FormOutcome {
         if !self.row.is_target() {
             if self.kind != DbKind::Postgres {
-                return FormOutcome::Notify("sqlite connections have no password; ⌘O on the path row picks the path".into());
+                return FormOutcome::Notify(
+                    "sqlite connections have no password; ⌘O on the path row picks the path".into(),
+                );
             }
             self.row = Row::Password;
         }

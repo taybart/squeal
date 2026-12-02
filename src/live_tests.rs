@@ -17,10 +17,10 @@ mod complete;
 mod context_menu;
 mod form;
 mod grid_edit;
-mod pane_windows;
 mod keys;
 mod multigrid;
 mod onepassword;
+mod pane_windows;
 mod production;
 mod scratch;
 mod tabs;
@@ -46,7 +46,13 @@ impl Live {
     }
 
     fn start_with(multigrid: bool) -> Option<Self> {
-        let (nvim, child, stdout) = rpc::spawn(&if std::env::var("SQUEAL_LIVE_USER_CONFIG").is_ok() { vec!["-n".to_string()] } else { vec!["--clean".to_string(), "-n".to_string()] }).ok()?;
+        let (nvim, child, stdout) =
+            rpc::spawn(&if std::env::var("SQUEAL_LIVE_USER_CONFIG").is_ok() {
+                vec!["-n".to_string()]
+            } else {
+                vec!["--clean".to_string(), "-n".to_string()]
+            })
+            .ok()?;
         let (tx, rx) = mpsc::channel();
         let (ctx, crx) = mpsc::channel();
         let (stx, srx) = mpsc::channel();
@@ -82,7 +88,15 @@ impl Live {
             });
         });
         nvim.ui_attach(80, 24, true, multigrid);
-        Some(Self { nvim, frames: rx, cmds: crx, buffers: brx, tabs: trx, settings: srx, _child: child })
+        Some(Self {
+            nvim,
+            frames: rx,
+            cmds: crx,
+            buffers: brx,
+            tabs: trx,
+            settings: srx,
+            _child: child,
+        })
     }
 
     /// Define `:Squeal` and wait until nvim has run it. `nvim_input` is a
@@ -95,9 +109,15 @@ impl Live {
 
     /// Wait until nvim has run everything sent with `exec_lua` so far.
     fn sync(&self) {
-        self.nvim.exec_lua("vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', { sub = '__ready' })", vec![]);
+        self.nvim.exec_lua(
+            "vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', { sub = '__ready' })",
+            vec![],
+        );
         loop {
-            let c = self.cmds.recv_timeout(Duration::from_secs(5)).expect("nvim ran the queued lua");
+            let c = self
+                .cmds
+                .recv_timeout(Duration::from_secs(5))
+                .expect("nvim ran the queued lua");
             if c.sub == "__ready" {
                 return;
             }
@@ -141,12 +161,17 @@ fn ext_events_from_real_nvim() {
     };
 
     // Highlight groups for styling our popovers.
-    nv.wait("hl_group_set Pmenu", |f| f.ext.hl_groups.contains_key("Pmenu"));
+    nv.wait("hl_group_set Pmenu", |f| {
+        f.ext.hl_groups.contains_key("Pmenu")
+    });
 
     // Cmdline: typed text, cursor position, firstc.
     nv.nvim.input(":echo 'hello'");
     let f = nv.wait("cmdline content", |f| {
-        f.ext.cmdlines.last().is_some_and(|c| line_text(&c.content) == "echo 'hello'")
+        f.ext
+            .cmdlines
+            .last()
+            .is_some_and(|c| line_text(&c.content) == "echo 'hello'")
     });
     let cl = f.ext.cmdlines.last().unwrap();
     assert_eq!(cl.firstc, ":");
@@ -155,44 +180,72 @@ fn ext_events_from_real_nvim() {
     // Submitting hides the cmdline and shows the message.
     nv.nvim.input("<CR>");
     let f = nv.wait("echo message", |f| {
-        f.ext.messages.iter().any(|m| line_text(&m.content) == "hello")
+        f.ext
+            .messages
+            .iter()
+            .any(|m| line_text(&m.content) == "hello")
     });
     assert!(f.ext.cmdlines.is_empty());
-    let m = f.ext.messages.iter().find(|m| line_text(&m.content) == "hello").unwrap();
+    let m = f
+        .ext
+        .messages
+        .iter()
+        .find(|m| line_text(&m.content) == "hello")
+        .unwrap();
     assert_eq!(m.kind, "echo");
 
     // Errors come through with an error kind.
     nv.nvim.input(":definitelynotacommand<CR>");
-    nv.wait("error message", |f| f.ext.messages.iter().any(|m| m.kind == "emsg"));
+    nv.wait("error message", |f| {
+        f.ext.messages.iter().any(|m| m.kind == "emsg")
+    });
 
     // Cmdline completion goes to ext_popupmenu, anchored to the cmdline (grid -1).
     nv.nvim.input(":colorscheme <Tab>");
     let f = nv.wait("wildmenu popupmenu", |f| f.ext.pum.is_some());
     let pum = f.ext.pum.as_ref().unwrap();
     assert_eq!(pum.grid, -1);
-    assert!(pum.items.iter().any(|i| i.word == "default"), "items: {:?}", pum.items.len());
+    assert!(
+        pum.items.iter().any(|i| i.word == "default"),
+        "items: {:?}",
+        pum.items.len()
+    );
     nv.nvim.input("<Esc>");
-    nv.wait("cmdline + pum hidden", |f| f.ext.cmdlines.is_empty() && f.ext.pum.is_none());
+    nv.wait("cmdline + pum hidden", |f| {
+        f.ext.cmdlines.is_empty() && f.ext.pum.is_none()
+    });
 
     // :messages -> msg_history_show
     nv.nvim.input(":messages<CR>");
     let f = nv.wait("history", |f| f.ext.history_seq > 0);
     // (:echo isn't kept in history; the E492 error is.)
     assert!(
-        f.ext.history.iter().any(|m| line_text(&m.content).contains("definitelynotacommand")),
+        f.ext
+            .history
+            .iter()
+            .any(|m| line_text(&m.content).contains("definitelynotacommand")),
         "history: {:?}",
-        f.ext.history.iter().map(|m| line_text(&m.content)).collect::<Vec<_>>()
+        f.ext
+            .history
+            .iter()
+            .map(|m| line_text(&m.content))
+            .collect::<Vec<_>>()
     );
 
     // Insert-mode completion (no plugins in --clean): popupmenu on the grid.
     nv.nvim.input("ihello help helium<CR>he<C-n>");
-    let f = nv.wait("insert popupmenu", |f| f.ext.pum.as_ref().is_some_and(|p| p.grid != -1));
+    let f = nv.wait("insert popupmenu", |f| {
+        f.ext.pum.as_ref().is_some_and(|p| p.grid != -1)
+    });
     let pum = f.ext.pum.as_ref().unwrap();
     assert_eq!(pum.row, 1);
     assert!(pum.items.len() >= 3);
 
     // showmode is externalized too.
-    assert!(line_text(&f.ext.showmode).contains("INSERT") || line_text(&f.ext.showmode).contains("Keyword"));
+    assert!(
+        line_text(&f.ext.showmode).contains("INSERT")
+            || line_text(&f.ext.showmode).contains("Keyword")
+    );
 }
 
 #[test]
@@ -202,12 +255,19 @@ fn squeal_commands_round_trip() {
         return;
     };
     nv.bootstrap();
-    commands::set_completion(&nv.nvim, "scripts", &["Harmony/users.sql".into(), "scratch.sql".into()]);
+    commands::set_completion(
+        &nv.nvim,
+        "scripts",
+        &["Acme/users.sql".into(), "scratch.sql".into()],
+    );
 
     // Completion opens as you type (wildtrigger) and matches fuzzily: no <Tab>.
     nv.nvim.input(":Sqel");
     nv.wait("fuzzy command pum while typing", |f| {
-        f.ext.pum.as_ref().is_some_and(|p| p.items.iter().any(|i| i.word == "Squeal"))
+        f.ext
+            .pum
+            .as_ref()
+            .is_some_and(|p| p.items.iter().any(|i| i.word == "Squeal"))
     });
     nv.nvim.input("<Esc>");
 
@@ -215,15 +275,24 @@ fn squeal_commands_round_trip() {
     nv.nvim.input(":Squeal <Tab>");
     let subs: Vec<String> = commands::SUBS.iter().map(|s| s.name.to_string()).collect();
     nv.wait("subcommand pum", |f| {
-        f.ext.pum.as_ref().is_some_and(|p| p.items.iter().map(|i| &i.word).eq(subs.iter()))
+        f.ext
+            .pum
+            .as_ref()
+            .is_some_and(|p| p.items.iter().map(|i| &i.word).eq(subs.iter()))
     });
     nv.nvim.input("<Esc>");
 
     // Argument completion from the app-pushed list, fuzzy matched.
     nv.nvim.input(":Squeal open usr<Tab>");
     let f = nv.wait("script pum or completed", |f| {
-        f.ext.pum.as_ref().is_some_and(|p| p.items.iter().any(|i| i.word == "Harmony/users.sql"))
-            || f.ext.cmdlines.last().is_some_and(|c| line_text(&c.content) == "Squeal open Harmony/users.sql")
+        f.ext
+            .pum
+            .as_ref()
+            .is_some_and(|p| p.items.iter().any(|i| i.word == "Acme/users.sql"))
+            || f.ext
+                .cmdlines
+                .last()
+                .is_some_and(|c| line_text(&c.content) == "Squeal open Acme/users.sql")
     });
     drop(f);
     nv.nvim.input("<Esc>");
@@ -231,7 +300,10 @@ fn squeal_commands_round_trip() {
     // run: buffer + cursor arrive with the command over our channel.
     nv.set_lines(0, -1, &["select 1;", "select 2", "  from t;"], 2);
     nv.nvim.input(":Squeal run<CR>");
-    let cmd = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("squeal_cmd notification");
+    let cmd = nv
+        .cmds
+        .recv_timeout(Duration::from_secs(5))
+        .expect("squeal_cmd notification");
     assert_eq!(cmd.sub, "run");
     assert_eq!(cmd.lines, vec!["select 1;", "select 2", "  from t;"]);
     assert_eq!(cmd.cursor.0, 1);
@@ -239,18 +311,30 @@ fn squeal_commands_round_trip() {
 
     // Range form.
     nv.nvim.input(":1,1Squeal run<CR>");
-    let cmd = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("ranged squeal_cmd");
+    let cmd = nv
+        .cmds
+        .recv_timeout(Duration::from_secs(5))
+        .expect("ranged squeal_cmd");
     assert_eq!(cmd.range, Some((1, 1)));
     assert_eq!(commands::statements(&cmd), ["select 1;"]);
 
     // ⌘↵ runs the statement under the cursor, ⇧⌘↵ the whole buffer.
     nv.nvim.input("<D-CR>");
-    let cmd = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("⌘↵ squeal_cmd");
+    let cmd = nv
+        .cmds
+        .recv_timeout(Duration::from_secs(5))
+        .expect("⌘↵ squeal_cmd");
     assert_eq!((cmd.sub.as_str(), cmd.range), ("run", None));
     nv.nvim.input("<D-S-CR>");
-    let cmd = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("⇧⌘↵ squeal_cmd");
+    let cmd = nv
+        .cmds
+        .recv_timeout(Duration::from_secs(5))
+        .expect("⇧⌘↵ squeal_cmd");
     assert_eq!(cmd.range, Some((1, 3)));
-    assert_eq!(commands::statements(&cmd), ["select 1;", "select 2\n  from t;"]);
+    assert_eq!(
+        commands::statements(&cmd),
+        ["select 1;", "select 2\n  from t;"]
+    );
 }
 
 /// blink.cmp's cmdline menu is turned off inside squeal (ours is native) and
@@ -280,7 +364,10 @@ fn blink_cmdline_is_handed_to_squeal() {
         end"#;
     let report = |nv: &Live| {
         nv.nvim.exec_lua("blink_report()", vec![]);
-        let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("blink report");
+        let c = nv
+            .cmds
+            .recv_timeout(Duration::from_secs(5))
+            .expect("blink report");
         assert_eq!(c.sub, "__blink");
         c.args
     };
@@ -335,38 +422,71 @@ fn settings_load_and_hot_reload() {
 
     nv.bootstrap();
     settings::load_from(&nv.nvim, &path);
-    let recv = || nv.settings.recv_timeout(Duration::from_secs(5)).expect("settings notification");
-    let Loaded::Ok(s) = recv() else { panic!("expected settings") };
+    let recv = || {
+        nv.settings
+            .recv_timeout(Duration::from_secs(5))
+            .expect("settings notification")
+    };
+    let Loaded::Ok(s) = recv() else {
+        panic!("expected settings")
+    };
     assert_eq!(s.connections.len(), 4);
     assert_eq!(s.connection("d").unwrap().source, settings::Source::Squeal);
-    assert_eq!(s.connection("a").unwrap().path.as_deref(), Some("/tmp/a.db"));
-    assert!(s.warnings.iter().any(|w| w.contains("'a' is in both")), "{:?}", s.warnings);
+    assert_eq!(
+        s.connection("a").unwrap().path.as_deref(),
+        Some("/tmp/a.db")
+    );
+    assert!(
+        s.warnings.iter().any(|w| w.contains("'a' is in both")),
+        "{:?}",
+        s.warnings
+    );
     // squeal.op(...) arrives as a reference to read on connect, not a value.
     let c = s.connection("c").unwrap();
-    assert_eq!((c.password.as_deref(), c.secrets[0].reference.as_str()), (None, "op://v/i/pw"));
+    assert_eq!(
+        (c.password.as_deref(), c.secrets[0].reference.as_str()),
+        (None, "op://v/i/pw")
+    );
     assert_eq!(s.default_connection.as_deref(), Some("a"));
     // Function values are evaluated by nvim at load time.
-    assert_eq!(s.connection("b").unwrap().password.as_deref(), Some("from-fn"));
+    assert_eq!(
+        s.connection("b").unwrap().password.as_deref(),
+        Some("from-fn")
+    );
 
     // Edit + :w inside nvim reloads (BufWritePost).
     // nvim_input is a "fast" call that can overtake the queued edit, so wait
     // for the file to be loaded before typing.
     nv.nvim.edit(&path);
     nv.wait("config.lua loaded", |f| {
-        f.rows[0].cells.iter().map(|c| c.text.as_str()).collect::<String>().starts_with("return {")
+        f.rows[0]
+            .cells
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect::<String>()
+            .starts_with("return {")
     });
     nv.set_lines(0, 0, &["local x = 1"], 1);
     nv.nvim.input(":w<CR>");
-    let Loaded::Ok(s) = recv() else { panic!("expected reloaded settings") };
+    let Loaded::Ok(s) = recv() else {
+        panic!("expected reloaded settings")
+    };
     assert_eq!(s.connections.len(), 4);
 
     // Saving connections.lua reloads too.
     nv.nvim.edit(&conns);
-    nv.wait("connections.lua loaded", |f| screen(f).contains("/tmp/d.db"));
+    nv.wait("connections.lua loaded", |f| {
+        screen(f).contains("/tmp/d.db")
+    });
     nv.set_lines(1, 1, &["  e = { type = 'sqlite', path = '/tmp/e.db' },"], 2);
     nv.nvim.input(":w<CR>");
-    let Loaded::Ok(s) = recv() else { panic!("expected reload after connections.lua") };
-    assert_eq!(s.connection("e").map(|c| c.source), Some(settings::Source::Squeal));
+    let Loaded::Ok(s) = recv() else {
+        panic!("expected reload after connections.lua")
+    };
+    assert_eq!(
+        s.connection("e").map(|c| c.source),
+        Some(settings::Source::Squeal)
+    );
     nv.nvim.edit(&path);
     nv.wait("config.lua again", |f| screen(f).contains("local x = 1"));
 
@@ -379,7 +499,11 @@ fn settings_load_and_hot_reload() {
 }
 
 fn screen(f: &Frame) -> String {
-    f.rows.iter().map(|r| r.cells.iter().map(|c| c.text.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n")
+    f.rows
+        .iter()
+        .map(|r| r.cells.iter().map(|c| c.text.as_str()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]
@@ -399,7 +523,13 @@ fn run_and_select_end_to_end() {
     let mut app = app::App::new(nv.nvim.clone(), worker);
     nv.bootstrap();
     app.on_settings(Loaded::Ok(settings::Settings {
-        connections: vec![fixture.clone(), settings::Connection { name: "lite b".into(), ..fixture.clone() }],
+        connections: vec![
+            fixture.clone(),
+            settings::Connection {
+                name: "lite b".into(),
+                ..fixture.clone()
+            },
+        ],
         default_connection: Some("lite".into()),
         ..Default::default()
     }));
@@ -414,15 +544,26 @@ fn run_and_select_end_to_end() {
     // Startup opens the launcher; <Esc> goes to the editor.
     ws.sync(&mut app);
     assert!(ws.launcher.is_some());
-    assert!(matches!(ws.launcher_key("<Esc>", &mut app), crate::workspace::Action::None));
+    assert!(matches!(
+        ws.launcher_key("<Esc>", &mut app),
+        crate::workspace::Action::None
+    ));
     assert!(ws.launcher.is_none());
     assert_eq!(ws.focus, crate::panes::Focus::Editor);
     let run = |app: &mut app::App, keys: &str| {
         nv.nvim.input(keys);
-        let cmd = nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| {
-            let last = nv.frames.try_iter().last().map(|f| screen(&f)).unwrap_or_default();
-            panic!("no squeal_cmd after {keys:?}; screen:\n{last}")
-        });
+        let cmd = nv
+            .cmds
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| {
+                let last = nv
+                    .frames
+                    .try_iter()
+                    .last()
+                    .map(|f| screen(&f))
+                    .unwrap_or_default();
+                panic!("no squeal_cmd after {keys:?}; screen:\n{last}")
+            });
         app.handle(&cmd);
     };
 
@@ -439,7 +580,10 @@ fn run_and_select_end_to_end() {
 
     // The tab list (squeal/tabs.lua) until `pred` holds.
     let tabs_until = |app: &mut app::App, what: &str, pred: &dyn Fn(&crate::tabs::Tabs) -> bool| loop {
-        let cmd = nv.tabs.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| panic!("no tab list where {what}: {:?}", app.tabs));
+        let cmd = nv
+            .tabs
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("no tab list where {what}: {:?}", app.tabs));
         app.handle(&cmd);
         if pred(&app.tabs) {
             break;
@@ -452,30 +596,57 @@ fn run_and_select_end_to_end() {
     // :Squeal select <table> (from the fetched table list) opens the table
     // in a tab of its own, which runs its select into its own grid.
     run(&mut app, ":Squeal select things<CR>");
-    let cmd = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("the table tab's run");
-    assert_eq!((cmd.sub.as_str(), cmd.conn.as_deref()), ("run", Some("lite")));
+    let cmd = nv
+        .cmds
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the table tab's run");
+    assert_eq!(
+        (cmd.sub.as_str(), cmd.conn.as_deref()),
+        ("run", Some("lite"))
+    );
     let table_tab = cmd.buf.expect("run from a tab");
     assert_ne!(table_tab, script);
     app.handle(&cmd);
     app.on_db(drx.recv_timeout(Duration::from_secs(10)).unwrap());
     let set = app.results.clone().unwrap();
-    assert_eq!((set.sql.as_str(), set.tab), ("select * from \"things\" limit 1000", Some(table_tab)));
-    assert!(set.edit.is_ok(), "a table tab's grid is editable: {:?}", set.edit);
-    tabs_until(&mut app, "the table tab is current", &|t| t.current == Some(table_tab));
+    assert_eq!(
+        (set.sql.as_str(), set.tab),
+        ("select * from \"things\" limit 1000", Some(table_tab))
+    );
+    assert!(
+        set.edit.is_ok(),
+        "a table tab's grid is editable: {:?}",
+        set.edit
+    );
+    tabs_until(&mut app, "the table tab is current", &|t| {
+        t.current == Some(table_tab)
+    });
     let tab = app.tabs.list.iter().find(|t| t.buf == table_tab).unwrap();
-    assert_eq!((tab.name.as_str(), tab.table, tab.conn.as_deref()), ("things", true, Some("lite")));
+    assert_eq!(
+        (tab.name.as_str(), tab.table, tab.conn.as_deref()),
+        ("things", true, Some("lite"))
+    );
     ws.sync(&mut app);
-    let shown = |ws: &crate::workspace::Workspace| ws.results.as_ref().map(|r| r.set.sql.clone()).unwrap_or_default();
+    let shown = |ws: &crate::workspace::Workspace| {
+        ws.results
+            .as_ref()
+            .map(|r| r.set.sql.clone())
+            .unwrap_or_default()
+    };
     assert_eq!(shown(&ws), "select * from \"things\" limit 1000");
 
     // Back on the script, its own grid comes back.
     nv.nvim.exec_lua("require('squeal.tabs').go(1)", vec![]);
-    tabs_until(&mut app, "the script is current", &|t| t.current == Some(script));
+    tabs_until(&mut app, "the script is current", &|t| {
+        t.current == Some(script)
+    });
     ws.sync(&mut app);
     assert_eq!(shown(&ws), "select id, name from things order by id;");
     // Selecting an open table just goes to its tab (no new run).
     run(&mut app, ":Squeal select things<CR>");
-    tabs_until(&mut app, "the table tab is current again", &|t| t.current == Some(table_tab));
+    tabs_until(&mut app, "the table tab is current again", &|t| {
+        t.current == Some(table_tab)
+    });
     ws.sync(&mut app);
     assert_eq!(shown(&ws), "select * from \"things\" limit 1000");
     assert!(nv.cmds.try_recv().is_err(), "not run again");
@@ -486,7 +657,9 @@ fn run_and_select_end_to_end() {
     run(&mut app, ":Squeal connect<CR>");
     ws.sync(&mut app);
     assert!(ws.launcher.is_some());
-    let crate::workspace::Action::Feed(keys) = ws.launcher_key(":", &mut app) else { panic!("`:` should feed nvim") };
+    let crate::workspace::Action::Feed(keys) = ws.launcher_key(":", &mut app) else {
+        panic!("`:` should feed nvim")
+    };
     assert!(ws.launcher.is_none());
     nv.nvim.input(&keys);
     nv.wait("cmdline from the launcher", |f| !f.ext.cmdlines.is_empty());
@@ -504,7 +677,12 @@ fn run_and_select_end_to_end() {
     app.on_db(drx.recv_timeout(Duration::from_secs(10)).unwrap());
     let set = app.results.clone().expect("describe result");
     assert_eq!(set.sql, "describe things");
-    let id = set.result.rows.iter().find(|r| r[0] == crate::db::Cell::Text("id".into())).expect("id row");
+    let id = set
+        .result
+        .rows
+        .iter()
+        .find(|r| r[0] == crate::db::Cell::Text("id".into()))
+        .expect("id row");
     assert_eq!(id[4], crate::db::Cell::Text("PK".into()));
     assert!(set.edit.is_err());
 
@@ -514,8 +692,14 @@ fn run_and_select_end_to_end() {
     while nv.buffers.try_recv().is_ok() {}
     nv.set_lines(0, -1, &["-- squeal: lite b", "select 1;"], 1);
     nv.nvim.input(":doautocmd BufEnter<CR>");
-    let cmd = nv.buffers.recv_timeout(Duration::from_secs(5)).expect("buffer event");
-    assert_eq!((cmd.sub.as_str(), cmd.args.clone()), ("buffer", vec!["lite b".to_string()]));
+    let cmd = nv
+        .buffers
+        .recv_timeout(Duration::from_secs(5))
+        .expect("buffer event");
+    assert_eq!(
+        (cmd.sub.as_str(), cmd.args.clone()),
+        ("buffer", vec!["lite b".to_string()])
+    );
     app.handle(&cmd);
     assert_eq!(app.active.as_deref(), Some("lite b"));
     assert_eq!(app.conn_state, app::ConnState::Connecting);
@@ -523,10 +707,13 @@ fn run_and_select_end_to_end() {
     assert_eq!(app.conn_state, app::ConnState::Connected);
     assert!(!app.tables().is_empty());
     app.buffer_entered("lite");
-    assert_eq!((app.active.as_deref(), &app.conn_state), (Some("lite"), &app::ConnState::Connected));
+    assert_eq!(
+        (app.active.as_deref(), &app.conn_state),
+        (Some("lite"), &app::ConnState::Connected)
+    );
     assert!(!app.tables().is_empty(), "cached");
     app.on_db(drx.recv_timeout(Duration::from_secs(10)).unwrap()); // the refresh
-    // No header, or one naming no connection: nothing changes.
+                                                                   // No header, or one naming no connection: nothing changes.
     app.buffer_entered("nope");
     assert_eq!(app.active.as_deref(), Some("lite"));
 

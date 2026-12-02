@@ -62,17 +62,38 @@ esac
     assert!(ws.form.as_ref().unwrap().picking, "the form steps aside");
     // op item list → select → op item get → select → the reference.
     for _ in 0..2 {
-        app.on_db(drx.recv_timeout(Duration::from_secs(10)).expect("op result"));
-        let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("a pick");
+        app.on_db(
+            drx.recv_timeout(Duration::from_secs(10))
+                .expect("op result"),
+        );
+        let c = nv
+            .cmds
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a pick");
         app.handle(&c);
     }
     ws.sync(&mut app);
     let f = ws.form.as_ref().unwrap();
     assert!(!f.picking);
-    assert_eq!((f.row, f.password.as_str()), (Row::Password, "op://Eng/prod db/password"));
-    nv.nvim.exec_lua("vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', { sub = '__shown', args = _G.shown })", vec![]);
+    assert_eq!(
+        (f.row, f.password.as_str()),
+        (Row::Password, "op://Eng/prod db/password")
+    );
+    nv.nvim.exec_lua(
+        "vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', { sub = '__shown', args = _G.shown })",
+        vec![],
+    );
     let shown = nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap().args;
-    assert_eq!(shown, ["1Password item: prod db  (Eng)", "prod db: field: password | username"]);
-    assert!(!shown.concat().contains("hunter2"), "values never reach nvim");
+    assert_eq!(
+        shown,
+        [
+            "1Password item: prod db  (Eng)",
+            "prod db: field: password | username"
+        ]
+    );
+    assert!(
+        !shown.concat().contains("hunter2"),
+        "values never reach nvim"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

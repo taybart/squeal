@@ -11,18 +11,54 @@ use rmpv::Value;
 use std::path::{Path, PathBuf};
 
 const FILES: &[(&str, &str)] = &[
-    ("lua/squeal/init.lua", include_str!("../nvim/lua/squeal/init.lua")),
-    ("lua/squeal/settings.lua", include_str!("../nvim/lua/squeal/settings.lua")),
-    ("lua/squeal/colors.lua", include_str!("../nvim/lua/squeal/colors.lua")),
-    ("lua/squeal/scratch.lua", include_str!("../nvim/lua/squeal/scratch.lua")),
-    ("lua/squeal/tabs.lua", include_str!("../nvim/lua/squeal/tabs.lua")),
-    ("lua/squeal/cell.lua", include_str!("../nvim/lua/squeal/cell.lua")),
-    ("lua/squeal/field.lua", include_str!("../nvim/lua/squeal/field.lua")),
-    ("lua/squeal/cmdline.lua", include_str!("../nvim/lua/squeal/cmdline.lua")),
-    ("lua/squeal/complete.lua", include_str!("../nvim/lua/squeal/complete.lua")),
-    ("lua/squeal/complete_blink.lua", include_str!("../nvim/lua/squeal/complete_blink.lua")),
-    ("lua/squeal/compat/init.lua", include_str!("../nvim/lua/squeal/compat/init.lua")),
-    ("lua/squeal/compat/blink.lua", include_str!("../nvim/lua/squeal/compat/blink.lua")),
+    (
+        "lua/squeal/init.lua",
+        include_str!("../nvim/lua/squeal/init.lua"),
+    ),
+    (
+        "lua/squeal/settings.lua",
+        include_str!("../nvim/lua/squeal/settings.lua"),
+    ),
+    (
+        "lua/squeal/colors.lua",
+        include_str!("../nvim/lua/squeal/colors.lua"),
+    ),
+    (
+        "lua/squeal/scratch.lua",
+        include_str!("../nvim/lua/squeal/scratch.lua"),
+    ),
+    (
+        "lua/squeal/tabs.lua",
+        include_str!("../nvim/lua/squeal/tabs.lua"),
+    ),
+    (
+        "lua/squeal/cell.lua",
+        include_str!("../nvim/lua/squeal/cell.lua"),
+    ),
+    (
+        "lua/squeal/field.lua",
+        include_str!("../nvim/lua/squeal/field.lua"),
+    ),
+    (
+        "lua/squeal/cmdline.lua",
+        include_str!("../nvim/lua/squeal/cmdline.lua"),
+    ),
+    (
+        "lua/squeal/complete.lua",
+        include_str!("../nvim/lua/squeal/complete.lua"),
+    ),
+    (
+        "lua/squeal/complete_blink.lua",
+        include_str!("../nvim/lua/squeal/complete_blink.lua"),
+    ),
+    (
+        "lua/squeal/compat/init.lua",
+        include_str!("../nvim/lua/squeal/compat/init.lua"),
+    ),
+    (
+        "lua/squeal/compat/blink.lua",
+        include_str!("../nvim/lua/squeal/compat/blink.lua"),
+    ),
 ];
 
 /// `$XDG_CACHE_HOME/squeal/nvim`, default ~/.cache/squeal/nvim (tests use a
@@ -33,7 +69,9 @@ pub fn dir() -> PathBuf {
     }
     let cache = std::env::var("XDG_CACHE_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache"));
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache")
+        });
     cache.join("squeal").join("nvim")
 }
 
@@ -70,10 +108,19 @@ require('squeal').setup(subs)
 pub fn load(nvim: &Nvim, subs: Value) {
     let dir = dir();
     if let Err(e) = install(&dir) {
-        nvim.echo(&format!("squeal: couldn't write its nvim plugin to {}: {e}", dir.display()), "ErrorMsg");
+        nvim.echo(
+            &format!(
+                "squeal: couldn't write its nvim plugin to {}: {e}",
+                dir.display()
+            ),
+            "ErrorMsg",
+        );
         return;
     }
-    nvim.exec_lua(LOAD, vec![Value::from(dir.to_string_lossy().as_ref()), subs]);
+    nvim.exec_lua(
+        LOAD,
+        vec![Value::from(dir.to_string_lossy().as_ref()), subs],
+    );
 }
 
 #[cfg(test)]

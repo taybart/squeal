@@ -117,7 +117,10 @@ fn unescape(s: &str) -> Result<String, String> {
             _ => 4,
         };
         let hex: String = (0..n).filter_map(|_| it.next()).collect();
-        let ch = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32).ok_or("bad escape in unistr()")?;
+        let ch = u32::from_str_radix(&hex, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .ok_or("bad escape in unistr()")?;
         out.push(ch);
     }
     Ok(out)
@@ -132,8 +135,13 @@ pub fn literal(c: &Cell) -> String {
         Cell::Float(f) if f.is_nan() => "NULL".into(),
         Cell::Float(f) => if *f > 0.0 { "9e999" } else { "-9e999" }.into(),
         Cell::Bool(b) => if *b { "1" } else { "0" }.into(),
-        Cell::Text(s) | Cell::Other(s) | Cell::Unsupported(s) => format!("'{}'", s.replace('\'', "''")),
-        Cell::Bytes(b) => format!("X'{}'", b.iter().map(|x| format!("{x:02x}")).collect::<String>()),
+        Cell::Text(s) | Cell::Other(s) | Cell::Unsupported(s) => {
+            format!("'{}'", s.replace('\'', "''"))
+        }
+        Cell::Bytes(b) => format!(
+            "X'{}'",
+            b.iter().map(|x| format!("{x:02x}")).collect::<String>()
+        ),
     }
 }
 
@@ -145,11 +153,35 @@ mod tests {
     fn typed_rows_both_text_styles() {
         let new = "'id','s','r','b','n'\n1,unistr('a''b\\u000ac'),1.5,x'00ff',NULL\n2,'x,y',2.0,NULL,-3\n";
         let rows = parse(new).unwrap();
-        assert_eq!(rows[0], ["id", "s", "r", "b", "n"].map(|s| Cell::Text(s.into())));
-        assert_eq!(rows[1], [Cell::Int(1), Cell::Text("a'b\nc".into()), Cell::Float(1.5), Cell::Bytes(vec![0, 255]), Cell::Null]);
-        assert_eq!(rows[2], [Cell::Int(2), Cell::Text("x,y".into()), Cell::Float(2.0), Cell::Null, Cell::Int(-3)]);
+        assert_eq!(
+            rows[0],
+            ["id", "s", "r", "b", "n"].map(|s| Cell::Text(s.into()))
+        );
+        assert_eq!(
+            rows[1],
+            [
+                Cell::Int(1),
+                Cell::Text("a'b\nc".into()),
+                Cell::Float(1.5),
+                Cell::Bytes(vec![0, 255]),
+                Cell::Null
+            ]
+        );
+        assert_eq!(
+            rows[2],
+            [
+                Cell::Int(2),
+                Cell::Text("x,y".into()),
+                Cell::Float(2.0),
+                Cell::Null,
+                Cell::Int(-3)
+            ]
+        );
         // Older sqlite3: the newline is inside the quotes.
-        assert_eq!(parse("'a\nb',1\n").unwrap(), [vec![Cell::Text("a\nb".into()), Cell::Int(1)]]);
+        assert_eq!(
+            parse("'a\nb',1\n").unwrap(),
+            [vec![Cell::Text("a\nb".into()), Cell::Int(1)]]
+        );
         assert_eq!(parse("").unwrap(), Vec::<Vec<Cell>>::new());
         assert!(parse("'open").is_err());
     }

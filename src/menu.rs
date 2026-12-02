@@ -12,7 +12,14 @@ use gpui::{actions, App, KeyBinding, Menu, MenuItem};
 
 actions!(
     squeal,
-    [OpenSettings, NewConnection, EditConnection, ReloadSettings, ShowConnections, Quit]
+    [
+        OpenSettings,
+        NewConnection,
+        EditConnection,
+        ReloadSettings,
+        ShowConnections,
+        Quit
+    ]
 );
 
 /// Connection menu item: make this connection active.
@@ -55,8 +62,11 @@ pub fn bind_keys(cx: &mut App) {
 /// The connections in folder `at`: a submenu per folder, then the
 /// connections there (✓ on the active one).
 fn tree_items(conns: &[Connection], at: &[String], active: Option<&str>) -> Vec<MenuItem> {
-    let mut subs: Vec<&String> =
-        conns.iter().filter(|c| c.folder.len() > at.len() && c.folder.starts_with(at)).map(|c| &c.folder[at.len()]).collect();
+    let mut subs: Vec<&String> = conns
+        .iter()
+        .filter(|c| c.folder.len() > at.len() && c.folder.starts_with(at))
+        .map(|c| &c.folder[at.len()])
+        .collect();
     subs.sort();
     subs.dedup();
     let mut items: Vec<MenuItem> = subs
@@ -64,15 +74,29 @@ fn tree_items(conns: &[Connection], at: &[String], active: Option<&str>) -> Vec<
         .map(|s| {
             let mut path = at.to_vec();
             path.push(s.clone());
-            let holds_active = conns.iter().any(|c| Some(c.name.as_str()) == active && c.folder.starts_with(&path));
+            let holds_active = conns
+                .iter()
+                .any(|c| Some(c.name.as_str()) == active && c.folder.starts_with(&path));
             let mark = if holds_active { "✓ " } else { "    " };
-            MenuItem::submenu(Menu { name: format!("{mark}{s}").into(), items: tree_items(conns, &path, active) })
+            MenuItem::submenu(Menu {
+                name: format!("{mark}{s}").into(),
+                items: tree_items(conns, &path, active),
+            })
         })
         .collect();
     items.extend(conns.iter().filter(|c| c.folder == at).map(|c| {
         // gpui 0.2.2 menus have no checkmark state, so it's in the title.
-        let mark = if active == Some(c.name.as_str()) { "✓ " } else { "    " };
-        MenuItem::action(format!("{mark}{}", c.name), Connect { name: c.name.clone() })
+        let mark = if active == Some(c.name.as_str()) {
+            "✓ "
+        } else {
+            "    "
+        };
+        MenuItem::action(
+            format!("{mark}{}", c.leaf()),
+            Connect {
+                name: c.name.clone(),
+            },
+        )
     }));
     items
 }
@@ -105,7 +129,10 @@ fn view_items(panes: &PaneStates) -> Vec<MenuItem> {
     items.push(MenuItem::separator());
     items.extend(panes.iter().map(|&(pane, _, detached)| {
         let what = if detached { "Dock" } else { "Pop Out" };
-        MenuItem::action(format!("{what} {}", pane.title()), TogglePaneWindow { pane })
+        MenuItem::action(
+            format!("{what} {}", pane.title()),
+            TogglePaneWindow { pane },
+        )
     }));
     items
 }
@@ -120,8 +147,14 @@ pub fn set(cx: &mut App, settings: &Settings, active: Option<&str>, panes: &Pane
                 MenuItem::action("Quit squeal", Quit),
             ],
         },
-        Menu { name: "Connection".into(), items: connection_items(settings, active) },
-        Menu { name: "View".into(), items: view_items(panes) },
+        Menu {
+            name: "Connection".into(),
+            items: connection_items(settings, active),
+        },
+        Menu {
+            name: "View".into(),
+            items: view_items(panes),
+        },
     ]);
 }
 
@@ -143,27 +176,73 @@ mod tests {
 
     #[test]
     fn view_menu_checks_showing_panes() {
-        let panes = vec![(Pane::Explorer, true, false), (Pane::Results, true, true), (Pane::Inspector, false, false)];
+        let panes = vec![
+            (Pane::Explorer, true, false),
+            (Pane::Results, true, true),
+            (Pane::Inspector, false, false),
+        ];
         assert_eq!(
             names(&view_items(&panes)),
-            ["✓ Explorer", "✓ Results", "    Inspector", "-", "Pop Out Explorer", "Dock Results", "Pop Out Inspector"]
+            [
+                "✓ Explorer",
+                "✓ Results",
+                "    Inspector",
+                "-",
+                "Pop Out Explorer",
+                "Dock Results",
+                "Pop Out Inspector"
+            ]
         );
     }
 
     #[test]
     fn connection_menu_checks_the_active_one() {
-        let c = |name: &str| Connection { name: name.into(), ..crate::db::driver_tests::conn("m", crate::settings::DbKind::Sqlite) };
-        let s = Settings { connections: vec![c("a"), c("b")], ..Default::default() };
+        let c = |name: &str| Connection {
+            name: name.into(),
+            ..crate::db::driver_tests::conn("m", crate::settings::DbKind::Sqlite)
+        };
+        let s = Settings {
+            connections: vec![c("a"), c("b")],
+            ..Default::default()
+        };
         assert_eq!(
             names(&connection_items(&s, Some("b"))),
-            ["    a", "✓ b", "-", "New Connection…", "Edit Current Connection…", "Show Connections", "-", "Reload Settings"]
+            [
+                "    a",
+                "✓ b",
+                "-",
+                "New Connection…",
+                "Edit Current Connection…",
+                "Show Connections",
+                "-",
+                "Reload Settings"
+            ]
         );
         // Nothing active, nothing to edit; no connections, no list.
-        assert!(!names(&connection_items(&s, None)).contains(&"Edit Current Connection…".to_string()));
-        assert_eq!(names(&connection_items(&Settings::default(), None))[0], "New Connection…");
+        assert!(
+            !names(&connection_items(&s, None)).contains(&"Edit Current Connection…".to_string())
+        );
+        assert_eq!(
+            names(&connection_items(&Settings::default(), None))[0],
+            "New Connection…"
+        );
         // Folders are submenus, marked when they hold the active one.
-        let f = |name: &str, folder: &[&str]| Connection { folder: folder.iter().map(|s| s.to_string()).collect(), ..c(name) };
-        let s = Settings { connections: vec![f("p", &["work", "prod"]), f("d", &["work"]), c("t")], ..Default::default() };
-        assert_eq!(names(&connection_items(&s, Some("p")))[..2], ["✓ work > ✓ prod > ✓ p,    d", "    t"]);
+        // Items show their own name (the full one is `work:prod:p`).
+        let f = |name: &str, folder: &[&str]| {
+            let folder: Vec<String> = folder.iter().map(|s| s.to_string()).collect();
+            Connection {
+                name: crate::settings::qualified(&folder, name),
+                folder,
+                ..c(name)
+            }
+        };
+        let s = Settings {
+            connections: vec![f("p", &["work", "prod"]), f("d", &["work"]), c("t")],
+            ..Default::default()
+        };
+        assert_eq!(
+            names(&connection_items(&s, Some("work:prod:p")))[..2],
+            ["✓ work > ✓ prod > ✓ p,    d", "    t"]
+        );
     }
 }

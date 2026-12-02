@@ -7,8 +7,8 @@
 
 use super::App;
 use crate::db::worker::Job;
-use crate::secrets::Store;
 use crate::secrets::picker::{OpField, OpItem};
+use crate::secrets::Store;
 use rmpv::Value;
 
 /// A typed password waiting for `store_secret`'s answer.
@@ -21,8 +21,19 @@ pub struct StoreRequest {
 
 impl App {
     /// Saving the form with a typed password: ask where it goes.
-    pub fn store_password(&mut self, conn: String, user: Option<String>, host: Option<String>, password: String) {
-        self.store_pending = Some(StoreRequest { conn, user, host, password });
+    pub fn store_password(
+        &mut self,
+        conn: String,
+        user: Option<String>,
+        host: Option<String>,
+        password: String,
+    ) {
+        self.store_pending = Some(StoreRequest {
+            conn,
+            user,
+            host,
+            password,
+        });
         self.ui_select(
             "Store the password in",
             vec!["Keychain (macOS)".into(), "1Password (new item)".into()],
@@ -32,15 +43,35 @@ impl App {
 
     /// `store_secret` from nvim: 1 = Keychain, 2 = 1Password, none = cancelled.
     pub(super) fn on_store_answer(&mut self, index: Option<usize>) {
-        let Some(req) = self.store_pending.take() else { return };
+        let Some(req) = self.store_pending.take() else {
+            return;
+        };
         let to = match index {
             Some(1) => Store::Keychain,
             Some(2) => Store::OnePassword,
             _ => return self.secret_stored = Some(Ok(None)),
         };
-        let StoreRequest { conn, user, host, password } = req;
-        self.nvim.echo(if to == Store::Keychain { "Keychain: storing…" } else { "1Password: creating item…" }, "Normal");
-        self.worker.submit(Job::StoreSecret { to, conn, user, host, password });
+        let StoreRequest {
+            conn,
+            user,
+            host,
+            password,
+        } = req;
+        self.nvim.echo(
+            if to == Store::Keychain {
+                "Keychain: storing…"
+            } else {
+                "1Password: creating item…"
+            },
+            "Normal",
+        );
+        self.worker.submit(Job::StoreSecret {
+            to,
+            conn,
+            user,
+            host,
+            password,
+        });
     }
 
     /// ⌘O in the form: list items.
@@ -71,9 +102,14 @@ impl App {
 
     pub(super) fn on_op_items(&mut self, result: Result<Vec<OpItem>, String>) {
         match result {
-            Ok(items) if items.is_empty() => self.op_picked = Some(Err("1Password: no items".into())),
+            Ok(items) if items.is_empty() => {
+                self.op_picked = Some(Err("1Password: no items".into()))
+            }
             Ok(items) => {
-                let labels = items.iter().map(|i| format!("{}  ({})", i.title, i.vault)).collect();
+                let labels = items
+                    .iter()
+                    .map(|i| format!("{}  ({})", i.title, i.vault))
+                    .collect();
                 self.op_items = items;
                 self.ui_select("1Password item", labels, "op_item");
             }
@@ -83,7 +119,9 @@ impl App {
 
     pub(super) fn on_op_fields(&mut self, title: String, result: Result<Vec<OpField>, String>) {
         match result {
-            Ok(fields) if fields.is_empty() => self.op_picked = Some(Err(format!("1Password: '{title}' has no fields"))),
+            Ok(fields) if fields.is_empty() => {
+                self.op_picked = Some(Err(format!("1Password: '{title}' has no fields")))
+            }
             Ok(fields) => {
                 let labels = fields.iter().map(|f| f.label.clone()).collect();
                 self.op_fields = fields;
@@ -99,7 +137,10 @@ impl App {
         match (sub, i) {
             ("op_item", Some(i)) if i < self.op_items.len() => {
                 let item = self.op_items[i].clone();
-                self.worker.submit(Job::OpFields { id: item.id, title: item.title });
+                self.worker.submit(Job::OpFields {
+                    id: item.id,
+                    title: item.title,
+                });
             }
             ("op_field", Some(i)) if i < self.op_fields.len() => {
                 self.op_picked = Some(Ok(Some(self.op_fields[i].reference.clone())));

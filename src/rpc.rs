@@ -37,7 +37,11 @@ impl Nvim {
         let chunk = Value::Array(vec![Value::from(text), Value::from(hl)]);
         self.notify(
             "nvim_echo",
-            vec![Value::Array(vec![chunk]), Value::from(true), Value::Map(vec![])],
+            vec![
+                Value::Array(vec![chunk]),
+                Value::from(true),
+                Value::Map(vec![]),
+            ],
         );
     }
 
@@ -57,7 +61,15 @@ impl Nvim {
     }
 
     /// A mouse event on one grid (`grid` 0: screen coordinates, nvim finds the window).
-    pub fn input_mouse_on(&self, grid: u64, button: &str, action: &str, mods: &str, row: u64, col: u64) {
+    pub fn input_mouse_on(
+        &self,
+        grid: u64,
+        button: &str,
+        action: &str,
+        mods: &str,
+        row: u64,
+        col: u64,
+    ) {
         self.notify(
             "nvim_input_mouse",
             vec![
@@ -92,7 +104,10 @@ impl Nvim {
 
     /// Paste text at the cursor in whatever mode nvim is in.
     pub fn paste(&self, text: &str) {
-        self.notify("nvim_paste", vec![Value::from(text), Value::from(false), Value::from(-1)]);
+        self.notify(
+            "nvim_paste",
+            vec![Value::from(text), Value::from(false), Value::from(-1)],
+        );
     }
 
     /// Tell nvim whether the editor has focus (fires FocusGained/FocusLost).
@@ -119,7 +134,11 @@ pub fn spawn(extra_args: &[String]) -> std::io::Result<(Nvim, Child, ChildStdout
     use std::os::unix::process::CommandExt;
     let bin = std::env::var("SQUEAL_NVIM").unwrap_or_else(|_| "nvim".into());
     let mut cmd = Command::new(bin);
-    cmd.arg("--embed").args(extra_args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    cmd.arg("--embed")
+        .args(extra_args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
     // Its own session, so no controlling terminal: launched from a tmux
     // pane, it would otherwise show up in `ps -t <pane tty>`, and
     // vim-tmux-navigator style bindings would send pane-switch keys into a
@@ -175,7 +194,8 @@ pub fn read_loop(stdout: ChildStdout, nvim: Nvim, mut on_msg: impl FnMut(Incomin
             Ok(v) => v,
             Err(e) => {
                 // EOF / broken pipe when nvim exits; anything else is a real decode error.
-                if !matches!(&e, rmpv::decode::Error::InvalidMarkerRead(io) if io.kind() == std::io::ErrorKind::UnexpectedEof) {
+                if !matches!(&e, rmpv::decode::Error::InvalidMarkerRead(io) if io.kind() == std::io::ErrorKind::UnexpectedEof)
+                {
                     eprintln!("squeal: msgpack decode error, reader stopping: {e}");
                 }
                 return;
@@ -217,8 +237,13 @@ mod tty_tests {
     /// the embedded nvim: no controlling terminal.
     #[test]
     fn embedded_nvim_has_no_terminal() {
-        let Ok((_nvim, mut child, _out)) = super::spawn(&["--clean".into()]) else { return };
-        let out = std::process::Command::new("ps").args(["-o", "tty=", "-p", &child.id().to_string()]).output().unwrap();
+        let Ok((_nvim, mut child, _out)) = super::spawn(&["--clean".into()]) else {
+            return;
+        };
+        let out = std::process::Command::new("ps")
+            .args(["-o", "tty=", "-p", &child.id().to_string()])
+            .output()
+            .unwrap();
         let _ = child.kill();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "??");
     }

@@ -26,11 +26,29 @@ fn right_click_menu_on_the_grid_and_editor() {
     ws.launcher = None;
 
     let result = QueryResult {
-        columns: vec![ColumnMeta { name: "id".into(), type_name: "int".into() }, ColumnMeta { name: "name".into(), type_name: "text".into() }],
-        rows: (1..=3).map(|i| vec![Cell::Int(i), Cell::Text(format!("n{i}"))]).collect(),
+        columns: vec![
+            ColumnMeta {
+                name: "id".into(),
+                type_name: "int".into(),
+            },
+            ColumnMeta {
+                name: "name".into(),
+                type_name: "text".into(),
+            },
+        ],
+        rows: (1..=3)
+            .map(|i| vec![Cell::Int(i), Cell::Text(format!("n{i}"))])
+            .collect(),
         ..Default::default()
     };
-    let set = ResultSet { conn: "c".into(), sql: "select".into(), result, edit: Err("read-only".into()), table: None, tab: None };
+    let set = ResultSet {
+        conn: "c".into(),
+        sql: "select".into(),
+        result,
+        edit: Err("read-only".into()),
+        table: None,
+        tab: None,
+    };
     ws.results = Some(ResultsView::new(std::sync::Arc::new(set), 1));
     ws.results_open = true;
     let l = ws.compute(120, 40);
@@ -39,11 +57,18 @@ fn right_click_menu_on_the_grid_and_editor() {
     // On the grid's third row (under the header): focus and cursor go there.
     let item = |ws: &Workspace, label: &str| {
         let m = ws.menu.as_ref().expect("menu open");
-        let i = m.items.iter().position(|i| i.label == label).unwrap_or_else(|| panic!("no {label}"));
+        let i = m
+            .items
+            .iter()
+            .position(|i| i.label == label)
+            .unwrap_or_else(|| panic!("no {label}"));
         (m.rect.0 + 1, m.rect.1 + i)
     };
     assert!(ws.open_menu(r.col + 3, r.row + 3, false));
-    assert_eq!((ws.focus, ws.results.as_ref().unwrap().cursor.0), (Focus::Results, 2));
+    assert_eq!(
+        (ws.focus, ws.results.as_ref().unwrap().cursor.0),
+        (Focus::Results, 2)
+    );
     let (x, y) = item(&ws, "Copy row");
     assert_eq!(ws.menu_click(x, y, &mut app), Action::Yank("3\tn3".into()));
     assert!(ws.menu.is_none(), "a pick closes it");

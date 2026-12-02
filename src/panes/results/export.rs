@@ -65,7 +65,12 @@ fn hex(b: &[u8]) -> String {
 /// become spaces so each row stays one line.
 pub fn tsv_rows(rows: &[Vec<Cell>]) -> String {
     rows.iter()
-        .map(|row| row.iter().map(|c| plain(c).replace(['\t', '\n', '\r'], " ")).collect::<Vec<_>>().join("\t"))
+        .map(|row| {
+            row.iter()
+                .map(|c| plain(c).replace(['\t', '\n', '\r'], " "))
+                .collect::<Vec<_>>()
+                .join("\t")
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -80,9 +85,19 @@ fn delimited(r: &Rows, sep: char, quote: bool) -> String {
             s
         }
     };
-    let mut out = vec![r.columns.iter().map(|(n, _)| field(n.to_string())).collect::<Vec<_>>().join(&sep.to_string())];
+    let mut out = vec![r
+        .columns
+        .iter()
+        .map(|(n, _)| field(n.to_string()))
+        .collect::<Vec<_>>()
+        .join(&sep.to_string())];
     for row in &r.rows {
-        out.push(row.iter().map(|c| field(plain(c))).collect::<Vec<_>>().join(&sep.to_string()));
+        out.push(
+            row.iter()
+                .map(|c| field(plain(c)))
+                .collect::<Vec<_>>()
+                .join(&sep.to_string()),
+        );
     }
     out.join("\n") + "\n"
 }
@@ -116,7 +131,12 @@ fn json(r: &Rows) -> String {
         .rows
         .iter()
         .map(|row| {
-            let obj = r.columns.iter().zip(row).map(|((n, ty), c)| (n.to_string(), json_value(c, ty))).collect();
+            let obj = r
+                .columns
+                .iter()
+                .zip(row)
+                .map(|((n, ty), c)| (n.to_string(), json_value(c, ty)))
+                .collect();
             JsonValue::Object(obj)
         })
         .collect();
@@ -145,19 +165,39 @@ fn literal(c: &Cell, kind: &DbKind) -> Result<String, String> {
 }
 
 fn insert(r: &Rows) -> Result<String, String> {
-    let table = r.table.map_or_else(|| "<table>".to_string(), TableRef::quoted);
-    let cols = r.columns.iter().map(|(n, _)| ident(n)).collect::<Vec<_>>().join(", ");
+    let table = r
+        .table
+        .map_or_else(|| "<table>".to_string(), TableRef::quoted);
+    let cols = r
+        .columns
+        .iter()
+        .map(|(n, _)| ident(n))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut out = String::new();
     for row in &r.rows {
-        let vals = row.iter().map(|c| literal(c, &r.kind)).collect::<Result<Vec<_>, _>>()?;
-        out.push_str(&format!("insert into {table} ({cols}) values ({});\n", vals.join(", ")));
+        let vals = row
+            .iter()
+            .map(|c| literal(c, &r.kind))
+            .collect::<Result<Vec<_>, _>>()?;
+        out.push_str(&format!(
+            "insert into {table} ({cols}) values ({});\n",
+            vals.join(", ")
+        ));
     }
     Ok(out)
 }
 
 fn markdown(r: &Rows) -> String {
     let cell = |s: String| s.replace('|', "\\|").replace(['\n', '\r'], " ");
-    let mut out = format!("| {} |\n", r.columns.iter().map(|(n, _)| cell(n.to_string())).collect::<Vec<_>>().join(" | "));
+    let mut out = format!(
+        "| {} |\n",
+        r.columns
+            .iter()
+            .map(|(n, _)| cell(n.to_string()))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    );
     out.push_str(&format!("|{}\n", "---|".repeat(r.columns.len())));
     for row in &r.rows {
         let vals: Vec<String> = row
@@ -180,7 +220,11 @@ mod tests {
         Rows {
             columns: vec![("id", "INTEGER"), ("name", "TEXT"), ("meta", "jsonb")],
             rows: vec![
-                vec![Cell::Int(1), Cell::Text("a, \"b\"".into()), Cell::Other("{\"k\":1}".into())],
+                vec![
+                    Cell::Int(1),
+                    Cell::Text("a, \"b\"".into()),
+                    Cell::Other("{\"k\":1}".into()),
+                ],
                 vec![Cell::Int(2), Cell::Text("it's".into()), Cell::Null],
             ],
             table,
@@ -190,13 +234,19 @@ mod tests {
 
     #[test]
     fn formats() {
-        let t = TableRef { schema: Some("public".into()), name: "things".into() };
+        let t = TableRef {
+            schema: Some("public".into()),
+            name: "things".into(),
+        };
         let r = rows(Some(&t));
         assert_eq!(
             export(Format::Csv, &r).unwrap(),
             "id,name,meta\n1,\"a, \"\"b\"\"\",\"{\"\"k\"\":1}\"\n2,it's,\n"
         );
-        assert_eq!(export(Format::Tsv, &r).unwrap().lines().nth(2), Some("2\tit's\t"));
+        assert_eq!(
+            export(Format::Tsv, &r).unwrap().lines().nth(2),
+            Some("2\tit's\t")
+        );
         let j: JsonValue = export(Format::Json, &r).unwrap().parse().unwrap();
         assert_eq!(j[0]["meta"]["k"], 1, "json columns nest");
         assert_eq!(j[1]["meta"], JsonValue::Null);
@@ -205,10 +255,17 @@ mod tests {
             export(Format::Insert, &r).unwrap().lines().nth(1),
             Some("insert into \"public\".\"things\" (\"id\", \"name\", \"meta\") values (2, 'it''s', NULL);")
         );
-        assert!(export(Format::Markdown, &r).unwrap().starts_with("| id | name | meta |\n|---|---|---|\n| 1 |"));
+        assert!(export(Format::Markdown, &r)
+            .unwrap()
+            .starts_with("| id | name | meta |\n|---|---|---|\n| 1 |"));
         // No known table: a placeholder you have to fill in.
-        assert!(export(Format::Insert, &rows(None)).unwrap().starts_with("insert into <table> "));
-        assert_eq!(tsv_rows(&[vec![Cell::Text("a\tb".into()), Cell::Null]]), "a b\t");
+        assert!(export(Format::Insert, &rows(None))
+            .unwrap()
+            .starts_with("insert into <table> "));
+        assert_eq!(
+            tsv_rows(&[vec![Cell::Text("a\tb".into()), Cell::Null]]),
+            "a b\t"
+        );
     }
 
     #[test]

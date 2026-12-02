@@ -110,9 +110,17 @@ pub(crate) fn group_schema(r: QueryResult) -> Schema {
     let mut out: Schema = Vec::new();
     for row in r.rows {
         let text = |i: usize| row.get(i).filter(|c| **c != Cell::Null).map(Cell::display);
-        let (Some(name), Some(col)) = (text(1), text(2)) else { continue };
-        let table = TableRef { schema: text(0), name };
-        let col = ColumnMeta { name: col, type_name: text(3).unwrap_or_default() };
+        let (Some(name), Some(col)) = (text(1), text(2)) else {
+            continue;
+        };
+        let table = TableRef {
+            schema: text(0),
+            name,
+        };
+        let col = ColumnMeta {
+            name: col,
+            type_name: text(3).unwrap_or_default(),
+        };
         match out.last_mut() {
             Some((t, cols)) if *t == table => cols.push(col),
             _ => out.push((table, vec![col])),
@@ -131,7 +139,10 @@ pub(crate) async fn run_script<C: Send>(
     conn: &mut C,
     statements: &[String],
     each: &Each<'_>,
-    run: impl for<'a> Fn(&'a mut C, &'a str) -> futures_util::future::BoxFuture<'a, DbResult<QueryResult>>,
+    run: impl for<'a> Fn(
+        &'a mut C,
+        &'a str,
+    ) -> futures_util::future::BoxFuture<'a, DbResult<QueryResult>>,
     still_open: impl for<'a> Fn(&'a mut C) -> futures_util::future::BoxFuture<'a, bool>,
     rollback: impl for<'a> Fn(&'a mut C) -> futures_util::future::BoxFuture<'a, DbResult<()>>,
 ) -> DbResult<bool> {
@@ -194,9 +205,16 @@ impl TableInfo {
 /// original primary key values.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
-    Update { key: Vec<(String, Cell)>, set: Vec<(String, Cell)> },
-    Insert { values: Vec<(String, Cell)> },
-    Delete { key: Vec<(String, Cell)> },
+    Update {
+        key: Vec<(String, Cell)>,
+        set: Vec<(String, Cell)>,
+    },
+    Insert {
+        values: Vec<(String, Cell)>,
+    },
+    Delete {
+        key: Vec<(String, Cell)>,
+    },
 }
 
 #[async_trait::async_trait]
@@ -209,7 +227,12 @@ pub trait Driver: Send + Sync {
     /// first error. A transaction still open at the end (the script failed
     /// inside one, or never committed) is rolled back before the connection
     /// is used again: `Ok(true)` says that happened.
-    async fn script(&self, statements: &[String], max_rows: Option<usize>, each: &Each<'_>) -> DbResult<bool>;
+    async fn script(
+        &self,
+        statements: &[String],
+        max_rows: Option<usize>,
+        each: &Each<'_>,
+    ) -> DbResult<bool>;
     async fn tables(&self) -> DbResult<Vec<TableRef>>;
     async fn columns(&self, table: &TableRef) -> DbResult<Vec<ColumnInfo>>;
     /// All tables' columns in one go (for completion; `columns` is per table).
@@ -235,7 +258,10 @@ pub trait Driver: Send + Sync {
         if columns.is_empty() {
             return Err(format!("no table {}", table.label()));
         }
-        Ok(TableInfo { columns, indexes: self.indexes(table).await? })
+        Ok(TableInfo {
+            columns,
+            indexes: self.indexes(table).await?,
+        })
     }
 }
 
@@ -263,7 +289,9 @@ where
 
 pub async fn open(conn: &Connection) -> DbResult<Arc<dyn Driver>> {
     Ok(match conn.kind {
-        DbKind::Sqlite if conn.ssh.is_some() => Arc::new(remote_sqlite::RemoteSqliteDriver::open(conn).await?),
+        DbKind::Sqlite if conn.ssh.is_some() => {
+            Arc::new(remote_sqlite::RemoteSqliteDriver::open(conn).await?)
+        }
         DbKind::Sqlite => Arc::new(sqlite::SqliteDriver::open(conn).await?),
         DbKind::Postgres => Arc::new(postgres::PgDriver::open(conn).await?),
     })
@@ -272,7 +300,10 @@ pub async fn open(conn: &Connection) -> DbResult<Arc<dyn Driver>> {
 /// `:Squeal describe` as a grid result: one row per column, with its key
 /// and the indexes it's part of (the explorer tree lists indexes in full).
 pub fn describe_result(t: &TableInfo) -> QueryResult {
-    let col = |n: &str| ColumnMeta { name: n.into(), type_name: String::new() };
+    let col = |n: &str| ColumnMeta {
+        name: n.into(),
+        type_name: String::new(),
+    };
     let text = |s: &str| Cell::Text(s.into());
     let multi = t.primary_key().len() > 1;
     let rows = t
@@ -300,7 +331,9 @@ pub fn describe_result(t: &TableInfo) -> QueryResult {
         })
         .collect();
     QueryResult {
-        columns: ["column", "type", "null", "default", "key", "indexes"].map(col).to_vec(),
+        columns: ["column", "type", "null", "default", "key", "indexes"]
+            .map(col)
+            .to_vec(),
         rows,
         ..Default::default()
     }
@@ -312,11 +345,26 @@ mod tests {
 
     #[test]
     fn table_labels_and_quoting() {
-        let t = TableRef { schema: Some("public".into()), name: "users".into() };
-        assert_eq!((t.label(), t.quoted()), ("users".into(), "\"public\".\"users\"".into()));
-        let t = TableRef { schema: Some("audit".into()), name: "we\"ird".into() };
-        assert_eq!((t.label(), t.quoted()), ("audit.we\"ird".into(), "\"audit\".\"we\"\"ird\"".into()));
-        let t = TableRef { schema: None, name: "notes".into() };
+        let t = TableRef {
+            schema: Some("public".into()),
+            name: "users".into(),
+        };
+        assert_eq!(
+            (t.label(), t.quoted()),
+            ("users".into(), "\"public\".\"users\"".into())
+        );
+        let t = TableRef {
+            schema: Some("audit".into()),
+            name: "we\"ird".into(),
+        };
+        assert_eq!(
+            (t.label(), t.quoted()),
+            ("audit.we\"ird".into(), "\"audit\".\"we\"\"ird\"".into())
+        );
+        let t = TableRef {
+            schema: None,
+            name: "notes".into(),
+        };
         assert_eq!(t.quoted(), "\"notes\"");
     }
 
@@ -324,19 +372,47 @@ mod tests {
     fn describe_as_rows() {
         let info = TableInfo {
             columns: vec![
-                ColumnInfo { name: "id".into(), type_name: "int4".into(), nullable: false, default: None, pk: Some(1) },
-                ColumnInfo { name: "email".into(), type_name: "text".into(), nullable: true, default: Some("''".into()), pk: None },
+                ColumnInfo {
+                    name: "id".into(),
+                    type_name: "int4".into(),
+                    nullable: false,
+                    default: None,
+                    pk: Some(1),
+                },
+                ColumnInfo {
+                    name: "email".into(),
+                    type_name: "text".into(),
+                    nullable: true,
+                    default: Some("''".into()),
+                    pk: None,
+                },
             ],
             indexes: vec![
-                IndexInfo { name: "pk".into(), columns: vec!["id".into()], unique: true, primary: true, definition: None },
-                IndexInfo { name: "users_email".into(), columns: vec!["email".into()], unique: true, primary: false, definition: None },
+                IndexInfo {
+                    name: "pk".into(),
+                    columns: vec!["id".into()],
+                    unique: true,
+                    primary: true,
+                    definition: None,
+                },
+                IndexInfo {
+                    name: "users_email".into(),
+                    columns: vec!["email".into()],
+                    unique: true,
+                    primary: false,
+                    definition: None,
+                },
             ],
         };
         let r = describe_result(&info);
         assert_eq!(r.columns.len(), 6);
         assert_eq!(r.rows[0][4], Cell::Text("PK".into()));
         assert_eq!(r.rows[0][3], Cell::Null);
-        assert_eq!(r.rows[0][5], Cell::Text(String::new()), "the primary index shows as the key, not here");
+        assert_eq!(
+            r.rows[0][5],
+            Cell::Text(String::new()),
+            "the primary index shows as the key, not here"
+        );
         assert_eq!(r.rows[1][5], Cell::Text("users_email".into()));
     }
 }

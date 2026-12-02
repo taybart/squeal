@@ -6,9 +6,11 @@ impl Overlay<'_> {
     fn message_panel(&self, msg: &Message) -> Div {
         let (fg, bg) = self.colors(&["NormalFloat", "Pmenu"]);
         let border = if is_error(&msg.kind) {
-            self.fg(&["ErrorMsg", "DiagnosticError"]).unwrap_or(self.border())
+            self.fg(&["ErrorMsg", "DiagnosticError"])
+                .unwrap_or(self.border())
         } else if msg.kind == "wmsg" {
-            self.fg(&["WarningMsg", "DiagnosticWarn"]).unwrap_or(self.border())
+            self.fg(&["WarningMsg", "DiagnosticWarn"])
+                .unwrap_or(self.border())
         } else {
             self.border()
         };
@@ -25,8 +27,10 @@ impl Overlay<'_> {
 
     /// Stack of transient messages, bottom-right above the statusline.
     pub fn messages(&self, msgs: &[&Message]) -> Option<AnyElement> {
-        let (confirm, rest): (Vec<&Message>, Vec<&Message>) =
-            msgs.iter().copied().partition(|m| m.kind.starts_with("confirm"));
+        let (confirm, rest): (Vec<&Message>, Vec<&Message>) = msgs
+            .iter()
+            .copied()
+            .partition(|m| m.kind.starts_with("confirm"));
         if rest.is_empty() && confirm.is_empty() {
             return None;
         }
@@ -58,7 +62,11 @@ impl Overlay<'_> {
                     .flex_col()
                     .items_center()
                     .gap(px(6.0))
-                    .children(confirm.into_iter().map(|m| self.message_panel(m).max_w(self.vp.width * 0.7))),
+                    .children(
+                        confirm
+                            .into_iter()
+                            .map(|m| self.message_panel(m).max_w(self.vp.width * 0.7)),
+                    ),
             );
         }
         Some(root.into_any_element())
@@ -72,7 +80,11 @@ impl Overlay<'_> {
         let mut used = 0;
         let mut shown: Vec<&Message> = Vec::new();
         for m in self.frame.ext.history.iter().rev() {
-            let lines = line_text(&m.content).trim_end_matches('\n').lines().count().max(1);
+            let lines = line_text(&m.content)
+                .trim_end_matches('\n')
+                .lines()
+                .count()
+                .max(1);
             if used + lines > max_lines {
                 break;
             }
@@ -81,7 +93,11 @@ impl Overlay<'_> {
         }
         shown.reverse();
         let body = shown.into_iter().map(|m| {
-            let base = if is_error(&m.kind) { self.fg(&["ErrorMsg"]).unwrap_or(fg) } else { fg };
+            let base = if is_error(&m.kind) {
+                self.fg(&["ErrorMsg"]).unwrap_or(fg)
+            } else {
+                fg
+            };
             div().child(self.styled(&m.content, base))
         });
         let empty = self.frame.ext.history.is_empty();
@@ -95,8 +111,15 @@ impl Overlay<'_> {
             .flex()
             .flex_col()
             .children(body)
-            .when(empty, |d| d.child(div().text_color(hsla(muted)).child("no messages")))
-            .child(div().pt(px(4.0)).text_color(hsla(muted)).child("press any key"))
+            .when(empty, |d| {
+                d.child(div().text_color(hsla(muted)).child("no messages"))
+            })
+            .child(
+                div()
+                    .pt(px(4.0))
+                    .text_color(hsla(muted))
+                    .child("press any key"),
+            )
             .into_any_element()
     }
 
@@ -110,7 +133,9 @@ impl Overlay<'_> {
         if parts.is_empty() {
             return None;
         }
-        let fg = self.fg(&["ModeMsg", "MsgArea"]).unwrap_or(self.frame.default_fg);
+        let fg = self
+            .fg(&["ModeMsg", "MsgArea"])
+            .unwrap_or(self.frame.default_fg);
         Some(
             div()
                 .absolute()

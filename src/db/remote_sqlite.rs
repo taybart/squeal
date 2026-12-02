@@ -8,7 +8,9 @@ mod quote;
 
 use super::edit;
 use super::ssh;
-use super::{Cell, ColumnInfo, ColumnMeta, DbResult, Driver, Edit, IndexInfo, QueryResult, TableRef};
+use super::{
+    Cell, ColumnInfo, ColumnMeta, DbResult, Driver, Edit, IndexInfo, QueryResult, TableRef,
+};
 use crate::settings::{Connection, Ssh};
 use std::process::Stdio;
 use std::time::Instant;
@@ -30,7 +32,9 @@ impl RemoteSqliteDriver {
         let ssh = conn.ssh.clone().ok_or("not an ssh connection")?;
         let path = conn.path.clone().ok_or("sqlite connection has no path")?;
         let d = Self { ssh, path };
-        d.run("select 1;").await.map_err(|e| format!("'{}': {e}", conn.name))?;
+        d.run("select 1;")
+            .await
+            .map_err(|e| format!("'{}': {e}", conn.name))?;
         Ok(d)
     }
 
@@ -63,9 +67,15 @@ impl RemoteSqliteDriver {
             .spawn()
             .map_err(|e| format!("couldn't run ssh ({e})"))?;
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(script.as_bytes()).await.map_err(|e| format!("ssh {}: {e}", self.ssh.host))?;
+            stdin
+                .write_all(script.as_bytes())
+                .await
+                .map_err(|e| format!("ssh {}: {e}", self.ssh.host))?;
         }
-        let out = child.wait_with_output().await.map_err(|e| format!("ssh {}: {e}", self.ssh.host))?;
+        let out = child
+            .wait_with_output()
+            .await
+            .map_err(|e| format!("ssh {}: {e}", self.ssh.host))?;
         let stderr = String::from_utf8_lossy(&out.stderr);
         let error = match out.status.code() {
             _ if out.status.success() => None,
@@ -73,7 +83,8 @@ impl RemoteSqliteDriver {
             Some(255) => return Err(ssh::ssh_error(&stderr, &self.ssh.host)),
             _ => Some(sqlite_error(&stderr, &self.ssh.host, &self.path)),
         };
-        let stdout = String::from_utf8(out.stdout).map_err(|_| "sqlite3 output isn't utf-8".to_string())?;
+        let stdout =
+            String::from_utf8(out.stdout).map_err(|_| "sqlite3 output isn't utf-8".to_string())?;
         Ok((stdout, error))
     }
 
@@ -87,22 +98,48 @@ impl RemoteSqliteDriver {
 }
 
 /// A statement's output: rows (header first), or after `CHANGES` its count.
-fn parse_result(out: &str, max_rows: Option<usize>, elapsed: std::time::Duration) -> DbResult<QueryResult> {
-    let (result, changes) = out.rsplit_once(&format!("{CHANGES}\n")).unwrap_or((out, ""));
+fn parse_result(
+    out: &str,
+    max_rows: Option<usize>,
+    elapsed: std::time::Duration,
+) -> DbResult<QueryResult> {
+    let (result, changes) = out
+        .rsplit_once(&format!("{CHANGES}\n"))
+        .unwrap_or((out, ""));
     let mut rows = quote::parse(result)?;
     if rows.is_empty() {
-        let n = match quote::parse(changes)?.get(1).and_then(|r| r.first().cloned()) {
+        let n = match quote::parse(changes)?
+            .get(1)
+            .and_then(|r| r.first().cloned())
+        {
             Some(Cell::Int(n)) => n as u64,
             _ => 0,
         };
-        return Ok(QueryResult { rows_affected: Some(n), elapsed, ..Default::default() });
+        return Ok(QueryResult {
+            rows_affected: Some(n),
+            elapsed,
+            ..Default::default()
+        });
     }
-    let columns = rows.remove(0).iter().map(|c| ColumnMeta { name: text(c), type_name: String::new() }).collect();
+    let columns = rows
+        .remove(0)
+        .iter()
+        .map(|c| ColumnMeta {
+            name: text(c),
+            type_name: String::new(),
+        })
+        .collect();
     let truncated = max_rows.is_some_and(|m| rows.len() > m);
     if let Some(m) = max_rows {
         rows.truncate(m);
     }
-    Ok(QueryResult { columns, rows, rows_affected: None, elapsed, truncated })
+    Ok(QueryResult {
+        columns,
+        rows,
+        rows_affected: None,
+        elapsed,
+        truncated,
+    })
 }
 
 /// Whether these statements, in order, leave a transaction open (by their
@@ -110,7 +147,11 @@ fn parse_result(out: &str, max_rows: Option<usize>, elapsed: std::time::Duration
 fn left_open<'a>(statements: impl Iterator<Item = &'a String>) -> bool {
     let mut open = false;
     for s in statements {
-        let first = s.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+        let first = s
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         if crate::sql::opens_transaction(s) {
             open = true;
         } else if matches!(first.trim_end_matches(';'), "commit" | "end" | "rollback") {
@@ -122,11 +163,18 @@ fn left_open<'a>(statements: impl Iterator<Item = &'a String>) -> bool {
 
 /// "Parse error near line 1: no such column: x\n  select x…" → "no such column: x".
 fn sqlite_error(stderr: &str, host: &str, path: &str) -> String {
-    let first = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("sqlite3 failed");
+    let first = stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("sqlite3 failed");
     if let Some(m) = first.strip_prefix("squeal: ") {
         return format!("{host}: {m}");
     }
-    let msg = first.split_once(" near line ").and_then(|(_, rest)| rest.split_once(": ")).map_or(first, |(_, m)| m);
+    let msg = first
+        .split_once(" near line ")
+        .and_then(|(_, rest)| rest.split_once(": "))
+        .map_or(first, |(_, m)| m);
     if msg.contains("command not found") {
         return format!("{host}: sqlite3 is not installed ({path})");
     }
@@ -153,7 +201,11 @@ fn fill(sql: &str, params: &[Cell]) -> String {
     out.push_str(parts.next().unwrap_or_default());
     while let (Some(n), Some(rest)) = (parts.next(), parts.next()) {
         let i: usize = n.parse().unwrap_or(0);
-        out.push_str(&params.get(i.wrapping_sub(1)).map_or("NULL".into(), quote::literal));
+        out.push_str(
+            &params
+                .get(i.wrapping_sub(1))
+                .map_or("NULL".into(), quote::literal),
+        );
         out.push_str(rest);
     }
     out
@@ -163,7 +215,9 @@ fn fill(sql: &str, params: &[Cell]) -> String {
 impl Driver for RemoteSqliteDriver {
     async fn query(&self, sql: &str, max_rows: Option<usize>) -> DbResult<QueryResult> {
         let start = Instant::now();
-        let out = self.run(&format!("{sql}\n;\n.print {CHANGES}\nselect changes();\n")).await?;
+        let out = self
+            .run(&format!("{sql}\n;\n.print {CHANGES}\nselect changes();\n"))
+            .await?;
         parse_result(&out, max_rows, start.elapsed())
     }
 
@@ -171,11 +225,18 @@ impl Driver for RemoteSqliteDriver {
     /// each statement to split the output, then a `begin` that fails if a
     /// transaction is still open. sqlite3 exiting rolls that back. Times
     /// are for the whole run.
-    async fn script(&self, statements: &[String], max_rows: Option<usize>, each: &super::Each<'_>) -> DbResult<bool> {
+    async fn script(
+        &self,
+        statements: &[String],
+        max_rows: Option<usize>,
+        each: &super::Each<'_>,
+    ) -> DbResult<bool> {
         let start = Instant::now();
         let mut text = String::new();
         for sql in statements {
-            text.push_str(&format!("{sql}\n;\n.print {CHANGES}\nselect changes();\n.print {DONE}\n"));
+            text.push_str(&format!(
+                "{sql}\n;\n.print {CHANGES}\nselect changes();\n.print {DONE}\n"
+            ));
         }
         text.push_str(&format!(".print {PROBE}\nbegin;\nrollback;\n"));
         let (out, error) = self.run_raw(&text).await?;
@@ -209,11 +270,19 @@ impl Driver for RemoteSqliteDriver {
         let rows = self
             .rows("select name from sqlite_master where type in ('table', 'view') and name not like 'sqlite_%' order by name;")
             .await?;
-        Ok(rows.iter().map(|r| TableRef { schema: None, name: text(&r[0]) }).collect())
+        Ok(rows
+            .iter()
+            .map(|r| TableRef {
+                schema: None,
+                name: text(&r[0]),
+            })
+            .collect())
     }
 
     async fn schema(&self) -> DbResult<super::Schema> {
-        Ok(super::group_schema(self.query(super::SQLITE_SCHEMA, None).await?))
+        Ok(super::group_schema(
+            self.query(super::SQLITE_SCHEMA, None).await?,
+        ))
     }
 
     async fn columns(&self, t: &TableRef) -> DbResult<Vec<ColumnInfo>> {
@@ -252,7 +321,11 @@ impl Driver for RemoteSqliteDriver {
         let mut out: Vec<IndexInfo> = Vec::new();
         for r in &rows {
             let iname = text(&r[0]);
-            let col = if r[3] == Cell::Null { "<expr>".to_string() } else { text(&r[3]) };
+            let col = if r[3] == Cell::Null {
+                "<expr>".to_string()
+            } else {
+                text(&r[3])
+            };
             match out.last_mut() {
                 Some(i) if i.name == iname => i.columns.push(col),
                 _ => out.push(IndexInfo {
@@ -270,13 +343,16 @@ impl Driver for RemoteSqliteDriver {
             let mut pk: Vec<&ColumnInfo> = cols.iter().filter(|c| c.pk.is_some()).collect();
             pk.sort_by_key(|c| c.pk);
             if !pk.is_empty() {
-                out.insert(0, IndexInfo {
-                    name: "primary key".into(),
-                    columns: pk.iter().map(|c| c.name.clone()).collect(),
-                    unique: true,
-                    primary: true,
-                    definition: None,
-                });
+                out.insert(
+                    0,
+                    IndexInfo {
+                        name: "primary key".into(),
+                        columns: pk.iter().map(|c| c.name.clone()).collect(),
+                        unique: true,
+                        primary: true,
+                        definition: None,
+                    },
+                );
             }
         }
         Ok(out)
@@ -304,10 +380,15 @@ impl Driver for RemoteSqliteDriver {
             Err(msg) => {
                 let check = msg.split("squeal-edit:").nth(1).and_then(|r| {
                     let mut p = r.trim_end_matches('\'').split(':');
-                    Some((p.next()?.parse::<usize>().ok()?, p.next()?.parse::<u64>().ok()?))
+                    Some((
+                        p.next()?.parse::<usize>().ok()?,
+                        p.next()?.parse::<u64>().ok()?,
+                    ))
                 });
                 Err(match check {
-                    Some((i, n)) if i < edits.len() => edit::not_one_row(i, edits.len(), &edits[i], n),
+                    Some((i, n)) if i < edits.len() => {
+                        edit::not_one_row(i, edits.len(), &edits[i], n)
+                    }
                     _ => format!("{msg}; nothing was saved"),
                 })
             }
@@ -321,14 +402,34 @@ mod tests {
 
     #[test]
     fn markers_become_literals() {
-        let sql = format!("update \"t\" set \"s\" = {} where \"id\" = {}", marker(1), marker(2));
-        assert_eq!(fill(&sql, &[Cell::Text("a'b".into()), Cell::Int(3)]), "update \"t\" set \"s\" = 'a''b' where \"id\" = 3");
+        let sql = format!(
+            "update \"t\" set \"s\" = {} where \"id\" = {}",
+            marker(1),
+            marker(2)
+        );
+        assert_eq!(
+            fill(&sql, &[Cell::Text("a'b".into()), Cell::Int(3)]),
+            "update \"t\" set \"s\" = 'a''b' where \"id\" = 3"
+        );
     }
 
     #[test]
     fn errors_read_like_sqlite() {
-        assert_eq!(sqlite_error("Parse error near line 1: no such column: x\n  select x\n", "box", "/a.db"), "no such column: x");
-        assert_eq!(sqlite_error("squeal: no such file '/a.db'\n", "box", "/a.db"), "box: no such file '/a.db'");
-        assert_eq!(sqlite_error("bash: sqlite3: command not found\n", "box", "/a.db"), "box: sqlite3 is not installed (/a.db)");
+        assert_eq!(
+            sqlite_error(
+                "Parse error near line 1: no such column: x\n  select x\n",
+                "box",
+                "/a.db"
+            ),
+            "no such column: x"
+        );
+        assert_eq!(
+            sqlite_error("squeal: no such file '/a.db'\n", "box", "/a.db"),
+            "box: no such file '/a.db'"
+        );
+        assert_eq!(
+            sqlite_error("bash: sqlite3: command not found\n", "box", "/a.db"),
+            "box: sqlite3 is not installed (/a.db)"
+        );
     }
 }

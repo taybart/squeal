@@ -9,8 +9,19 @@ use crate::settings::uri;
 
 impl Workspace {
     pub fn open_launcher(&mut self, app: &App) {
-        let entries = app.settings.connections.iter().map(ConnEntry::from).collect();
-        self.launcher = Some(Launcher::new(entries, app.active.clone(), app.settings.default_connection.as_deref()));
+        let entries = app
+            .settings
+            .connections
+            .iter()
+            .map(ConnEntry::from)
+            .collect();
+        // `default_connection` may name one by its own name alone (`local` for `acme:local`).
+        let default = app
+            .settings
+            .default_connection
+            .as_deref()
+            .map(|d| app.settings.connection(d).map_or(d, |c| c.name.as_str()));
+        self.launcher = Some(Launcher::new(entries, app.active.clone(), default));
         self.place_launcher();
     }
 
@@ -24,7 +35,9 @@ impl Workspace {
     /// Centred, a third of the way down the window.
     pub(super) fn place_launcher(&mut self) {
         let (cols, rows) = (self.layout.cols, self.layout.rows);
-        let Some(l) = self.launcher.as_mut() else { return };
+        let Some(l) = self.launcher.as_mut() else {
+            return;
+        };
         let w = cols.saturating_sub(4).clamp(30, crate::launcher::MAX_WIDTH);
         // Room for every row (and the chrome), up to most of the window.
         let want = l.items().len() + 5;
@@ -36,9 +49,17 @@ impl Workspace {
 
     /// Settings reloaded or the connection changed while it's open.
     pub(super) fn sync_launcher(&mut self, app: &App, settings_changed: bool) {
-        let Some(l) = self.launcher.as_mut() else { return };
+        let Some(l) = self.launcher.as_mut() else {
+            return;
+        };
         if settings_changed {
-            l.set_entries(app.settings.connections.iter().map(ConnEntry::from).collect());
+            l.set_entries(
+                app.settings
+                    .connections
+                    .iter()
+                    .map(ConnEntry::from)
+                    .collect(),
+            );
         }
         l.set_active(app.active.clone());
         self.place_launcher();
@@ -55,13 +76,17 @@ impl Workspace {
     }
 
     pub fn launcher_key(&mut self, key: &str, app: &mut App) -> Action {
-        let Some(l) = self.launcher.as_mut() else { return Action::None };
+        let Some(l) = self.launcher.as_mut() else {
+            return Action::None;
+        };
         let out = l.key(key);
         self.apply_launcher(out, app)
     }
 
     pub fn launcher_click(&mut self, col: usize, row: usize, app: &mut App) -> Action {
-        let Some(l) = self.launcher.as_mut() else { return Action::None };
+        let Some(l) = self.launcher.as_mut() else {
+            return Action::None;
+        };
         let out = l.click(col, row);
         self.apply_launcher(out, app)
     }
@@ -119,8 +144,15 @@ impl Workspace {
 
 /// The clipboard's text, if it's a database URI for none of your connections.
 pub(super) fn clipboard_uri(text: Option<String>, app: &App) -> Option<String> {
-    text.map(|t| t.trim().to_string()).filter(|t| uri::is_uri(t)).filter(|t| {
-        let have = |c: &crate::settings::Connection| app.settings.connections.iter().any(|h| uri::same_target(h, c));
-        !uri::from_uri(t).is_some_and(|c| have(&c))
-    })
+    text.map(|t| t.trim().to_string())
+        .filter(|t| uri::is_uri(t))
+        .filter(|t| {
+            let have = |c: &crate::settings::Connection| {
+                app.settings
+                    .connections
+                    .iter()
+                    .any(|h| uri::same_target(h, c))
+            };
+            !uri::from_uri(t).is_some_and(|c| have(&c))
+        })
 }
