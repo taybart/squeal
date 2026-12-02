@@ -25,7 +25,7 @@ fn font_shapes() {
 fn parses_users_shape_and_extras() {
     let home = std::env::var("HOME").unwrap_or_default();
     let payload = map(vec![
-        ("path", "/x/settings.lua".into()),
+        ("path", "/x/config.lua".into()),
         (
             "settings",
             map(vec![
@@ -100,7 +100,7 @@ fn empty_lua_tables_arrive_as_arrays() {
 fn connections_lua_merges_and_settings_wins() {
     let conn = |path: &str| map(vec![("type", "sqlite".into()), ("path", path.into())]);
     let payload = |settings: Option<Value>, conns: Value| {
-        let mut kv = vec![("path", Value::from("/x/settings.lua")), ("connections", conns)];
+        let mut kv = vec![("path", Value::from("/x/config.lua")), ("connections", conns)];
         match settings {
             Some(s) => kv.push(("settings", s)),
             None => kv.push(("missing", true.into())),
@@ -114,8 +114,8 @@ fn connections_lua_merges_and_settings_wins() {
         s.connections.iter().map(|c| (c.name.as_str(), c.source, c.path.as_deref())).collect();
     assert_eq!(got, [("both", Source::Settings, Some("/settings.db")), ("mine", Source::Squeal, Some("/a.db"))]);
     assert_eq!(s.warnings.len(), 2, "{:?}", s.warnings); // the clash and the bad entry
-    assert!(s.warnings.iter().any(|w| w.contains("using settings.lua")));
-    // connections.lua alone (no settings.lua) still loads.
+    assert!(s.warnings.iter().any(|w| w.contains("using config.lua")));
+    // connections.lua alone (no config.lua) still loads.
     let Loaded::Ok(s) = parse(&payload(None, squeal)) else { panic!() };
     assert_eq!(s.connections.len(), 2);
     assert!(matches!(parse(&[map(vec![("path", "/x".into()), ("missing", true.into())])]), Loaded::Missing(_)));
@@ -133,7 +133,7 @@ fn connections_nest_in_folders() {
         // A secret marker is a value, not a folder.
         ("pw", map(vec![("password", map(vec![("__op", "op://v/i/f".into())]))])),
     ]);
-    let payload = vec![map(vec![("path", "/x/settings.lua".into()), ("settings", map(vec![("connections", tree)]))])];
+    let payload = vec![map(vec![("path", "/x/config.lua".into()), ("settings", map(vec![("connections", tree)]))])];
     let Loaded::Ok(s) = parse(&payload) else { panic!() };
     let got: Vec<(&str, String)> = s.connections.iter().map(|c| (c.name.as_str(), c.folder.join("/"))).collect();
     assert_eq!(got, [("api dev", "work".into()), ("api prod", "work/prod".into()), ("loose", String::new())]);
@@ -144,7 +144,7 @@ fn connections_nest_in_folders() {
 
 #[test]
 fn colorscheme_setting() {
-    let payload = |root: Value| vec![map(vec![("path", "/x/settings.lua".into()), ("settings", root)])];
+    let payload = |root: Value| vec![map(vec![("path", "/x/config.lua".into()), ("settings", root)])];
     let Loaded::Ok(s) = parse(&payload(map(vec![("colorscheme", "gruvbox".into())]))) else { panic!() };
     assert_eq!(s.look.resolve(true).colorscheme, Some("gruvbox"));
     let Loaded::Ok(s) = parse(&payload(map(vec![("colorscheme", "".into())]))) else { panic!() };
@@ -162,11 +162,59 @@ fn key_remaps() {
     assert_eq!(norm_key("<C-w>"), "<C-w>");
     assert_eq!(norm_key("x"), "x");
     assert_eq!(norm_key("<C-f>h"), "<C-f>h", "sequences stay as written");
-    let payload = |root: Value| vec![map(vec![("path", "/x/settings.lua".into()), ("settings", root)])];
+    let payload = |root: Value| vec![map(vec![("path", "/x/config.lua".into()), ("settings", root)])];
     let keys = map(vec![("<c-f>", "<C-w>".into()), ("Q", 3.into())]);
     let Loaded::Ok(s) = parse(&payload(map(vec![("keys", keys)]))) else { panic!() };
     assert_eq!(s.keys, vec![("<C-f>".to_string(), "<C-w>".to_string())]);
     assert!(s.warnings.iter().any(|w| w.starts_with("keys:")), "{:?}", s.warnings);
     assert_eq!(s.pane_key("<C-f>"), "<C-w>");
     assert_eq!(s.pane_key("j"), "j");
+}
+
+#[test]
+fn proxy_setting() {
+    let p = |s: &str| Proxy::parse(s);
+    assert_eq!(p("socks5://localhost:1055"), Ok(Proxy { host: "localhost".into(), port: 1055, ..Default::default() }));
+    assert_eq!(p("socks5h://localhost:1055/").unwrap().port, 1055);
+    assert_eq!(p("127.0.0.1:1055").unwrap().host, "127.0.0.1");
+    assert_eq!(p("socks5://[::1]:1055").unwrap().host, "::1");
+    let a = p("socks5://me:p@ss@h:1").unwrap();
+    assert_eq!((a.user.as_deref(), a.password.as_deref(), a.host.as_str()), (Some("me"), Some("p@ss"), "h"));
+    assert_eq!(p(&a.url()), Ok(a));
+    assert!(p("http://h:1").unwrap_err().contains("socks5:// only"));
+    assert!(p("socks5://h").is_err() && p("socks5://:1").is_err());
+
+    let pg = |extra: Vec<(&str, Value)>| {
+        let mut kv = vec![("type", "postgres".into()), ("url", "postgres://u@db.rds.amazonaws.com/app".into())];
+        kv.extend(extra);
+        parse_connection_for_test("work", &map(kv))
+    };
+    let c = pg(vec![("proxy", "socks5://localhost:1055".into())]).unwrap();
+    assert_eq!(c.proxy.as_ref().unwrap().port, 1055);
+    assert_eq!(c.summary(), "postgres · postgres://u@db.rds.amazonaws.com/app via proxy localhost:1055");
+    assert!(pg(vec![("proxy", "".into())]).unwrap().proxy.is_none());
+    assert_eq!(pg(vec![("proxy", "nope".into())]).unwrap_err(), "'work': proxy: expected socks5://host:port, got 'nope'");
+    let both = pg(vec![("proxy", "localhost:1055".into()), ("ssh", "box".into())]);
+    assert_eq!(both.unwrap_err(), "'work': proxy is for postgres without ssh");
+}
+
+#[test]
+fn config_file_name() {
+    let dir = std::env::temp_dir().join(format!("squeal-cfg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (config, legacy) = (dir.join("config.lua"), dir.join("settings.lua"));
+    assert_eq!(resolve(None, &dir), config, "neither exists: config.lua (for the starter)");
+    std::fs::write(&legacy, "return {}").unwrap();
+    assert_eq!(resolve(None, &dir), legacy, "only the old name: still loaded");
+    std::fs::write(&config, "return {}").unwrap();
+    assert_eq!(resolve(None, &dir), config, "both: config.lua wins");
+    assert_eq!(resolve(Some("/x/mine.lua"), &dir), std::path::PathBuf::from("/x/mine.lua"));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let w = legacy_warning("/h/.config/squeal/settings.lua").unwrap();
+    assert_eq!(w, "settings.lua is now config.lua: rename /h/.config/squeal/settings.lua");
+    assert_eq!(legacy_warning("/h/.config/squeal/config.lua"), None);
+    let payload = vec![map(vec![("path", "/x/settings.lua".into()), ("settings", map(vec![]))])];
+    let Loaded::Ok(s) = parse(&payload) else { panic!() };
+    assert!(s.warnings.iter().any(|w| w.starts_with("settings.lua is now config.lua")), "{:?}", s.warnings);
 }

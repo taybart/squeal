@@ -35,7 +35,10 @@ esac
 
     let (dtx, drx) = mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
-        let _ = dtx.send(r);
+        // Completion's schema (sent alongside the tables) isn't what these wait for.
+        if !matches!(r, crate::db::worker::JobResult::Schema { .. }) {
+            let _ = dtx.send(r);
+        }
     });
     let mut app = app::App::new(nv.nvim.clone(), worker);
     nv.bootstrap();

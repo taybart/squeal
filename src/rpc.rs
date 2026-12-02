@@ -116,14 +116,22 @@ impl Nvim {
 /// Spawn `nvim --embed` with the user's normal config. Extra CLI args (files
 /// to open, `-u`, etc.) are passed straight through.
 pub fn spawn(extra_args: &[String]) -> std::io::Result<(Nvim, Child, ChildStdout)> {
+    use std::os::unix::process::CommandExt;
     let bin = std::env::var("SQUEAL_NVIM").unwrap_or_else(|_| "nvim".into());
-    let mut child = Command::new(bin)
-        .arg("--embed")
-        .args(extra_args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()?;
+    let mut cmd = Command::new(bin);
+    cmd.arg("--embed").args(extra_args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    // Its own session, so no controlling terminal: launched from a tmux
+    // pane, it would otherwise show up in `ps -t <pane tty>`, and
+    // vim-tmux-navigator style bindings would send pane-switch keys into a
+    // pane nothing reads. It still exits when squeal closes its stdin.
+    // SAFETY: setsid is async-signal-safe, and nothing else runs here.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
 
     let stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
@@ -200,5 +208,18 @@ pub fn read_loop(stdout: ChildStdout, nvim: Nvim, mut on_msg: impl FnMut(Incomin
             }
             _ => {} // responses: we never send requests
         }
+    }
+}
+
+#[cfg(test)]
+mod tty_tests {
+    /// tmux's "is this pane vim?" check (`ps -t <pane tty>`) must not see
+    /// the embedded nvim: no controlling terminal.
+    #[test]
+    fn embedded_nvim_has_no_terminal() {
+        let Ok((_nvim, mut child, _out)) = super::spawn(&["--clean".into()]) else { return };
+        let out = std::process::Command::new("ps").args(["-o", "tty=", "-p", &child.id().to_string()]).output().unwrap();
+        let _ = child.kill();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "??");
     }
 }

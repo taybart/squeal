@@ -1,4 +1,4 @@
-//! settings.lua's `colorscheme`/`background` applied to squeal's nvim, and
+//! config.lua's `colorscheme`/`background` applied to squeal's nvim, and
 //! again whenever macOS switches between light and dark (the view reports it).
 
 use super::App;
@@ -13,7 +13,7 @@ impl App {
         }
     }
 
-    /// Set `background` (when settings.lua asks) and then the colorscheme for
+    /// Set `background` (when config.lua asks) and then the colorscheme for
     /// it, each only when it differs. Setting `background` reloads the
     /// current scheme, which is how gruvbox and friends switch variant. An
     /// unknown scheme warns; removing the settings leaves things as they are.
@@ -29,7 +29,7 @@ impl App {
              if name == vim.NIL or vim.g.colors_name == name then return end
              local ok, err = pcall(vim.cmd.colorscheme, name)
              if not ok then
-               vim.notify('settings.lua: colorscheme ' .. name .. ': ' .. tostring(err):gsub('^.-E185: ', ''), vim.log.levels.WARN)
+               vim.notify('config.lua: colorscheme ' .. name .. ': ' .. tostring(err):gsub('^.-E185: ', ''), vim.log.levels.WARN)
              end",
             vec![opt(a.background), opt(a.colorscheme)],
         );

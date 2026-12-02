@@ -3,7 +3,7 @@
 -- `setup` (see src/plugin.rs). Edit them in the repo's nvim/ dir, not the
 -- cache: the cache is rewritten on every launch.
 --
--- `_G.squeal` is this module, so settings.lua can say `squeal.op(...)`.
+-- `_G.squeal` is this module, so config.lua can say `squeal.op(...)`.
 
 local M = _G.squeal or {}
 _G.squeal = M
@@ -201,11 +201,12 @@ function M.setup(subs)
   require('squeal.scratch').watch()
   require('squeal.tabs').watch()
   require('squeal.cmdline').setup()
+  require('squeal.complete').setup()
   require('squeal.colors').setup()
   require('squeal.compat').apply()
 end
 
--- `keys` from settings.lua: normal-mode maps in squeal's nvim only. They
+-- `keys` from config.lua: normal-mode maps in squeal's nvim only. They
 -- remap (so `<C-f>h` → `<C-w>h` reaches squeal's pane motions) and win
 -- over your config's maps of the same key while squeal runs.
 local applied_keys = {}

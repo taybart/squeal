@@ -7,8 +7,8 @@
 //!   SQUEAL_OPTION_AS_META=1           Option sends <M-x>
 //!   SQUEAL_HUD=1                      latency overlay in the corner
 //!   SQUEAL_CMDLINE=bottom             dock the cmdline on the last row (default: centered palette)
-//!   SQUEAL_DIR=~/.config/squeal          scripts dir + settings.lua location
-//!   SQUEAL_SETTINGS=/path/settings.lua   settings file override
+//!   SQUEAL_DIR=~/.config/squeal          scripts dir + config.lua location
+//!   SQUEAL_CONFIG=/path/config.lua     config file override (SQUEAL_SETTINGS still works)
 //!   SQUEAL_STATE_DIR=~/.local/state/squeal  scratch pads (default $XDG_STATE_HOME/squeal)
 //!   SQUEAL_EXT=0                      let nvim draw cmdline/pum/messages in the grid
 //!   SQUEAL_NVIM=/path/to/nvim         nvim binary

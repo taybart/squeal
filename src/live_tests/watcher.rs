@@ -1,4 +1,4 @@
-//! settings.lua / connections.lua edited outside squeal reload; squeal's own
+//! config.lua / connections.lua edited outside squeal reload; squeal's own
 //! loads don't reload a second time.
 
 use super::Live;
@@ -14,7 +14,7 @@ fn edits_from_elsewhere_reload_settings() {
     let dir = std::env::temp_dir().join(format!("squeal-watch-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("settings.lua");
+    let path = dir.join("config.lua");
     let conns = settings::connections_path_for(&path);
     std::fs::write(&path, "return { connections = { a = { type = 'sqlite', path = '/tmp/a.db' } } }\n").unwrap();
 
@@ -29,7 +29,7 @@ fn edits_from_elsewhere_reload_settings() {
     // Nothing changed: no reload.
     assert!(nv.settings.recv_timeout(Duration::from_millis(600)).is_err());
 
-    // Another editor writes settings.lua in place.
+    // Another editor writes config.lua in place.
     std::fs::write(&path, "return { connections = { a = { type = 'sqlite', path = '/tmp/a.db' }, b = { type = 'sqlite', path = '/tmp/b.db' } } }\n")
         .unwrap();
     assert_eq!(count(recv()), 2);

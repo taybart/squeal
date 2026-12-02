@@ -1,7 +1,7 @@
 //! Pane geometry on the window's cell grid: explorer on the left, nvim on
 //! the right with the results grid under it. The two borders can be dragged;
 //! a hand-set size is remembered across launches in `layout.json` next to
-//! settings.lua (double-click a border to go back to following the window).
+//! config.lua (double-click a border to go back to following the window).
 
 use std::path::{Path, PathBuf};
 

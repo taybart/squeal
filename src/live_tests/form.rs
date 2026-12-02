@@ -20,13 +20,16 @@ fn form_tests_saves_edits_and_deletes() {
     let db_file = crate::db::driver_tests::sqlite_fixture("form-live").path.unwrap();
     let dir = std::env::temp_dir().join(format!("squeal-form-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let settings_path = dir.join("settings.lua");
+    let settings_path = dir.join("config.lua");
     std::fs::write(&settings_path, "return { connections = { ['pg dev'] = { type = 'postgres', url = 'postgres://x@h/d' } } }\n").unwrap();
     let conns_path = settings::connections_path_for(&settings_path);
 
     let (dtx, drx) = mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
-        let _ = dtx.send(r);
+        // Completion's schema (sent alongside the tables) isn't what these wait for.
+        if !matches!(r, crate::db::worker::JobResult::Schema { .. }) {
+            let _ = dtx.send(r);
+        }
     });
     let db = || drx.recv_timeout(Duration::from_secs(10)).expect("db result");
     let settings_loaded = || match nv.settings.recv_timeout(Duration::from_secs(5)).expect("settings") {
@@ -79,9 +82,9 @@ fn form_tests_saves_edits_and_deletes() {
     assert!(ws.launcher.is_some());
     ws.launcher_key("<D-n>", &mut app);
     assert!(ws.launcher.is_none() && ws.form.is_some());
-    // The name clashes with settings.lua's.
+    // The name clashes with config.lua's.
     fill(&mut ws, &mut app, Row::Name, "pg dev");
-    assert!(ws.form.as_ref().unwrap().problems()[0].text.contains("settings.lua already has"));
+    assert!(ws.form.as_ref().unwrap().problems()[0].text.contains("config.lua already has"));
     fill(&mut ws, &mut app, Row::Name, "lite2");
     ws.form.as_mut().unwrap().row = Row::Type;
     ws.form_key("l", &mut app); // sqlite
@@ -150,7 +153,10 @@ fn clicking_from_field_to_field() {
     };
     let (dtx, drx) = mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
-        let _ = dtx.send(r);
+        // Completion's schema (sent alongside the tables) isn't what these wait for.
+        if !matches!(r, crate::db::worker::JobResult::Schema { .. }) {
+            let _ = dtx.send(r);
+        }
     });
     let mut app = app::App::new(nv.nvim.clone(), worker);
     nv.bootstrap();

@@ -151,6 +151,10 @@ impl Driver for SqliteDriver {
         Ok(rows.into_iter().map(|(name,)| TableRef { schema: None, name }).collect())
     }
 
+    async fn schema(&self) -> DbResult<super::Schema> {
+        Ok(super::group_schema(self.query(super::SQLITE_SCHEMA, None).await?))
+    }
+
     async fn columns(&self, t: &TableRef) -> DbResult<Vec<ColumnInfo>> {
         let rows: Vec<(String, String, bool, Option<String>, i64)> = sqlx::query_as(
             "select name, type, \"notnull\", dflt_value, pk from pragma_table_info(?) order by cid",

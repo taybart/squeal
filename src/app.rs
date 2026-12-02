@@ -89,7 +89,7 @@ pub struct App {
     settings_loaded: bool,
     /// macOS is in dark mode (the view keeps this current); for `background = 'system'`.
     pub system_dark: bool,
-    /// settings.lua (connections.lua sits next to it). Tests point it at a temp dir.
+    /// config.lua (connections.lua sits next to it). Tests point it at a temp dir.
     pub settings_path: std::path::PathBuf,
     /// Where the query log goes; set by `start`, so tests don't write one.
     log_path: Option<std::path::PathBuf>,
@@ -98,6 +98,9 @@ pub struct App {
     /// Each connection's tables from its last listing, so switching back
     /// (entering its pad) shows them at once while they refresh.
     table_cache: HashMap<String, Vec<TableRef>>,
+    /// A create/alter/drop ran on the active connection: list its tables
+    /// and columns again when the run is over.
+    schema_stale: bool,
     /// Queries sent and not back yet, and when the first of them went.
     in_flight: std::cell::Cell<(usize, Option<std::time::Instant>)>,
 }
@@ -124,6 +127,7 @@ impl App {
     pub fn new(nvim: Nvim, worker: Worker) -> Self {
         Self {
             tables: Vec::new(),
+            schema_stale: false,
             tables_seq: 0,
             settings_seq: 0,
             results: None,
@@ -167,7 +171,7 @@ impl App {
             in_flight: std::cell::Cell::new((0, None)),
             // Tests never touch your real config dir, even if one forgets to set this.
             settings_path: if cfg!(test) {
-                std::env::temp_dir().join(format!("squeal-test-{}", std::process::id())).join("settings.lua")
+                std::env::temp_dir().join(format!("squeal-test-{}", std::process::id())).join("config.lua")
             } else {
                 settings::path()
             },
@@ -205,7 +209,7 @@ impl App {
             Loaded::Ok(mut s) => {
                 self.merge_temps(&mut s);
                 for w in &s.warnings {
-                    self.nvim.echo(&format!("settings.lua: {w}"), "WarningMsg");
+                    self.nvim.echo(&format!("config.lua: {w}"), "WarningMsg");
                 }
                 let names: Vec<String> = s.connections.iter().map(|c| c.name.clone()).collect();
                 set_completion(&self.nvim, "connections", &names);
@@ -237,7 +241,7 @@ impl App {
             }
             Loaded::Missing(path) => {
                 if self.settings_loaded {
-                    self.nvim.echo(&format!("settings.lua not found: {path}"), "WarningMsg");
+                    self.nvim.echo(&format!("config.lua not found: {path}"), "WarningMsg");
                 } else {
                     self.launcher_request = true;
                 }
@@ -247,7 +251,7 @@ impl App {
                 self.settings_loaded = true;
                 self.settings_seq += 1;
             }
-            Loaded::Error(e) => self.nvim.echo(&format!("settings.lua: {e}"), "ErrorMsg"),
+            Loaded::Error(e) => self.nvim.echo(&format!("config.lua: {e}"), "ErrorMsg"),
         }
     }
 
@@ -265,14 +269,25 @@ impl App {
                 self.set_tables(Vec::new());
             }
         }
-        if let Some(conn) = self.settings.connection(name) {
+        self.list_tables();
+    }
+
+    /// Ask for the active connection's tables (the explorer) and columns
+    /// (completion in the editor).
+    fn list_tables(&self) {
+        if let Some(conn) = self.active.as_deref().and_then(|n| self.settings.connection(n)) {
             self.worker.submit(Job::Tables { conn: conn.clone() });
+            self.worker.submit(Job::Schema { conn: conn.clone() });
         }
     }
 
     fn set_tables(&mut self, tables: Vec<TableRef>) {
         let labels: Vec<String> = tables.iter().map(TableRef::label).collect();
         set_completion(&self.nvim, "tables", &labels);
+        // Editor completion falls back to the active connection's schema in
+        // buffers without a `-- squeal:` header.
+        let active = self.active.as_deref().map_or(Value::Nil, Value::from);
+        self.nvim.exec_lua("require('squeal.complete').set_active(...)", vec![active]);
         self.tables = tables;
         self.tables_seq += 1;
         self.refresh_descriptions();

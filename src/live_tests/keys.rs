@@ -16,7 +16,10 @@ fn ctrl_w_past_the_edge_focuses_panes() {
     };
     let (dtx, _drx) = std::sync::mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
-        let _ = dtx.send(r);
+        // Completion's schema (sent alongside the tables) isn't what these wait for.
+        if !matches!(r, crate::db::worker::JobResult::Schema { .. }) {
+            let _ = dtx.send(r);
+        }
     });
     let mut app = app::App::new(nv.nvim.clone(), worker);
     // A mapping of the user's own (a Lua function) must survive setup.
@@ -178,13 +181,16 @@ fn keys_setting_remaps_in_nvim_and_panes() {
     };
     let (dtx, _drx) = std::sync::mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
-        let _ = dtx.send(r);
+        // Completion's schema (sent alongside the tables) isn't what these wait for.
+        if !matches!(r, crate::db::worker::JobResult::Schema { .. }) {
+            let _ = dtx.send(r);
+        }
     });
     let mut app = app::App::new(nv.nvim.clone(), worker);
     nv.bootstrap();
     let keys = vec![("<C-f>".to_string(), "<C-w>".to_string())];
     app.on_settings(Loaded::Ok(Settings { keys, ..Default::default() }));
-    // What settings.lua's loader does with the same table.
+    // What config.lua's loader does with the same table.
     nv.nvim.exec_lua("_G.squeal.apply_keys({ ['<C-f>'] = '<C-w>' })", vec![]);
     nv.sync();
     let mut ws = Workspace::new();

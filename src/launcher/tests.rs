@@ -150,7 +150,7 @@ fn delete() {
     assert_eq!((l.confirm_delete.as_deref(), l.query.as_str()), (None, ""));
     l.key("<C-x>");
     assert_eq!(l.key("y"), LauncherOutcome::Delete("saved".into()));
-    // settings.lua: a notice. Unsaved: no need to ask.
+    // config.lua: a notice. Unsaved: no need to ask.
     at(&mut l, "in settings");
     assert!(matches!(l.key("<C-x>"), LauncherOutcome::Notify(_)));
     at(&mut l, "unsaved");

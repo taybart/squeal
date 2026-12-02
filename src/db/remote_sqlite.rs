@@ -212,6 +212,10 @@ impl Driver for RemoteSqliteDriver {
         Ok(rows.iter().map(|r| TableRef { schema: None, name: text(&r[0]) }).collect())
     }
 
+    async fn schema(&self) -> DbResult<super::Schema> {
+        Ok(super::group_schema(self.query(super::SQLITE_SCHEMA, None).await?))
+    }
+
     async fn columns(&self, t: &TableRef) -> DbResult<Vec<ColumnInfo>> {
         let name = quote::literal(&Cell::Text(t.name.clone()));
         let rows = self

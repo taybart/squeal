@@ -9,12 +9,12 @@ SQUEAL_HUD=1 cargo run --release -- file.sql # latency overlay
 
 | env | effect |
 | --- | --- |
-| `SQUEAL_FONT="JetBrainsMono NFM:h16"` | font; overrides settings.lua `font` and `guifont`. Comma list allowed, first installed wins, a Nerd Font is auto-added as fallback |
+| `SQUEAL_FONT="JetBrainsMono NFM:h16"` | font; overrides config.lua `font` and `guifont`. Comma list allowed, first installed wins, a Nerd Font is auto-added as fallback |
 | `SQUEAL_OPTION_AS_META=1` | Option sends `<M-x>` instead of macOS special characters |
 | `SQUEAL_HUD=1` | p50/p95 latency overlay, top right |
 | `SQUEAL_CMDLINE=bottom` | dock the cmdline on the last row instead of the centered palette (lines up with blink.cmp's cmdline menu) |
-| `SQUEAL_DIR=~/.config/squeal` | scripts (`$SQUEAL_DIR/scripts`) and `settings.lua` |
-| `SQUEAL_SETTINGS=path/settings.lua` | settings file override |
+| `SQUEAL_DIR=~/.config/squeal` | scripts (`$SQUEAL_DIR/scripts`) and `config.lua` |
+| `SQUEAL_CONFIG=path/config.lua` | config file override (`SQUEAL_SETTINGS` still works) |
 | `SQUEAL_EXT=0` | turn off native cmdline/popupmenu/messages (nvim draws them in the grid) |
 | `SQUEAL_MULTIGRID=0` | attach with one grid for the whole screen instead of one per window (fallback while multigrid is new) |
 | `SQUEAL_NVIM=/path/to/nvim` | nvim binary |
@@ -39,8 +39,8 @@ SQUEAL_HUD=1 cargo run --release -- file.sql # latency overlay
 | `:Squeal connect <uri>` | connect to `postgres://…`, `sqlite:///path` or a bare `*.db` path as an unsaved connection (`host/db` or the file name) |
 | `:Squeal connection save [name]` | save an unsaved connection: the form, pre-filled (default: the active one) |
 | `:Squeal scratch [name]`, `⌘E` | open a connection's scratch pad (the active one's by default) |
-| `:Squeal settings` | edit settings.lua (created from a template if missing) |
-| `:Squeal reload` | reload settings.lua |
+| `:Squeal settings` | edit config.lua (created from a template if missing) |
+| `:Squeal reload` | reload config.lua |
 
 ## Tabs
 
@@ -86,7 +86,7 @@ Explorer on the left (the active connection's tables), nvim on the right, result
 | `K` | results | row inspector: the cursor's row as field/value pairs in a full-height column on the right of the window, following the grid's cursor (`h`/`l` pick the field; a click on one goes there, the wheel scrolls it). Long values wrap and JSON is pretty-printed; pending edits show in diff colors. It stays open for the next result and hides with the grid; `K` again closes it |
 | `>` / `<` / `=`, counts | results | widen / narrow the column / back to its data width; or drag a header edge |
 | `<CR>` | launcher | connect and open its scratch pad (`+ new connection` opens the form) |
-| `<C-e>` / `⌘N` / `<C-x>` | launcher | edit (the form for connections.lua entries, settings.lua in nvim for yours, save for unsaved ones) / new connection (in the selected one's folder) / delete a connections.lua entry (`y` confirms), forget an unsaved one |
+| `<C-e>` / `⌘N` / `<C-x>` | launcher | edit (the form for connections.lua entries, config.lua in nvim for yours, save for unsaved ones) / new connection (in the selected one's folder) / delete a connections.lua entry (`y` confirms), forget an unsaved one |
 | `h` on a collapsed table, `-` | explorer | open the launcher |
 | `<CR>` `o` / `K` | explorer | select from the table / describe it in the grid (on a column row too) |
 | `l` `h` / `<Tab>` `za` `zo` `zc` `zM` | explorer | expand a table into its columns (type, `PK`) and indexes / collapse |
@@ -112,23 +112,25 @@ A result is editable when it's a plain `select <*|columns> from <one table>` (wh
 
 Pending changes are drawn like vimdiff: changed rows `DiffChange` with the cells `DiffText`, new rows `DiffAdd`, deleted rows `DiffDelete` and struck through, with `~`/`+`/`-` in the gutter. Typed values keep the original's kind when they parse (retyping `42` over `42` isn't a change); the database casts the rest. Running another query in the same tab with unsaved edits discards them, with a warning (other tabs keep theirs).
 
-Clicks focus a pane and move its cursor (a second click opens a table, a click on its `▸` expands it); the wheel scrolls whichever pane is under the pointer, sideways too (columns in the grid). Dragging selects: text in the editor (nvim's visual mode), rows in the grid (then `y`/`d`). Drag the border between the explorer and the editor, or between the editor and the grid, to resize; sizes are remembered across launches (`layout.json` next to settings.lua). Double-click a border to go back to the default size.
+Clicks focus a pane and move its cursor (a second click opens a table, a click on its `▸` expands it); the wheel scrolls whichever pane is under the pointer, sideways too (columns in the grid). Dragging selects: text in the editor (nvim's visual mode), rows in the grid (then `y`/`d`). Drag the border between the explorer and the editor, or between the editor and the grid, to resize; sizes are remembered across launches (`layout.json` next to config.lua). Double-click a border to go back to the default size.
 
-## settings.lua
+## config.lua
 
-Evaluated by the embedded nvim (`dofile`), so it can use `os.getenv`, `vim.fn.system`, `require`. Function values are called at load time. Saving it reloads, whether in squeal or in another editor: squeal watches settings.lua and connections.lua (a libuv watcher in `nvim/lua/squeal/settings.lua`; changes settle for 200 ms, and a load that's already current is skipped). Modules settings.lua `require`s aren't watched; `:Squeal reload` picks those up. See the doc comment at the top of `src/settings.rs` for the full shape.
+Evaluated by the embedded nvim (`dofile`), so it can use `os.getenv`, `vim.fn.system`, `require`. Function values are called at load time. Saving it reloads, whether in squeal or in another editor: squeal watches config.lua and connections.lua (a libuv watcher in `nvim/lua/squeal/settings.lua`; changes settle for 200 ms, and a load that's already current is skipped). Modules config.lua `require`s aren't watched; `:Squeal reload` picks those up. See the doc comment at the top of `src/settings.rs` for the full shape.
 
-**Folders**: nest connections in tables without a `type`, in settings.lua or connections.lua: `connections = { work = { prod = { ['api'] = { type = 'postgres', … } }, ['api dev'] = { … } } }`. The Connection menu shows them as submenus, and the launcher shows each connection's folder (`work/prod`) and matches on it. The form has a folder row (`work/prod`; empty is the top level). Names stay unique across folders, since they're how you pick a connection (`default_connection`, `:Squeal connect`, scratch pads): the same name twice warns and keeps the first.
+**Folders**: nest connections in tables without a `type`, in config.lua or connections.lua: `connections = { work = { prod = { ['api'] = { type = 'postgres', … } }, ['api dev'] = { … } } }`. The Connection menu shows them as submenus, and the launcher shows each connection's folder (`work/prod`) and matches on it. The form has a folder row (`work/prod`; empty is the top level). Names stay unique across folders, since they're how you pick a connection (`default_connection`, `:Squeal connect`, scratch pads): the same name twice warns and keeps the first.
 
-**Scratch pads**: each connection has one, `<name>.sql` in `~/.local/state/squeal/scratch` (`$XDG_STATE_HOME/squeal/scratch`, or `scratch = { dir = '…' }` in settings.lua; pads from the old spot next to settings.lua move there on first launch), starting with `-- squeal: <name>`. Connecting opens it, unless you're in a file of your own (then only the connection changes); `⌘E` / `:Squeal scratch` opens it any time. Entering a buffer whose first line is `-- squeal: <name>` makes that connection active (after 150 ms, so flipping through buffers doesn't switch on each one), so the explorer, status bar and title always show what `⌘↵` will run against; any script can opt in with the same line, and buffers without it leave the connection alone. The name is in `b:squeal_connection` for your own statusline. Switching back to a connection shows its tables at once (they refresh in the background), and the explorer puts back the tables you had open there. Running in a header buffer always uses its connection. They're ordinary files saved with `:w`; `scratch = { autosave = true }` in settings.lua writes them when you leave one, when squeal loses focus, and on quit.
+**Scratch pads**: each connection has one, `<name>.sql` in `~/.local/state/squeal/scratch` (`$XDG_STATE_HOME/squeal/scratch`, or `scratch = { dir = '…' }` in config.lua; pads from the old spot next to config.lua move there on first launch), starting with `-- squeal: <name>`. Connecting opens it, unless you're in a file of your own (then only the connection changes); `⌘E` / `:Squeal scratch` opens it any time. Entering a buffer whose first line is `-- squeal: <name>` makes that connection active (after 150 ms, so flipping through buffers doesn't switch on each one), so the explorer, status bar and title always show what `⌘↵` will run against; any script can opt in with the same line, and buffers without it leave the connection alone. The name is in `b:squeal_connection` for your own statusline. Switching back to a connection shows its tables at once (they refresh in the background), and the explorer puts back the tables you had open there. Running in a header buffer always uses its connection. They're ordinary files saved with `:w`; `scratch = { autosave = true }` in config.lua writes them when you leave one, when squeal loses focus, and on quit.
 
-**The connection form** (`+ new connection`, `⌘N`/`<C-e>` in the launcher, ⇧⌘N) is painted over the dimmed editor: a postgres/sqlite toggle, name, url (a pasted url shows its host, port, user and database; a `sqlite:` or `postgres://` url switches the type) or path, or with **separate fields** checked (the box after the type toggle, or `x` on the type or url rows) host, port, user and database in their own fields (saved as those keys, so each can be its own `op://`/`keychain:` reference; the url's password moves to the password row, and a url with `?options` stays a url), password, badge and color with a preview, and a production toggle. Its text fields are nvim fields, so your own keys edit them. Without a field open it's driven like normal mode: `j`/`k` rows, `i` `a` `<CR>` `c` edit, `h`/`l` the toggle and swatches, `⌘t` tests (server version, time, table count, or the error), `⌘↵` saves, `<Esc>`/`q` cancels. Problems (missing name, a name settings.lua already has, a password in the url) are outlined in red and block saving. connections.lua never holds a password: if you type one, saving asks (a `vim.ui.select`) whether to store it in the **Keychain** (as `squeal: <name>`, written through Security.framework) or as a new **1Password** Database item (sent to `op item create` as JSON on stdin, never as an argument), and the file gets the reference. You can also type an `op://` or `keychain:<service>` reference yourself, or leave it empty for `~/.pgpass`/`PGPASSWORD`. `⌘O` picks the reference from 1Password (on the url / path row it picks the whole url or path instead, shown as "read from 1Password when connecting"): the form steps aside and two `vim.ui.select`s (your picker, if it replaces that) list your items (databases and servers first) and then the item's fields (passwords first). squeal runs `op item list` / `op item get`; only titles and field labels reach nvim, never values. Saving tests the connection first, then writes it to `connections.lua`, reloads and connects.
+**The connection form** (`+ new connection`, `⌘N`/`<C-e>` in the launcher, ⇧⌘N) is painted over the dimmed editor: a postgres/sqlite toggle, name, url (a pasted url shows its host, port, user and database; a `sqlite:` or `postgres://` url switches the type) or path, or with **separate fields** checked (the box after the type toggle, or `x` on the type or url rows) host, port, user and database in their own fields (saved as those keys, so each can be its own `op://`/`keychain:` reference; the url's password moves to the password row, and a url with `?options` stays a url), password, badge and color with a preview, and a production toggle. Its text fields are nvim fields, so your own keys edit them. Without a field open it's driven like normal mode: `j`/`k` rows, `i` `a` `<CR>` `c` edit, `h`/`l` the toggle and swatches, `⌘t` tests (server version, time, table count, or the error), `⌘↵` saves, `<Esc>`/`q` cancels. Problems (missing name, a name config.lua already has, a password in the url) are outlined in red and block saving. connections.lua never holds a password: if you type one, saving asks (a `vim.ui.select`) whether to store it in the **Keychain** (as `squeal: <name>`, written through Security.framework) or as a new **1Password** Database item (sent to `op item create` as JSON on stdin, never as an argument), and the file gets the reference. You can also type an `op://` or `keychain:<service>` reference yourself, or leave it empty for `~/.pgpass`/`PGPASSWORD`. `⌘O` picks the reference from 1Password (on the url / path row it picks the whole url or path instead, shown as "read from 1Password when connecting"): the form steps aside and two `vim.ui.select`s (your picker, if it replaces that) list your items (databases and servers first) and then the item's fields (passwords first). squeal runs `op item list` / `op item get`; only titles and field labels reach nvim, never values. Saving tests the connection first, then writes it to `connections.lua`, reloads and connects.
 
 **Over SSH.** `ssh = { host = 'prod' }` on a connection (or the form's `ssh` row: a host from `~/.ssh/config`, or `user@host:port`) goes through your system `ssh`, so `~/.ssh/config` applies as in a terminal: aliases, `Include`s, `IdentityAgent` (the 1Password SSH agent, with its Touch ID prompt), `ProxyJump`, known_hosts. `user`, `port` and `key` are optional overrides. ssh never prompts (`BatchMode`), so a passphrase or unknown host key fails with ssh's own message (accept the host once in a terminal). Postgres goes through a local port forward to the url's host as the ssh host sees it (`localhost` is the ssh host itself); if ssh dies, the next query reconnects. SQLite runs `sqlite3` on the remote host (it needs to be installed there) with the path on that machine (`~` is its home); values keep their types, edits save in one transaction, and the file is never copied or mounted. Queries reuse one ssh connection (`ControlMaster`, sockets in `/tmp/squeal-$USER`).
 
+**Through a SOCKS5 proxy.** `proxy = 'socks5://localhost:1055'` on a postgres connection (`socks5://user:pass@host:port` for a proxy with a password) connects through the proxy, which also resolves the database's hostname, so its DNS and routes apply rather than your machine's. That's how you reach a second tailnet without leaving your main one: run another `tailscaled --tun=userspace-networking --socks5-server=localhost:1055` with its own `--statedir` and `--socket`, and only connections with `proxy` go through it. Like ssh, sqlx connects to a local forwarding port, so `sslmode=verify-full` fails (the certificate names the real host); use `sslmode=require`. Not combined with `ssh`, and only set in config.lua (the form keeps one it finds).
+
 **Unsaved connections.** `:Squeal connect postgres://me@host/db` (or a `sqlite:` url, or a `*.db` path) connects without saving anything: the connection is marked `unsaved` in the launcher and lives until squeal quits (settings reloads keep it). Its scratch pad is a buffer that's never written. Connecting to the same database again reuses it. A password in the url is used for the session only. `:Squeal connection save` (or `<C-e>` on it) opens the form pre-filled with the password moved to its row, and saving stores it in the Keychain or 1Password as usual; once saved, the unsaved entry goes away. If the clipboard holds a database url when the launcher opens, a `→ connect to … (clipboard)` row appears at the top (`<CR>` connects; typing hides it); squeal reads the clipboard only then.
 
-`connections.lua` lives next to settings.lua: plain data (`return { ['pg dev'] = { type = 'postgres', … } }`). squeal owns it and rewrites it whole when the form saves or deletes, so keep anything hand-written (comments, functions, `os.getenv`) in settings.lua. Both files are loaded together and saving either reloads; if a name is in both, settings.lua wins (with one warning). The launcher shows them all; `<C-e>` opens whichever file a connection comes from.
+`connections.lua` lives next to config.lua: plain data (`return { ['pg dev'] = { type = 'postgres', … } }`). squeal owns it and rewrites it whole when the form saves or deletes, so keep anything hand-written (comments, functions, `os.getenv`) in config.lua. Both files are loaded together and saving either reloads; if a name is in both, config.lua wins (with one warning). The launcher shows them all; `<C-e>` opens whichever file a connection comes from.
 
 Menu bar: **squeal → Settings… (⌘,)**, and **Connection** with every connection (✓ on the active one), New Connection… (⇧⌘N), Edit Current Connection…, Show Connections (⌘O, the launcher) and Reload Settings. Folders are submenus.
 
@@ -154,12 +156,29 @@ Tests: `cargo test --release`. Live tests run `nvim --clean`; `SQUEAL_LIVE_USER_
 
 `cmd-q` quits. Latency summaries are printed to stderr every 200 samples and on exit.
 
+## SQL completion
+
+Tables and columns complete from the connection itself, the way vim-dadbod-completion does it (no language server). When squeal lists a connection's tables it also loads every table's columns in one query, and lists them again after a `create`/`alter`/`drop` runs. Completion in a sql buffer uses the connection its `-- squeal:` header names, or the active one.
+
+| At the cursor | Offers |
+|---|---|
+| `select \|`, `where \|`, `on \|`, `set \|`, `order by \|` … | columns of the statement's tables (every table's if it names none yet), its aliases, keywords |
+| `u.\|`, `users.\|` | that table's columns (aliases resolved from the statement, even after the cursor) |
+| `from \|`, `join \|`, `update \|`, `into \|` | tables and schemas |
+| `audit.\|` | that schema's tables |
+| `insert into t (\|` | t's columns |
+| after a name or a value | keywords |
+
+Names that need it are quoted (`"Name"` in postgres). Nothing is offered inside strings or comments.
+
+It's the `omnifunc` of sql buffers (`<C-x><C-o>`) unless something else set one, and with **blink.cmp** a `squeal` source is added to `per_filetype.sql` inside squeal (next to whatever sql sources your config has).
+
 ## Your nvim config
 
 squeal runs your normal nvim config. Its own nvim side is a small plugin (`nvim/lua/squeal/` here) built into the binary; at startup it's written to `~/.cache/squeal/nvim` (or `$XDG_CACHE_HOME`), added to `runtimepath` and set up. It also adjusts other plugins so they fit squeal's UI, only inside squeal:
 
 - **Cmdline completion as you type**, fuzzy matched (nvim 0.12's `wildtrigger()`, `wildoptions=pum,fuzzy`, `wildmode=noselect:lastused,full`); `<Tab>`/`<C-n>`/`<C-p>` pick. Options your config sets itself are kept.
-- **blink.cmp**: its cmdline completion menu is turned off and its cmdline keys removed, so `:` completion uses nvim's own (`<Tab>`), which squeal draws natively by the cmdline. Insert-mode completion is untouched.
+- **blink.cmp**: its cmdline completion menu is turned off and its cmdline keys removed, so `:` completion uses nvim's own (`<Tab>`), which squeal draws natively by the cmdline. In insert mode it gets a `squeal` source for sql buffers (see [SQL completion](#sql-completion)); nothing else changes.
 
 ## How it works
 
@@ -180,21 +199,22 @@ squeal runs your normal nvim config. Its own nvim side is a small plugin (`nvim/
 - `workspace.rs`: pane layout on the cell grid, focus, hit testing, and each tab's results grid.
 - `panes/`: `results/` (grid: only visible cells are painted; `columns.rs` widths sampled from the first 2000 rows, capped at 40, resizable; `edits.rs` pending changes + undo + `EditInfo`; `editing.rs` nvim fields over cells, `E` round trips, save + delete confirm; `export.rs` copy formats; `paint.rs`), `explorer.rs` (table tree), and a cell `Painter` (statuslines with connection badges).
 - `theme.rs`: pane colors from the colorscheme's UI highlight groups.
-- `settings.rs`: settings.lua + connections.lua parser and merge (the loader is `nvim/lua/squeal/settings.lua`).
+- `settings.rs`: config.lua + connections.lua parser and merge (the loader is `nvim/lua/squeal/settings.lua`).
 - `context_menu.rs`: the right-click menu (items per pane, keys, painting); `workspace/menu.rs` opens it and runs picks.
 - `form/`: the connection form (`mod.rs` model, keys, validation, URL splitting and joining; `paint.rs` drawing and geometry); `settings/write.rs` writes connections.lua; `workspace/form.rs` and `view/floats.rs` place and draw it.
 - `menu.rs`: menu bar actions and key bindings; `app/connections.rs`: connect, save/delete connections, unsaved (uri) connections, open settings; `settings/uri.rs`: uri parsing; `settings/look.rs` + `app/look.rs`: colorscheme/background and macOS light/dark; `app/scratch.rs` + `nvim/lua/squeal/scratch.lua`: scratch pads and the `-- squeal:` header.
 - `db/`: `Driver` trait with sqlite + postgres implementations (sqlx, typed cells, columns known even for zero rows, `raw_sql` fallback for unpreparable statements), plus a worker thread with a tokio runtime and one cached pool per connection (reopened when its settings change). `columns`/`indexes`/`describe`, and `apply(edits)`: grid edits (update/insert/delete keyed by primary key) run in one transaction, each must touch exactly one row or everything rolls back; postgres params are cast to the column's bare type. `db/edit.rs` builds the SQL. Postgres arrays (one-dimensional, of the scalar types above), intervals, inet/cidr and macaddr show in postgres's own text form, so editing them casts back; other types decode as `Cell::Unsupported` (shown as `<type>`, never written back).
 - `log.rs`: the query log (`log.sql`).
 - `secrets.rs`: `squeal.op(…)` / `squeal.keychain(…)` markers, reading them on first connect, and storing a typed password from the form.
-- `sql.rs`: statement-under-cursor splitting, `simple_select` (which results can be edited) and `changes_data` (what a production connection asks about).
+- `sql.rs`: statement-under-cursor splitting, `simple_select` (which results can be edited), `changes_data` (what a production connection asks about) and `changes_schema` (what refreshes completion).
+- `nvim/lua/squeal/complete.lua` + `complete_blink.lua`: sql completion from the schema `Driver::schema` loads (`Job::Schema`, sent by `app/results.rs`); `nvim/tests/complete_spec.lua` has its cases, run by `cargo test`.
 - `live_tests.rs`: drives a real `nvim --embed --clean` and checks our model against what nvim actually sends.
 - `latency.rs`: tracks key→flush (nvim + IPC) and key→paint (+ wait for the frame + paint). It doesn't include GPU present, which adds at most one vsync.
 
 ## Known gaps (on purpose)
 
 - No IME or dead keys.
-- The first frame uses `guifont` until settings.lua has loaded (a few ms), then switches to its `font`.
+- The first frame uses `guifont` until config.lua has loaded (a few ms), then switches to its `font`.
 - Ligatures are disabled, because they break the 1 glyph = 1 cell snapping.
 - Building needs the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`).
   Without it, add gpui's `runtime_shaders` feature to compile the shaders at launch instead.

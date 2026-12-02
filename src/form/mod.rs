@@ -170,6 +170,9 @@ pub struct ConnForm {
     pub ssh: String,
     /// An `ssh.key` from the file being edited (the form has no row for it).
     ssh_key: Option<String>,
+    /// A `proxy` from the file being edited (no row either; dropped if an
+    /// ssh host is set, which it can't be combined with).
+    proxy: Option<settings::Proxy>,
     /// 1Password accounts of the edited connection's references (no row
     /// either): kept while the reference stays the same.
     op_accounts: Vec<(String, String)>,
@@ -211,6 +214,7 @@ impl ConnForm {
             password: String::new(),
             ssh: String::new(),
             ssh_key: None,
+            proxy: None,
             op_accounts: Vec::new(),
             label: String::new(),
             color: 3,
@@ -247,6 +251,7 @@ impl ConnForm {
         f.label = c.label.clone().unwrap_or_default();
         f.ssh = c.ssh.as_ref().map(settings::uri::ssh_target).unwrap_or_default();
         f.ssh_key = c.ssh.as_ref().and_then(|s| s.key.clone());
+        f.proxy = c.proxy.clone();
         f.op_accounts = c.secrets.iter().filter_map(|s| Some((s.reference.clone(), s.account.clone()?))).collect();
         f.color = c.color.as_deref().and_then(|col| COLORS.iter().position(|x| *x == col)).unwrap_or(3);
         f.production = c.production;
@@ -469,7 +474,7 @@ impl ConnForm {
         if self.name.is_empty() {
             err(Row::Name, "a name is required".into());
         } else if let Some((_, src)) = self.taken.iter().find(|(n, _)| *n == self.name) {
-            let file = if *src == Source::Settings { "settings.lua" } else { "connections.lua" };
+            let file = if *src == Source::Settings { "config.lua" } else { "connections.lua" };
             err(Row::Name, format!("{file} already has \"{}\"; pick another name", self.name));
         }
         if self.by_parts() {
@@ -553,6 +558,7 @@ impl ConnForm {
             password,
             database,
             ssh: settings::uri::parse_ssh(&self.ssh).map(|s| settings::Ssh { key: self.ssh_key.clone(), ..s }),
+            proxy: self.proxy.clone().filter(|_| self.kind == DbKind::Postgres && self.ssh.is_empty()),
             color: label.as_ref().map(|_| COLORS[self.color].to_string()),
             label,
             secrets,

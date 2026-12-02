@@ -119,6 +119,7 @@ fn sqlite_over_ssh_matches_the_local_driver() {
         );
         assert!(r.query(sql, Some(1)).await.unwrap().truncated);
         assert_eq!(r.tables().await.unwrap(), l.tables().await.unwrap());
+        assert_eq!(r.schema().await.unwrap(), l.schema().await.unwrap());
         let t = TableRef { schema: None, name: "things".into() };
         assert_eq!(r.describe(&t).await.unwrap(), l.describe(&t).await.unwrap());
 

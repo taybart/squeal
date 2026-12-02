@@ -2,7 +2,7 @@
 - [x] mouse move window size
 - [x] mouse drag selection
 - [x] edit settings
-- [x] live reload settings (saving in squeal or another editor reloads settings.lua and connections.lua)
+- [x] live reload settings (saving in squeal or another editor reloads config.lua and connections.lua)
 - [x] shortcut for running :Squeal commands (⌘K: `:Squeal ` cmdline, ⇧⌘K: picker; ⌘h/j/k/l focus removed, <C-w> moves)
 - [x] table schemas
 - [x] mouse side scroll for results table
@@ -15,7 +15,6 @@
     - [x] a "save to 1Password" option in the form (typed password → new Database item)
     - [x] 1password… picker in the form, instead of typing op:// references
     - [x] optional account: squeal.op(ref, 'work.1password.com') → op read --account
-    - [ ] ⌘O picker and "save to 1Password" only use op's default account
 - [x] keychain secrets (squeal.keychain('service'))
     - [x] a "save to Keychain" option in the form (saving a typed password asks Keychain or 1Password)
 - [x] scratch pad per connection
@@ -23,7 +22,7 @@
 - [x] connection form (new / edit / delete, test before save, saves to connections.lua)
 - [x] jk -> escape in other windows
 - [x] normal mode edit a cell in results table (after using 
-- [x] support settings.lua.colorscheme
+- [x] support config.lua.colorscheme
 - [x] follow macOS light/dark (background = 'system', colorscheme = { dark, light })
 - [x] cmd + e for opening connection scratch pad
 
@@ -33,8 +32,10 @@
 - [x] postgres arrays, interval and inet shown properly (also cidr, macaddr; editable via cast)
 - [x] when connection is marked as "production" have lots of checks before changes are made. (`production = true` / form toggle)
     - [x] maybe refuse runs that update until confirm dialog is passed (grid saves always confirm too)
-- [ ] lsp support (configuring the connection info into existing or new lsp plugin, sqls?)
+- [x] dadbod-completion style auto-completion in squeal plugin for nvim (omnifunc + blink source, from the connection's schema)
 - [x] allow other fields to be pulled from 1pass (username, host, port, etc)
+- [x] scratch pads should live in ~/.local/state or somewhere (probably not ~/.cache because they are long lived session scripts) that isn't XDG_CONFIG
+    - [x] maybe add config entry for where it is with a default (`scratch = { dir = … }`)
 
 # UI
 - [x] put status in title bar or in a new bottom most bar (gpui status bar: connection state, edits, query time; title starts with the connection)
@@ -48,11 +49,9 @@
 
 # bugs
 - [x] when the results table is saved, it scrolls to the bottom right instead of staying where it is
-- [x] scratch pads should live in ~/.local/state or somewhere (probably not ~/.cache because they are long lived session scripts) that isn't XDG_CONFIG
-    - [x] maybe add config entry for where it is with a default (`scratch = { dir = … }`)
+- [ ] when in a result cell hittin "i" puts you at the start of the line
 
 # etc, smaller rough edges (from the README)
-- [ ] no ime or dead keys
 - [x] no right-click menu (grid, explorer, editor)
 - [x] pane sizes aren't remembered between launches
 - [ ] font ligatures are turned off

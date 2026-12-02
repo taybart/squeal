@@ -56,8 +56,8 @@ pub const SUBS: &[Sub] = &[
     Sub { name: "connect", desc: "switch connection (no name: the launcher, ⌘O), or connect to a postgres:// / sqlite: uri (unsaved)", arg: Some("connections"), buffer: false },
     Sub { name: "connection", desc: "connection save [name]: save an unsaved (uri) connection with the form", arg: Some("connection_subs"), buffer: false },
     Sub { name: "scratch", desc: "open a connection's scratch pad (⌘E: the active one's)", arg: Some("connections"), buffer: false },
-    Sub { name: "settings", desc: "edit settings.lua (saving reloads it)", arg: None, buffer: false },
-    Sub { name: "reload", desc: "reload settings.lua", arg: None, buffer: false },
+    Sub { name: "settings", desc: "edit config.lua (saving reloads it)", arg: None, buffer: false },
+    Sub { name: "reload", desc: "reload config.lua", arg: None, buffer: false },
 ];
 
 /// Load squeal's nvim plugin, which defines `:Squeal`. Safe to call again.

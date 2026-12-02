@@ -1,6 +1,7 @@
 //! squeal's nvim plugin (`nvim/lua/squeal/` in the repo): the `:Squeal`
-//! command, keymaps, the settings loader, the cell float, cmdline completion as you type, and adjustments to
-//! other plugins (`squeal.compat`). The files are built into the binary so
+//! command, keymaps, the settings loader, the cell float, cmdline completion
+//! as you type, sql completion from the connection's schema, and adjustments
+//! to other plugins (`squeal.compat`). The files are built into the binary so
 //! they always match it; at startup they're written to a cache dir that goes
 //! on 'runtimepath' once nvim is up. (lazy.nvim resets 'runtimepath' while
 //! starting, so adding it on the command line wouldn't survive.)
@@ -18,6 +19,8 @@ const FILES: &[(&str, &str)] = &[
     ("lua/squeal/cell.lua", include_str!("../nvim/lua/squeal/cell.lua")),
     ("lua/squeal/field.lua", include_str!("../nvim/lua/squeal/field.lua")),
     ("lua/squeal/cmdline.lua", include_str!("../nvim/lua/squeal/cmdline.lua")),
+    ("lua/squeal/complete.lua", include_str!("../nvim/lua/squeal/complete.lua")),
+    ("lua/squeal/complete_blink.lua", include_str!("../nvim/lua/squeal/complete_blink.lua")),
     ("lua/squeal/compat/init.lua", include_str!("../nvim/lua/squeal/compat/init.lua")),
     ("lua/squeal/compat/blink.lua", include_str!("../nvim/lua/squeal/compat/blink.lua")),
 ];

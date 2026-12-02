@@ -35,7 +35,7 @@ impl App {
         settings::connections_path_for(&self.settings_path)
     }
 
-    /// Open settings.lua in nvim, creating it from the template first.
+    /// Open config.lua in nvim, creating it from the template first.
     pub fn open_settings(&self) {
         let p = self.settings_path.clone();
         if self.ensure(&p, settings::TEMPLATE) {
@@ -86,10 +86,10 @@ impl App {
         Ok(())
     }
 
-    /// Remove a connection from connections.lua (settings.lua is yours).
+    /// Remove a connection from connections.lua (config.lua is yours).
     pub fn delete_connection(&mut self, name: &str) -> Result<(), String> {
         match self.settings.connection(name).map(|c| c.source) {
-            Some(Source::Settings) => return Err(format!("'{name}' is in settings.lua; remove it there")),
+            Some(Source::Settings) => return Err(format!("'{name}' is in config.lua; remove it there")),
             Some(Source::Temp) => {
                 self.temp_conns.retain(|c| c.name != name);
                 self.settings.connections.retain(|c| c.name != name);

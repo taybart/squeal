@@ -1,8 +1,8 @@
 //! Runs db jobs on a tokio runtime in its own thread. Drivers are opened on
-//! first use and cached per connection; a changed config (settings.lua edit)
+//! first use and cached per connection; a changed config (config.lua edit)
 //! reopens it.
 
-use super::{open, ColumnInfo, Driver, Edit, QueryResult, TableInfo, TableRef};
+use super::{open, ColumnInfo, Driver, Edit, QueryResult, Schema, TableInfo, TableRef};
 use crate::secrets::picker::{self, OpField, OpItem};
 use crate::settings::Connection;
 use std::collections::HashMap;
@@ -28,6 +28,8 @@ pub enum Job {
     /// error. `ScriptDone` comes last.
     Script { conn: Connection, statements: Vec<String>, max_rows: Option<usize>, tab: Option<i64> },
     Tables { conn: Connection },
+    /// Every table's columns, for completion in the editor.
+    Schema { conn: Connection },
     Describe { conn: Connection, table: TableRef, to: DescribeFor },
     /// Grid edits, applied in one transaction.
     Apply { conn: Connection, table: TableRef, edits: Vec<Edit> },
@@ -61,6 +63,7 @@ pub enum JobResult {
     /// rolled back: one can't stay open between runs.
     RolledBack { conn: String },
     Tables { conn: String, result: Result<Vec<TableRef>, String> },
+    Schema { conn: String, result: Result<Schema, String> },
     Described { conn: String, table: TableRef, to: DescribeFor, result: Result<TableInfo, String> },
     Applied { conn: String, table: TableRef, result: Result<u64, String> },
     /// "PostgreSQL 16.4 · 38 ms · 23 tables", or why it failed.
@@ -221,6 +224,13 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
                 Err(e) => Err(e),
             };
             JobResult::Tables { conn: conn.name, result }
+        }
+        Job::Schema { conn } => {
+            let result = match driver(&conn, cache).await {
+                Ok(d) => d.schema().await,
+                Err(e) => Err(e),
+            };
+            JobResult::Schema { conn: conn.name, result }
         }
         Job::Describe { conn, table, to } => {
             let result = match driver(&conn, cache).await {

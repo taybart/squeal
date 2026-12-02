@@ -25,7 +25,7 @@ impl Workspace {
         self.place_form();
     }
 
-    /// The form for a connections.lua entry; settings.lua entries open in nvim.
+    /// The form for a connections.lua entry; config.lua entries open in nvim.
     pub fn open_edit_form(&mut self, app: &App, name: &str) {
         match app.settings.connection(name) {
             Some(c) if c.source != Source::Settings && app.settings.connections_broken => {

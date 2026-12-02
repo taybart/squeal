@@ -21,10 +21,13 @@ fn pads_follow_connections_and_headers_pick_the_connection() {
     let conn = |name: &str| Connection { name: name.into(), ..crate::db::driver_tests::sqlite_fixture(&format!("scratch-{name}")) };
     let (dtx, drx) = mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
-        let _ = dtx.send(r);
+        // Completion's schema (sent alongside the tables) isn't what these wait for.
+        if !matches!(r, crate::db::worker::JobResult::Schema { .. }) {
+            let _ = dtx.send(r);
+        }
     });
     let mut app = app::App::new(nv.nvim.clone(), worker);
-    app.settings_path = dir.join("settings.lua");
+    app.settings_path = dir.join("config.lua");
     nv.bootstrap();
     app.on_settings(Loaded::Ok(Settings {
         connections: vec![conn("a"), conn("b")],

@@ -61,7 +61,7 @@ pub enum LauncherOutcome {
     Connect(String),
     /// The connection form for a new one, in this folder.
     New(Vec<String>),
-    /// Edit a connection (the form, or settings.lua).
+    /// Edit a connection (the form, or config.lua).
     Edit(String),
     /// Close, into the editor.
     Close,
@@ -286,7 +286,7 @@ impl Launcher {
                 let e = &self.entries[*i];
                 match e.source {
                     Source::Settings => {
-                        return LauncherOutcome::Notify(format!("'{}' is in settings.lua; remove it there (⌃e opens it)", e.name))
+                        return LauncherOutcome::Notify(format!("'{}' is in config.lua; remove it there (⌃e opens it)", e.name))
                     }
                     // Unsaved: nothing to lose but the entry.
                     Source::Temp => return LauncherOutcome::Delete(e.name.clone()),

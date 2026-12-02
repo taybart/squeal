@@ -23,10 +23,13 @@ fn uri_connections_are_temporary_until_saved() {
     let file = std::path::Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
     let (dtx, drx) = mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
-        let _ = dtx.send(r);
+        // Completion's schema (sent alongside the tables) isn't what these wait for.
+        if !matches!(r, crate::db::worker::JobResult::Schema { .. }) {
+            let _ = dtx.send(r);
+        }
     });
     let mut app = app::App::new(nv.nvim.clone(), worker);
-    app.settings_path = dir.join("settings.lua");
+    app.settings_path = dir.join("config.lua");
     nv.bootstrap();
     app.on_settings(Loaded::Ok(Settings::default()));
     let cmd = |sub: &str, args: &[&str]| AppCommand {

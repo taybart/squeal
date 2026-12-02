@@ -4850,6 +4850,7 @@ dependencies = [
  "async-trait",
  "futures-util",
  "gpui",
+ "libc",
  "rmpv",
  "security-framework",
  "serde_json",

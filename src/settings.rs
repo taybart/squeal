@@ -1,9 +1,9 @@
-//! `settings.lua`: evaluated by the embedded nvim (`dofile`), so it can use
+//! `config.lua`: evaluated by the embedded nvim (`dofile`), so it can use
 //! anything nvim's Lua can: `os.getenv`, `vim.fn.system('op read …')`,
 //! `require` your own modules. Function values are called at load time.
 //! Saving the file reloads it (BufWritePost); `:Squeal reload` does too.
 //! `connections.lua` beside it holds connections squeal saves; it's merged
-//! in, and settings.lua wins on a name clash (each `Connection` has a `source`).
+//! in, and config.lua wins on a name clash (each `Connection` has a `source`).
 //!
 //! ```lua
 //! return {
@@ -70,13 +70,34 @@ return {
 "#;
 
 pub fn path() -> PathBuf {
-    if let Ok(p) = std::env::var("SQUEAL_SETTINGS") {
-        return PathBuf::from(expand(&p));
-    }
-    crate::commands::squeal_dir().join("settings.lua")
+    let env = std::env::var("SQUEAL_CONFIG").or_else(|_| std::env::var("SQUEAL_SETTINGS")).ok();
+    resolve(env.as_deref(), &crate::commands::squeal_dir())
 }
 
-/// connections.lua: connections squeal saves, next to settings.lua.
+/// The env override, else `<dir>/config.lua`, else a `settings.lua` from
+/// before the rename (loaded, with a warning to rename it).
+fn resolve(env: Option<&str>, dir: &std::path::Path) -> PathBuf {
+    if let Some(p) = env {
+        return PathBuf::from(expand(p));
+    }
+    let config = dir.join("config.lua");
+    let legacy = dir.join(LEGACY_NAME);
+    if !config.exists() && legacy.exists() {
+        return legacy;
+    }
+    config
+}
+
+const LEGACY_NAME: &str = "settings.lua";
+
+/// Loaded from a pre-rename `settings.lua`: what to tell the user.
+fn legacy_warning(path: &str) -> Option<String> {
+    let p = std::path::Path::new(path);
+    (p.file_name()? == LEGACY_NAME && p.with_file_name("config.lua") != p)
+        .then(|| format!("settings.lua is now config.lua: rename {path}"))
+}
+
+/// connections.lua: connections squeal saves, next to config.lua.
 pub fn connections_path_for(settings: &std::path::Path) -> PathBuf {
     settings.parent().unwrap_or(std::path::Path::new(".")).join("connections.lua")
 }
@@ -106,6 +127,15 @@ pub enum DbKind {
     Postgres,
 }
 
+impl DbKind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            DbKind::Sqlite => "sqlite",
+            DbKind::Postgres => "postgres",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Ssh {
     pub host: String,
@@ -114,10 +144,60 @@ pub struct Ssh {
     pub key: Option<String>,
 }
 
+/// `proxy = 'socks5://[user:pass@]host:port'`: postgres connects through a
+/// SOCKS5 proxy, which resolves the database's hostname itself (a
+/// userspace `tailscaled --socks5-server` reaches another tailnet this way).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Proxy {
+    pub host: String,
+    pub port: u16,
+    pub user: Option<String>,
+    pub password: Option<String>,
+}
+
+impl Proxy {
+    /// `socks5://`, `socks5h://` (the same here: names always resolve at the
+    /// proxy) or a bare `host:port`.
+    pub fn parse(s: &str) -> Result<Proxy, String> {
+        let s = s.trim();
+        let rest = match s.split_once("://") {
+            Some(("socks5" | "socks5h", r)) => r,
+            Some((scheme, _)) => return Err(format!("proxy: unsupported scheme '{scheme}' (socks5:// only)")),
+            None => s,
+        };
+        let rest = rest.trim_end_matches('/');
+        let (auth, addr) = match rest.rsplit_once('@') {
+            Some((a, h)) => (Some(a), h),
+            None => (None, rest),
+        };
+        let (host, port) = addr
+            .rsplit_once(':')
+            .and_then(|(h, p)| Some((h.trim_start_matches('[').trim_end_matches(']'), p.parse::<u16>().ok()?)))
+            .filter(|(h, _)| !h.is_empty())
+            .ok_or_else(|| format!("proxy: expected socks5://host:port, got '{s}'"))?;
+        let (user, password) = match auth.map(|a| a.split_once(':').unwrap_or((a, ""))) {
+            Some((u, p)) => (Some(u.to_string()), Some(p.to_string())),
+            None => (None, None),
+        };
+        Ok(Proxy { host: host.to_string(), port, user, password })
+    }
+
+    /// Back to a url, for connections.lua.
+    pub fn url(&self) -> String {
+        let auth = match (&self.user, &self.password) {
+            (Some(u), Some(p)) if !p.is_empty() => format!("{u}:{p}@"),
+            (Some(u), _) => format!("{u}@"),
+            _ => String::new(),
+        };
+        let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
+        format!("socks5://{auth}{host}:{}", self.port)
+    }
+}
+
 /// Which file a connection is defined in.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Source {
-    /// settings.lua: yours, edited by hand.
+    /// config.lua: yours, edited by hand.
     #[default]
     Settings,
     /// connections.lua: squeal writes it (the new-connection form).
@@ -141,6 +221,8 @@ pub struct Connection {
     pub password: Option<String>,
     pub database: Option<String>,
     pub ssh: Option<Ssh>,
+    /// postgres: through a SOCKS5 proxy (not with `ssh`).
+    pub proxy: Option<Proxy>,
     /// A badge shown next to the connection's name (`'PROD'`), and its
     /// color: `error`/`warn`/`ok`/`info`/`hint` (the colorscheme's
     /// Diagnostic groups) or `#rrggbb`.
@@ -175,13 +257,11 @@ impl Connection {
                 _ => String::new(),
             },
         };
-        let kind = match self.kind {
-            DbKind::Sqlite => "sqlite",
-            DbKind::Postgres => "postgres",
-        };
-        match &self.ssh {
-            Some(s) => format!("{kind} · {target} via ssh {}", s.host),
-            None => format!("{kind} · {target}"),
+        let kind = self.kind.name();
+        match (&self.ssh, &self.proxy) {
+            (Some(s), _) => format!("{kind} · {target} via ssh {}", s.host),
+            (None, Some(p)) => format!("{kind} · {target} via proxy {}:{}", p.host, p.port),
+            (None, None) => format!("{kind} · {target}"),
         }
     }
 }
@@ -322,6 +402,13 @@ fn parse_connection(name: &str, m: &[(Value, Value)]) -> Result<Connection, Stri
         }
         _ => None,
     };
+    let proxy = match get_str(m, "proxy").filter(|p| !p.trim().is_empty()) {
+        Some(p) => Some(Proxy::parse(&p).map_err(|e| format!("'{name}': {e}"))?),
+        None => None,
+    };
+    if proxy.is_some() && (ssh.is_some() || kind == DbKind::Sqlite) {
+        return Err(format!("'{name}': proxy is for postgres without ssh"));
+    }
     // String fields, or `squeal.op(…)` / `squeal.keychain(…)` markers resolved when connecting.
     let mut secrets = Vec::new();
     let mut field = |key: &'static str| -> Option<String> {
@@ -356,6 +443,7 @@ fn parse_connection(name: &str, m: &[(Value, Value)]) -> Result<Connection, Stri
         password,
         database,
         ssh,
+        proxy,
         label: get_str(m, "label"),
         color: get_str(m, "color"),
         secrets,
@@ -411,7 +499,7 @@ fn folder_label(f: &[String]) -> String {
     if f.is_empty() { "the top level".into() } else { f.join("/") }
 }
 
-/// `font` from settings.lua. Either part may be missing; the rest comes
+/// `font` from config.lua. Either part may be missing; the rest comes
 /// from 'guifont'.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FontSetting {
@@ -468,7 +556,7 @@ pub fn parse(params: &[Value]) -> Loaded {
     if missing && squeal_conns.is_none() {
         return Loaded::Missing(path);
     }
-    // No settings.lua but a connections.lua: defaults plus those connections.
+    // No config.lua but a connections.lua: defaults plus those connections.
     let root = match get(m, "settings") {
         Some(r) => as_map(r),
         None if missing => &[],
@@ -478,6 +566,10 @@ pub fn parse(params: &[Value]) -> Loaded {
         default_connection: get_str(root, "default_connection"),
         ..Default::default()
     };
+    // Not when it was named on purpose (SQUEAL_CONFIG / SQUEAL_SETTINGS).
+    if std::env::var_os("SQUEAL_CONFIG").is_none() && std::env::var_os("SQUEAL_SETTINGS").is_none() {
+        s.warnings.extend(legacy_warning(&path));
+    }
     s.look = look::parse(root, &mut s.warnings);
     if let Some(ui) = get(root, "ui") {
         s.cmdline = match get_str(as_map(ui), "cmdline").as_deref() {
@@ -532,7 +624,7 @@ pub fn parse(params: &[Value]) -> Loaded {
     walk(squeal_conns.map(as_map).unwrap_or(&[]), &mut Vec::new(), &mut squeal, &mut s.warnings, "connections.lua: ");
     for c in squeal {
         if s.connection(&c.name).is_some() {
-            s.warnings.push(format!("'{}' is in both settings.lua and connections.lua; using settings.lua", c.name));
+            s.warnings.push(format!("'{}' is in both config.lua and connections.lua; using config.lua", c.name));
             continue;
         }
         s.connections.push(Connection { source: Source::Squeal, ..c });

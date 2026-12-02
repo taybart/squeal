@@ -34,7 +34,7 @@ pub enum CmdlinePos {
 }
 
 impl CmdlinePos {
-    /// `SQUEAL_CMDLINE` override, if set (wins over settings.lua).
+    /// `SQUEAL_CMDLINE` override, if set (wins over config.lua).
     pub fn from_env() -> Option<Self> {
         match std::env::var("SQUEAL_CMDLINE").as_deref() {
             Ok("bottom") => Some(Self::Bottom),

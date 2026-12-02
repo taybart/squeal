@@ -163,7 +163,7 @@ impl Painter<'_> {
     }
 }
 
-/// A connection's badge (`label = 'PROD'` in settings.lua), color resolved.
+/// A connection's badge (`label = 'PROD'` in config.lua), color resolved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Badge {
     pub label: String,

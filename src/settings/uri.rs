@@ -43,6 +43,7 @@ pub fn from_uri(arg: &str) -> Option<Connection> {
         password: None,
         database: None,
         ssh: None,
+        proxy: None,
         label: None,
         color: None,
         secrets: Vec::new(),

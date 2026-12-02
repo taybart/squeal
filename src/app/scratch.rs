@@ -24,7 +24,7 @@ pub fn file_name(conn: &str) -> String {
 }
 
 impl App {
-    /// Pads used to live next to settings.lua; tests still keep them there
+    /// Pads used to live next to config.lua; tests still keep them there
     /// (in their temp dir) so they never touch ~/.local/state.
     fn legacy_scratch_dir(&self) -> PathBuf {
         self.settings_path.parent().unwrap_or(std::path::Path::new(".")).join("scratch")
@@ -38,7 +38,7 @@ impl App {
         }
     }
 
-    /// Move pads from the old spot (next to settings.lua) to the scratch dir,
+    /// Move pads from the old spot (next to config.lua) to the scratch dir,
     /// once: only when the new dir doesn't exist yet.
     fn migrate_scratch(&self) {
         let (old, new) = (self.legacy_scratch_dir(), self.scratch_dir());

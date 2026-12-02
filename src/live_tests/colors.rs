@@ -1,4 +1,4 @@
-//! settings.lua's `colorscheme` against a real nvim.
+//! config.lua's `colorscheme` against a real nvim.
 
 use super::Live;
 use crate::app;
@@ -15,7 +15,10 @@ fn colorscheme_from_settings_applies_and_warns() {
     };
     let (dtx, _drx) = std::sync::mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
-        let _ = dtx.send(r);
+        // Completion's schema (sent alongside the tables) isn't what these wait for.
+        if !matches!(r, crate::db::worker::JobResult::Schema { .. }) {
+            let _ = dtx.send(r);
+        }
     });
     let mut app = app::App::new(nv.nvim.clone(), worker);
     nv.bootstrap();
@@ -58,7 +61,10 @@ fn background_follows_system_appearance() {
     };
     let (dtx, _drx) = std::sync::mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
-        let _ = dtx.send(r);
+        // Completion's schema (sent alongside the tables) isn't what these wait for.
+        if !matches!(r, crate::db::worker::JobResult::Schema { .. }) {
+            let _ = dtx.send(r);
+        }
     });
     let mut app = app::App::new(nv.nvim.clone(), worker);
     nv.bootstrap();

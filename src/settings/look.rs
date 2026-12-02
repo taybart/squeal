@@ -1,4 +1,4 @@
-//! `colorscheme` and `background` from settings.lua. A GUI knows the
+//! `colorscheme` and `background` from config.lua. A GUI knows the
 //! system's light/dark appearance (a terminal nvim would ask with OSC 11),
 //! so squeal can set `background` from it and pick a scheme per mode:
 //!
@@ -59,7 +59,7 @@ impl Look {
     }
 }
 
-/// Read `colorscheme` and `background` from settings.lua's root table.
+/// Read `colorscheme` and `background` from config.lua's root table.
 pub fn parse(root: &[(Value, Value)], warnings: &mut Vec<String>) -> Look {
     let mut look = Look::default();
     let mut per_mode = false;

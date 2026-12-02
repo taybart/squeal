@@ -1,12 +1,12 @@
 //! Writing connections.lua. squeal owns that file: it's rewritten whole
 //! from the loaded connections whenever the form saves or deletes one, so
-//! comments and functions in it don't survive (settings.lua is never written).
+//! comments and functions in it don't survive (config.lua is never written).
 //! Folders are nested tables: `work = { ['api'] = { type = … } }`.
 
 use super::{Connection, DbKind};
 
 const HEADER: &str = "-- Connections saved by squeal (the connection form rewrites this file;\n\
--- put anything you want to keep by hand in settings.lua instead).\n";
+-- put anything you want to keep by hand in config.lua instead).\n";
 
 /// A Lua string literal.
 pub fn lua_str(s: &str) -> String {
@@ -52,6 +52,9 @@ fn entry(c: &Connection) -> String {
         ssh.extend(s.port.map(|p| format!("port = {p}")));
         ssh.extend(s.key.as_ref().map(|k| format!("key = {}", lua_str(k))));
         parts.push(format!("ssh = {{ {} }}", ssh.join(", ")));
+    }
+    if let Some(p) = &c.proxy {
+        parts.push(format!("proxy = {}", lua_str(&p.url())));
     }
     if let Some(l) = &c.label {
         parts.push(format!("label = {}", lua_str(l)));
@@ -180,5 +183,9 @@ mod tests {
         ]);
         let back = parse_connection_for_test(&c.name, &v).unwrap();
         assert_eq!(back.path, c.path);
+
+        let proxy = crate::settings::Proxy::parse("socks5://me:pw@localhost:1055").unwrap();
+        let c = Connection { url: Some("postgres://u@db/app".into()), proxy: Some(proxy), ..crate::db::driver_tests::conn("pg", DbKind::Postgres) };
+        assert!(entry(&c).contains("proxy = 'socks5://me:pw@localhost:1055'"), "{}", entry(&c));
     }
 }

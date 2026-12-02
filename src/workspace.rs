@@ -63,7 +63,7 @@ pub struct Workspace {
     reported_editor_focus: bool,
     /// Text for the clipboard from `:Squeal copy`; the view takes it.
     yanked: Option<String>,
-    /// Connection name → (badge label, color spec) from settings.lua.
+    /// Connection name → (badge label, color spec) from config.lua.
     badges: HashMap<String, (String, Option<String>)>,
     /// The open nvim field should close and keep its value; the view tells nvim.
     field_commit: bool,

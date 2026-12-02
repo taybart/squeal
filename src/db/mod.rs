@@ -5,6 +5,7 @@
 pub(crate) mod driver_tests;
 mod edit;
 mod postgres;
+pub mod proxy;
 mod remote_sqlite;
 mod sqlite;
 pub mod ssh;
@@ -94,6 +95,31 @@ impl TableRef {
 }
 
 pub type DbResult<T> = Result<T, String>;
+
+/// Every table and view with its columns (name, type), for completion in
+/// the editor.
+pub type Schema = Vec<(TableRef, Vec<ColumnMeta>)>;
+
+/// [`Driver::schema`] for sqlite (local or over ssh): one query.
+pub(crate) const SQLITE_SCHEMA: &str = "select null, m.name, p.name, p.type \
+     from sqlite_master m join pragma_table_info(m.name) p \
+     where m.type in ('table', 'view') and m.name not like 'sqlite_%' order by m.name, p.cid";
+
+/// Rows of (schema, table, column, type), ordered by table, into a [`Schema`].
+pub(crate) fn group_schema(r: QueryResult) -> Schema {
+    let mut out: Schema = Vec::new();
+    for row in r.rows {
+        let text = |i: usize| row.get(i).filter(|c| **c != Cell::Null).map(Cell::display);
+        let (Some(name), Some(col)) = (text(1), text(2)) else { continue };
+        let table = TableRef { schema: text(0), name };
+        let col = ColumnMeta { name: col, type_name: text(3).unwrap_or_default() };
+        match out.last_mut() {
+            Some((t, cols)) if *t == table => cols.push(col),
+            _ => out.push((table, vec![col])),
+        }
+    }
+    out
+}
 
 /// Called with each statement of a script and its result.
 pub type Each<'a> = dyn Fn(&str, DbResult<QueryResult>) + Send + Sync + 'a;
@@ -186,6 +212,8 @@ pub trait Driver: Send + Sync {
     async fn script(&self, statements: &[String], max_rows: Option<usize>, each: &Each<'_>) -> DbResult<bool>;
     async fn tables(&self) -> DbResult<Vec<TableRef>>;
     async fn columns(&self, table: &TableRef) -> DbResult<Vec<ColumnInfo>>;
+    /// All tables' columns in one go (for completion; `columns` is per table).
+    async fn schema(&self) -> DbResult<Schema>;
     async fn indexes(&self, table: &TableRef) -> DbResult<Vec<IndexInfo>>;
     /// Apply edits in one transaction. Each must touch exactly one row, or
     /// everything is rolled back. Returns the number of rows changed.

@@ -13,6 +13,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 mod colors;
+mod complete;
 mod context_menu;
 mod form;
 mod grid_edit;
@@ -313,7 +314,7 @@ fn settings_load_and_hot_reload() {
     };
     let dir = std::env::temp_dir().join(format!("squeal-settings-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("settings.lua");
+    let path = dir.join("config.lua");
     std::fs::write(
         &path,
         r#"return {
@@ -326,7 +327,7 @@ fn settings_load_and_hot_reload() {
 }"#,
     )
     .unwrap();
-    // connections.lua next to it: merged in, settings.lua wins on a clash.
+    // connections.lua next to it: merged in, config.lua wins on a clash.
     let conns = settings::connections_path_for(&path);
     std::fs::write(&conns, "return {\n  d = { type = 'sqlite', path = '/tmp/d.db' },\n  a = { type = 'sqlite', path = '/tmp/other.db' },\n}\n")
         .unwrap();
@@ -350,7 +351,7 @@ fn settings_load_and_hot_reload() {
     // nvim_input is a "fast" call that can overtake the queued edit, so wait
     // for the file to be loaded before typing.
     nv.nvim.edit(&path);
-    nv.wait("settings.lua loaded", |f| {
+    nv.wait("config.lua loaded", |f| {
         f.rows[0].cells.iter().map(|c| c.text.as_str()).collect::<String>().starts_with("return {")
     });
     nv.set_lines(0, 0, &["local x = 1"], 1);
@@ -366,7 +367,7 @@ fn settings_load_and_hot_reload() {
     let Loaded::Ok(s) = recv() else { panic!("expected reload after connections.lua") };
     assert_eq!(s.connection("e").map(|c| c.source), Some(settings::Source::Squeal));
     nv.nvim.edit(&path);
-    nv.wait("settings.lua again", |f| screen(f).contains("local x = 1"));
+    nv.wait("config.lua again", |f| screen(f).contains("local x = 1"));
 
     // A syntax error comes back as an error, not a crash.
     nv.set_lines(0, 0, &["this is not lua"], 1);
@@ -389,7 +390,10 @@ fn run_and_select_end_to_end() {
     let fixture = crate::db::driver_tests::sqlite_fixture("e2e");
     let (dtx, drx) = mpsc::channel();
     let worker = crate::db::worker::Worker::spawn(move |r| {
-        let _ = dtx.send(r);
+        // Completion's schema (sent alongside the tables) isn't what these wait for.
+        if !matches!(r, crate::db::worker::JobResult::Schema { .. }) {
+            let _ = dtx.send(r);
+        }
     });
     let mut app = app::App::new(nv.nvim.clone(), worker);
     nv.bootstrap();

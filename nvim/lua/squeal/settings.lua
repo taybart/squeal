@@ -1,6 +1,6 @@
--- settings.lua: evaluated here (so it can use Lua and nvim), then sent to
+-- config.lua: evaluated here (so it can use Lua and nvim), then sent to
 -- the app as `squeal_settings`, together with connections.lua (connections
--- squeal saves for you; settings.lua wins on a name clash). Saving either
+-- squeal saves for you; config.lua wins on a name clash). Saving either
 -- file reloads both, in squeal or in another editor (a libuv watcher on
 -- their directories).
 

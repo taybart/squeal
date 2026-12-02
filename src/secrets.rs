@@ -1,4 +1,4 @@
-//! Secrets from 1Password or the macOS Keychain. In settings.lua,
+//! Secrets from 1Password or the macOS Keychain. In config.lua,
 //! `squeal.op('op://vault/item/field')` or `squeal.keychain('service')`
 //! stands in for any connection field (url, host, port, user, password,
 //! database, path). Loading settings only records the reference (a Keychain
@@ -58,7 +58,7 @@ pub fn is_reference(s: &str) -> bool {
     s.starts_with("op://") || s.strip_prefix(KEYCHAIN).is_some_and(|svc| !svc.trim().is_empty())
 }
 
-/// The settings.lua call that produces `s`.
+/// The config.lua call that produces `s`.
 pub fn lua_call(s: &SecretRef) -> String {
     let lua = crate::settings::write::lua_str;
     match (s.reference.strip_prefix(KEYCHAIN), &s.account) {

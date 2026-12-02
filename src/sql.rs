@@ -247,6 +247,15 @@ pub fn changes_data(sql: &str) -> bool {
     }
 }
 
+/// Whether a statement changes what tables or columns exist (create, alter,
+/// drop, rename…), so completion and the explorer should list them again.
+pub fn changes_schema(sql: &str) -> bool {
+    let Some(toks) = tokens(sql) else { return false };
+    let Some(Tok::Ident(first)) = toks.first() else { return false };
+    !first.quoted
+        && matches!(first.text.to_ascii_lowercase().as_str(), "create" | "alter" | "drop" | "rename" | "import")
+}
+
 /// Whether a statement may open a transaction that outlives it (`begin`,
 /// `start transaction`, and `savepoint`, which opens one in sqlite). When in
 /// doubt it says yes; the driver then asks the database.
@@ -356,6 +365,16 @@ mod select_tests {
             "select 1",
         ] {
             assert_eq!(tbl(sql), None, "{sql}");
+        }
+    }
+
+    #[test]
+    fn schema_changes() {
+        for sql in ["create table t (id int)", "ALTER TABLE t add x int", "-- c\ndrop view v", "create index i on t (x)"] {
+            assert!(changes_schema(sql), "{sql}");
+        }
+        for sql in ["select * from t", "insert into t values (1)", "update t set x = 1", "", "'unterminated"] {
+            assert!(!changes_schema(sql), "{sql}");
         }
     }
 

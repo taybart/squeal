@@ -22,6 +22,7 @@ pub(crate) fn conn(name: &str, kind: DbKind) -> Connection {
         password: None,
         database: None,
         ssh: None,
+        proxy: None,
         label: None,
         color: None,
         secrets: Vec::new(),
@@ -88,6 +89,18 @@ fn sqlite_typed_rows_commands_tables_errors() {
 
         let t: Vec<String> = d.tables().await.unwrap().iter().map(TableRef::label).collect();
         assert_eq!(t, ["named", "things"]);
+
+        // Every table's columns at once, for completion; views included.
+        let s = d.schema().await.unwrap();
+        let got: Vec<(String, Vec<String>)> =
+            s.iter().map(|(t, cols)| (t.label(), cols.iter().map(|c| format!("{} {}", c.name, c.type_name)).collect())).collect();
+        assert_eq!(
+            got,
+            [
+                ("named".to_string(), vec!["name TEXT".to_string()]),
+                ("things".to_string(), ["id INTEGER", "name TEXT", "score REAL", "data BLOB", "note TEXT"].map(String::from).to_vec()),
+            ]
+        );
 
         let e = d.execute("select * from nope").await.unwrap_err();
         assert!(e.contains("no such table"), "{e}");
@@ -235,7 +248,7 @@ fn worker_round_trip_and_reopen_on_config_change() {
     assert_eq!(sql, "select count(*) as n from things");
     assert_eq!(result.unwrap().rows, vec![vec![Cell::Int(2)]]);
 
-    // Same name, different config (settings.lua edited): the pool is reopened.
+    // Same name, different config (config.lua edited): the pool is reopened.
     let moved = Connection { path: Some("/definitely/not/here.db".into()), ..c.clone() };
     w.submit(Job::Execute { conn: c.clone(), sql: "select * from things".into(), source: Some(things()), max_rows: None, tab: None });
     let JobResult::Executed { source: Some((t, cols)), .. } = recv() else { panic!("expected source columns") };
@@ -438,6 +451,12 @@ fn postgres_when_available() {
         assert_eq!(info.indexes[0].columns, ["b", "a"]);
         assert!(info.indexes[0].primary);
         assert!(info.indexes[1].columns[0].starts_with("lower("), "{:?}", info.indexes[1]);
+
+        // Schema for completion: types spelled as you'd write them.
+        let s = d.schema().await.unwrap();
+        let (_, cols) = s.iter().find(|(t, _)| *t == k).expect("squeal_k in schema");
+        let cols: Vec<String> = cols.iter().map(|c| format!("{} {}", c.name, c.type_name)).collect();
+        assert_eq!(cols, ["a integer", "b text", "name character varying(3)", "tags integer[]"]);
 
         // Apply with typed casts; varchar(3) overflow is an error, not a silent truncation.
         let t = TableRef { schema: Some("public".into()), name: "squeal_t".into() };

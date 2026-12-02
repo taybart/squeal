@@ -131,7 +131,7 @@ impl Launcher {
             }
         }
         if self.total() == 0 && self.body_rows() > 2 {
-            let hint = "no connections yet: ↵ adds one, or put them in settings.lua (: then :Squeal settings)";
+            let hint = "no connections yet: ↵ adds one, or put them in config.lua (: then :Squeal settings)";
             p.text(window, cx, list_y() + 2, 4, &clip(hint, w.saturating_sub(6)), TextStyle { fg: muted, italic: true, ..Default::default() });
         }
 

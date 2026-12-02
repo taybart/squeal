@@ -12,9 +12,23 @@ use std::time::{Duration, Instant};
 
 pub struct PgDriver {
     pool: PgPool,
-    /// `ssh = { … }`: the port forward the pool connects through, alive as
-    /// long as the driver.
-    tunnel: Option<super::ssh::Tunnel>,
+    /// `ssh = { … }` or `proxy = …`: the local port forward the pool
+    /// connects through, alive as long as the driver.
+    tunnel: Option<Hop>,
+}
+
+enum Hop {
+    Ssh(super::ssh::Tunnel),
+    Proxy(super::proxy::Forward),
+}
+
+impl Hop {
+    fn port(&self) -> u16 {
+        match self {
+            Hop::Ssh(t) => t.port,
+            Hop::Proxy(f) => f.port,
+        }
+    }
 }
 
 impl PgDriver {
@@ -29,17 +43,25 @@ impl PgDriver {
         Ok(())
     }
 
-    /// The options, and over ssh the tunnel they point at: the url's host
-    /// and port as seen from the ssh host (`localhost` is the ssh host).
-    async fn connect_options(conn: &Connection) -> DbResult<(PgConnectOptions, Option<super::ssh::Tunnel>)> {
+    /// The options, and over ssh or a proxy the local forward they point
+    /// at: to the url's host and port as seen from the ssh host (`localhost`
+    /// is the ssh host), or as the proxy resolves it.
+    async fn connect_options(conn: &Connection) -> DbResult<(PgConnectOptions, Option<Hop>)> {
         let opts = Self::options(conn)?;
-        let Some(ssh) = &conn.ssh else { return Ok((opts, None)) };
+        if conn.ssh.is_none() && conn.proxy.is_none() {
+            return Ok((opts, None));
+        }
         let host = match opts.get_host() {
             h if h.is_empty() || h.starts_with('/') => "localhost".to_string(),
             h => h.to_string(),
         };
-        let tunnel = super::ssh::Tunnel::open(ssh, &host, opts.get_port()).await.map_err(|e| format!("'{}': {e}", conn.name))?;
-        Ok((opts.host("127.0.0.1").port(tunnel.port), Some(tunnel)))
+        let named = |e: String| format!("'{}': {e}", conn.name);
+        let hop = match (&conn.ssh, &conn.proxy) {
+            (Some(ssh), _) => Hop::Ssh(super::ssh::Tunnel::open(ssh, &host, opts.get_port()).await.map_err(named)?),
+            (None, Some(p)) => Hop::Proxy(super::proxy::Forward::open(p, &host, opts.get_port()).await.map_err(named)?),
+            (None, None) => unreachable!(),
+        };
+        Ok((opts.host("127.0.0.1").port(hop.port()), Some(hop)))
     }
 
     fn options(conn: &Connection) -> DbResult<PgConnectOptions> {
@@ -337,7 +359,10 @@ fn query_on<'a>(c: &'a mut PgConnection, sql: &'a str, max_rows: Option<usize>) 
 #[async_trait::async_trait]
 impl Driver for PgDriver {
     fn healthy(&self) -> bool {
-        self.tunnel.as_ref().is_none_or(|t| t.alive())
+        self.tunnel.as_ref().is_none_or(|t| match t {
+            Hop::Ssh(t) => t.alive(),
+            Hop::Proxy(_) => true,
+        })
     }
 
     async fn query(&self, sql: &str, max_rows: Option<usize>) -> DbResult<QueryResult> {
@@ -383,6 +408,22 @@ impl Driver for PgDriver {
         .await
         .map_err(|e| e.to_string())?;
         Ok(rows.into_iter().map(|(s, name)| TableRef { schema: Some(s), name }).collect())
+    }
+
+    async fn schema(&self) -> DbResult<super::Schema> {
+        // pg_attribute rather than information_schema.columns: format_type
+        // spells types as you'd write them (`varchar(20)`, `int4[]`, enums by name).
+        let r = self
+            .query(
+                "select n.nspname::text, c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod) \
+                 from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace \
+                 where c.relkind in ('r', 'v', 'm', 'p', 'f') and a.attnum > 0 and not a.attisdropped \
+                 and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg_toast%' \
+                 order by n.nspname = 'public' desc, 1, 2, a.attnum",
+                None,
+            )
+            .await?;
+        Ok(super::group_schema(r))
     }
 
     async fn columns(&self, t: &TableRef) -> DbResult<Vec<ColumnInfo>> {

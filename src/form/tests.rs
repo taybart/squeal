@@ -33,7 +33,7 @@ fn problems_block_saving() {
     let rows = |f: &ConnForm| f.problems().iter().map(|p| p.row).collect::<Vec<_>>();
     assert_eq!(rows(&f), [Row::Name, Row::Target]);
     type_in(&mut f, Row::Name, "pg dev");
-    assert!(f.problems()[0].text.contains("settings.lua already has \"pg dev\""));
+    assert!(f.problems()[0].text.contains("config.lua already has \"pg dev\""));
     type_in(&mut f, Row::Name, "  pg staging ");
     assert_eq!(f.name, "pg staging"); // trimmed
     type_in(&mut f, Row::Target, "postgres://deploy:hunter2@db/app");

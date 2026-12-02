@@ -70,7 +70,7 @@ impl Tabs {
 pub struct Item {
     pub buf: i64,
     pub name: String,
-    /// The connection's badge: (label, color spec) from settings.lua.
+    /// The connection's badge: (label, color spec) from config.lua.
     pub badge: Option<(String, Option<String>)>,
     pub production: bool,
     pub modified: bool,

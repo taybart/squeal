@@ -69,7 +69,7 @@ pub struct NvimView {
     border_drag: Option<crate::layout::Border>,
     /// What the menu bar was last built from: (settings_seq, active connection).
     menu_for: (u64, Option<String>),
-    /// Follows macOS light/dark for settings.lua's `background = 'system'`.
+    /// Follows macOS light/dark for config.lua's `background = 'system'`.
     _appearance: Option<gpui::Subscription>,
     /// The launcher was open last render (to read the clipboard once it opens).
     launcher_open: bool,
@@ -429,7 +429,7 @@ impl Render for NvimView {
             self.ws.offer_clipboard_to_launcher(text, &self.app);
         }
         self.launcher_open = launcher;
-        // Font: SQUEAL_FONT > settings.lua `font` > 'guifont' > Menlo.
+        // Font: SQUEAL_FONT > config.lua `font` > 'guifont' > Menlo.
         // nvim 0.12 ships a default guifont, so ours has to win over it.
         let req = match &self.font_env {
             Some(env) => FontSpec::parse(env),
