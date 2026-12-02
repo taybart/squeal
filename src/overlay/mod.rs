@@ -54,6 +54,9 @@ pub struct Overlay<'a> {
     pub vp: Size<Pixels>,
     /// Grid origin offset inside the window.
     pub pad: f32,
+    /// (cols, rows) of the grid the overlays anchor to: nvim's in the main
+    /// window, the pane window's own when you type there (`prompt_overlays`).
+    pub grid: (usize, usize),
 }
 
 /// Where the cmdline panel ended up, so a cmdline popupmenu can anchor to it.
@@ -83,14 +86,13 @@ impl Overlay<'_> {
     /// Distance from the window bottom to the grid bottom. The grid rarely
     /// fills the window exactly, so anchor to the grid, not the window.
     fn grid_inset(&self) -> f32 {
-        let grid_bottom = self.pad + self.frame.rows.len() as f32 * self.ch();
+        let grid_bottom = self.pad + self.grid.1 as f32 * self.ch();
         (f32::from(self.vp.height) - grid_bottom).max(0.0)
     }
 
     /// Distance from the window right edge to the grid's right edge.
     fn grid_inset_right(&self) -> f32 {
-        let cols = self.frame.rows.first().map_or(0, |r| r.cells.len());
-        (f32::from(self.vp.width) - (self.pad + cols as f32 * self.cw())).max(0.0)
+        (f32::from(self.vp.width) - (self.pad + self.grid.0 as f32 * self.cw())).max(0.0)
     }
 
     fn attr(&self, id: u32) -> HlAttr {

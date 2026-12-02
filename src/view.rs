@@ -503,6 +503,10 @@ impl NvimView {
             m,
             vp,
             pad: PAD,
+            grid: (
+                frame.rows.first().map_or(0, |r| r.cells.len()),
+                frame.rows.len(),
+            ),
         };
         let mut out = Vec::new();
 
@@ -574,7 +578,12 @@ impl NvimView {
     /// What a pane's window draws of nvim's UI while you type in it
     /// (`prompt_pane`): messages, :messages, the cmdline and its completion
     /// menu, over a window of size `vp`.
-    pub(super) fn prompt_overlays(&self, vp: gpui::Size<gpui::Pixels>) -> Vec<gpui::AnyElement> {
+    /// `grid` is that window's (cols, rows), so the cmdline docks on its last row.
+    pub(super) fn prompt_overlays(
+        &self,
+        vp: gpui::Size<gpui::Pixels>,
+        grid: (usize, usize),
+    ) -> Vec<gpui::AnyElement> {
         let (Some(frame), Some(font), Some(m)) = (&self.frame, &self.font, self.metrics) else {
             return Vec::new();
         };
@@ -586,6 +595,7 @@ impl NvimView {
             m,
             vp,
             pad: PAD,
+            grid,
         };
         let mut out = Vec::new();
         let visible: Vec<&ext::Message> =

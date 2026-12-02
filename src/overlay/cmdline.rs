@@ -84,7 +84,7 @@ impl Overlay<'_> {
             CmdlinePos::Bottom => {
                 // Cover the last grid row (and grow upward for blocks), cell-aligned
                 // so text sits exactly where nvim's own cmdline would.
-                let grid_rows = self.frame.rows.len().max(1);
+                let grid_rows = self.grid.1.max(1);
                 let height = rows as f32 * self.ch();
                 let top = self.pad + grid_rows as f32 * self.ch() - height;
                 let (_, mbg) = self.colors(&["MsgArea", "Normal"]);
