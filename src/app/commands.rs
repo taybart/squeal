@@ -45,14 +45,12 @@ impl App {
                 }
             }
             "explorer" if cmd.args.first().is_some_and(|a| a == "toggle") => self.toggle_request = Some(Focus::Explorer),
+            "explorer" if cmd.args.first().is_some_and(|a| a == "window") => self.window_request = Some(crate::panes::Pane::Explorer),
+            "results" if cmd.args.first().is_some_and(|a| a == "window") => self.window_request = Some(crate::panes::Pane::Results),
             "explorer" => self.focus_request = Some(Focus::Explorer),
             "results" if cmd.args.first().is_some_and(|a| a == "toggle") => self.toggle_request = Some(Focus::Results),
-            "inspector" => {
-                self.inspector_request = Some(match cmd.args.first().map(String::as_str) {
-                    Some("window") => super::InspectorRequest::Window,
-                    _ => super::InspectorRequest::Toggle,
-                })
-            }
+            "inspector" if cmd.args.first().is_some_and(|a| a == "window") => self.window_request = Some(crate::panes::Pane::Inspector),
+            "inspector" => self.inspector_toggle = true,
             "save" => {
                 self.save_request = Some(match cmd.args.first().map(String::as_str) {
                     // Internal: `:w` in the grid (init.lua), and its dialog's answer.

@@ -1,8 +1,12 @@
-//! The macOS menu bar: squeal → Settings… (⌘,) and Quit, and a Connection
+//! The macOS menu bar: squeal → Settings… (⌘,) and Quit, a Connection
 //! menu with every connection (the active one checked), New/Edit, Reload
-//! Settings and Show Connections (⌘O: the launcher). Rebuilt when settings reload or the
-//! active connection changes. The view handles the actions.
+//! Settings and Show Connections (⌘O: the launcher), and a View menu to show
+//! or hide each pane (checked when showing) and pop it out into its own
+//! window or dock it back. Rebuilt when settings reload, the active
+//! connection changes, or a pane is shown, hidden, popped out or docked.
+//! The view handles the actions.
 
+use crate::panes::Pane;
 use crate::settings::{Connection, Settings};
 use gpui::{actions, App, KeyBinding, Menu, MenuItem};
 
@@ -17,6 +21,23 @@ actions!(
 pub struct Connect {
     pub name: String,
 }
+
+/// View menu item: show or hide a pane.
+#[derive(Clone, PartialEq, Debug, gpui::Action)]
+#[action(namespace = squeal, no_json)]
+pub struct TogglePane {
+    pub pane: Pane,
+}
+
+/// View menu item: pop a pane out into its own window, or dock it back.
+#[derive(Clone, PartialEq, Debug, gpui::Action)]
+#[action(namespace = squeal, no_json)]
+pub struct TogglePaneWindow {
+    pub pane: Pane,
+}
+
+/// Each pane's state, for the View menu: (pane, showing, in its own window).
+pub type PaneStates = Vec<(Pane, bool, bool)>;
 
 /// Call once at startup. Keybindings run before the view's key handler, so
 /// these keys never reach nvim. ⌘O is the launcher's only outside the
@@ -72,7 +93,24 @@ fn connection_items(settings: &Settings, active: Option<&str>) -> Vec<MenuItem> 
     items
 }
 
-pub fn set(cx: &mut App, settings: &Settings, active: Option<&str>) {
+/// The View menu: show/hide each pane, then pop out / dock each.
+fn view_items(panes: &PaneStates) -> Vec<MenuItem> {
+    let mut items: Vec<MenuItem> = panes
+        .iter()
+        .map(|&(pane, shown, _)| {
+            let mark = if shown { "✓ " } else { "    " };
+            MenuItem::action(format!("{mark}{}", pane.title()), TogglePane { pane })
+        })
+        .collect();
+    items.push(MenuItem::separator());
+    items.extend(panes.iter().map(|&(pane, _, detached)| {
+        let what = if detached { "Dock" } else { "Pop Out" };
+        MenuItem::action(format!("{what} {}", pane.title()), TogglePaneWindow { pane })
+    }));
+    items
+}
+
+pub fn set(cx: &mut App, settings: &Settings, active: Option<&str>, panes: &PaneStates) {
     cx.set_menus(vec![
         Menu {
             name: "squeal".into(),
@@ -83,6 +121,7 @@ pub fn set(cx: &mut App, settings: &Settings, active: Option<&str>) {
             ],
         },
         Menu { name: "Connection".into(), items: connection_items(settings, active) },
+        Menu { name: "View".into(), items: view_items(panes) },
     ]);
 }
 
@@ -100,6 +139,15 @@ mod tests {
                 _ => "?".into(),
             })
             .collect()
+    }
+
+    #[test]
+    fn view_menu_checks_showing_panes() {
+        let panes = vec![(Pane::Explorer, true, false), (Pane::Results, true, true), (Pane::Inspector, false, false)];
+        assert_eq!(
+            names(&view_items(&panes)),
+            ["✓ Explorer", "✓ Results", "    Inspector", "-", "Pop Out Explorer", "Dock Results", "Pop Out Inspector"]
+        );
     }
 
     #[test]

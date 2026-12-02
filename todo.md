@@ -44,11 +44,15 @@
 - [x] organize connections into folders (nested tables; launcher folder column, menu submenus, form folder row)
 - [x] checkbox to toggle between uri and connection by parts (username, database, host, port, etc)
 - [x] instead of starting on neovim with connection as a sidebar. fuzzy search connections with conn info aside from the name in the results. hitting `:` would start how we currently start (the user is likely trying to edit a file or the settings)
-- [ ] maybe allow panels to be their own windows
-    - [x] row inspector (`:Squeal inspector window`)
-    - [ ] results grid (inline cell field + cmdline have to draw in its window)
-    - [ ] explorer
+- [x] maybe allow panels to be their own windows (`:Squeal <pane> window`, "Pop out" on right-click, View menu)
+    - [x] row inspector
+    - [x] results grid (inline cell field draws in its window; `:` brings the main window forward for the cmdline)
+    - [x] explorer
+    - [ ] remember pane windows (open + position) across launches
+    - [ ] cmdline in the grid's window for `:w` instead of bringing the main window forward
+- [x] "Hide" on every pane's right-click menu; View menu to show/hide panes
 - [x] allow temp hiding of panels that aren't useful all the time like schema panel (⌘B explorer, ⌘J results)
+- [ ] middleclick close tab
 
 # bugs
 - [x] when the results table is saved, it scrolls to the bottom right instead of staying where it is

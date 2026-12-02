@@ -1,118 +1,241 @@
-//! Panes in their own windows (`:Squeal inspector window`). The main view
-//! keeps all the state; a pane window holds a handle to it, redraws whenever
-//! it changes, and hands its keys, clicks and wheel back to it. Only the row
-//! inspector pops out so far.
+//! Panes in their own windows (`:Squeal <pane> window`, "Pop out" on a
+//! pane's right-click menu, the View menu). The main view keeps all the
+//! state; a pane window holds a handle to it, redraws whenever it changes,
+//! and hands its keys, clicks and wheel back to it.
+//!
+//! Focus follows the window in front: bringing a pane's window forward
+//! focuses that pane, and bringing the main one forward takes focus back
+//! from a pane that isn't in it. When a key or pick does something that
+//! shows in another window (`:` goes to nvim's cmdline, `i` in the
+//! inspector opens a field over the grid), that window comes forward.
 
 use super::{NvimView, PAD};
-use crate::panes::{Focus, Painter};
+use crate::menu;
+use crate::panes::{Focus, Painter, Pane};
 use crate::theme::Theme;
 use gpui::{
     canvas, div, point, prelude::*, px, rgb, size, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, ScrollDelta, ScrollWheelEvent, Subscription, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollWheelEvent,
+    Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
 };
 
-/// The inspector window, from the main view's side.
+/// A pane's window, from the main view's side.
+#[derive(Default)]
 pub enum WinState {
+    #[default]
     Closed,
     /// Asked for; it opens after this frame.
     Opening,
     Open(WindowHandle<PaneWindow>),
 }
 
+/// Bring a window forward, after the current update.
+fn activate(w: AnyWindowHandle, cx: &mut App) {
+    cx.defer(move |cx| {
+        let _ = w.update(cx, |_, w, _| w.activate_window());
+    });
+}
+
 impl NvimView {
-    /// Open or close the inspector's window to match the workspace. Windows
-    /// can't open or close mid-render, so it happens right after.
+    /// Open or close pane windows to match the workspace, and bring forward
+    /// the one focus moved to. Windows can't open or close mid-render, so it
+    /// happens right after.
     pub(super) fn sync_windows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let want = self.ws.inspector_detached;
-        match (&self.inspector_win, want) {
-            (WinState::Closed, true) => {
-                self.inspector_win = WinState::Opening;
-                let (main, main_win) = (cx.entity(), window.window_handle());
-                cx.defer(move |cx| {
-                    let h = PaneWindow::open(main.clone(), main_win, cx);
-                    main.update(cx, |v, cx| {
-                        match h {
-                            Some(h) if v.ws.inspector_detached => v.inspector_win = WinState::Open(h),
-                            // Docked again before it opened.
-                            Some(h) => {
-                                v.inspector_win = WinState::Closed;
-                                close(h, cx);
+        let main_win = window.window_handle();
+        for p in Pane::ALL {
+            let want = self.ws.is_detached(p);
+            let state = self.windows.entry(p).or_default();
+            match (&*state, want) {
+                (WinState::Closed, true) => {
+                    *state = WinState::Opening;
+                    let main = cx.entity();
+                    cx.defer(move |cx| {
+                        let h = PaneWindow::open(p, main.clone(), main_win, cx);
+                        main.update(cx, |v, cx| {
+                            let state = v.windows.entry(p).or_default();
+                            match h {
+                                Some(h) if v.ws.is_detached(p) => *state = WinState::Open(h),
+                                // Docked again before it opened.
+                                Some(h) => {
+                                    *state = WinState::Closed;
+                                    close(h, cx);
+                                }
+                                None => {
+                                    *state = WinState::Closed;
+                                    v.ws.pane_window_closed(p);
+                                    v.nvim.echo(&format!("squeal: couldn't open the {} window", p.name()), "ErrorMsg");
+                                }
                             }
-                            None => {
-                                v.inspector_win = WinState::Closed;
-                                v.ws.inspector_detached = false;
-                                v.nvim.echo("squeal: couldn't open the inspector's window", "ErrorMsg");
-                            }
-                        }
-                        cx.notify();
+                            cx.notify();
+                        });
                     });
-                });
+                }
+                (WinState::Open(h), false) => {
+                    let h = *h;
+                    *state = WinState::Closed;
+                    cx.defer(move |cx| close(h, cx));
+                }
+                _ => {}
             }
-            (WinState::Open(h), false) => {
-                let h = *h;
-                self.inspector_win = WinState::Closed;
-                cx.defer(move |cx| close(h, cx));
+        }
+        // Focus moved on its own (a `<C-w>` motion, a command, the grid taking
+        // focus for a table opened in the explorer's window): to its window,
+        // if squeal is the app in front.
+        if self.ws.focus != self.last_focus {
+            self.last_focus = self.ws.focus;
+            if let Some(front) = cx.active_window() {
+                let target = match self.home(None) {
+                    Some(p) => self.pane_win(p),
+                    None => Some(main_win),
+                };
+                if let Some(h) = target.filter(|h| *h != front) {
+                    activate(h, cx);
+                }
             }
-            _ => {}
         }
     }
 
-    /// The window was closed from its title bar or ⌘W.
-    fn inspector_window_closed(&mut self, cx: &mut Context<Self>) {
-        self.inspector_win = WinState::Closed;
-        self.ws.inspector_window_closed();
-        cx.notify();
+    /// `p`'s window, if it's open.
+    fn pane_win(&self, p: Pane) -> Option<AnyWindowHandle> {
+        match self.windows.get(&p)? {
+            WinState::Open(h) => Some((*h).into()),
+            _ => None,
+        }
     }
 
-    /// A key in the inspector's window: the grid's keys (`j`/`k` change the
-    /// row, `h`/`l` the field), as if the grid had focus. True if what it
-    /// did happens in the main window (an open cell field, nvim's cmdline,
-    /// a dialog), so that should come forward.
-    fn inspector_key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
-        if !self.main_modal() && self.ws.results.is_some() {
-            self.ws.set_focus(Focus::Results);
+    /// The main window came forward: a pane in another window can't keep focus.
+    pub(super) fn main_activated(&mut self, cx: &mut Context<Self>) {
+        if self.home(None).is_some() {
+            self.ws.set_focus(Focus::Editor);
+            self.last_focus = Focus::Editor;
+            self.report_focus();
+            cx.notify();
+        }
+    }
+
+    /// `p`'s window came forward: its pane takes focus.
+    fn pane_activated(&mut self, p: Pane, cx: &mut Context<Self>) {
+        if self.main_modal() || (p.focus() == Focus::Results && self.ws.results.is_none()) {
+            return;
+        }
+        if self.ws.focus != p.focus() {
+            self.ws.set_focus(p.focus());
             self.report_focus();
         }
-        self.key(ks, cx);
+        self.last_focus = self.ws.focus;
         cx.notify();
-        self.wants_main()
+    }
+
+    /// `p`'s window was closed from its title bar or ⌘W.
+    fn pane_window_closed(&mut self, p: Pane, cx: &mut Context<Self>) {
+        self.windows.insert(p, WinState::Closed);
+        self.ws.pane_window_closed(p);
+        self.report_focus();
+        cx.notify();
     }
 
     /// Something that lives in the main window is up: a dialog, the
     /// launcher, or a right-click menu opened there.
     fn main_modal(&self) -> bool {
-        self.ws.form.is_some() || self.ws.launcher.is_some() || self.ws.menu.as_ref().is_some_and(|m| !m.detached)
+        self.ws.form.is_some() || self.ws.launcher.is_some() || self.ws.menu.as_ref().is_some_and(|m| m.window.is_none())
     }
 
-    /// After a key or menu pick in the inspector's window: what it did
-    /// happens in the main window (an open cell field, nvim's cmdline, a
-    /// dialog), so that should come forward.
-    fn wants_main(&self) -> bool {
-        self.main_modal() || self.ws.focus != Focus::Results || self.ws.field_open()
+    /// Which window what has focus shows in (None: the main one). `from`:
+    /// the pane window the input came from, which keeps it if it shows
+    /// there (the inspector's window, with the grid focused).
+    fn home(&self, from: Option<Pane>) -> Option<Pane> {
+        if let Some(p) = self.ws.menu.as_ref().and_then(|m| m.window) {
+            return Some(p);
+        }
+        if self.main_modal() {
+            return None;
+        }
+        let out = |p: Pane| self.ws.is_detached(p).then_some(p);
+        match self.ws.focus {
+            Focus::Editor => None,
+            Focus::Explorer => out(Pane::Explorer),
+            // An open field is drawn over the grid.
+            Focus::Results if self.ws.field_open() => out(Pane::Results),
+            Focus::Results if from == Some(Pane::Inspector) => Some(Pane::Inspector),
+            Focus::Results => out(Pane::Results),
+        }
     }
 
-    /// What the inspector's window paints: None until the main window has
-    /// drawn once (font, metrics, colors).
-    fn inspector_paint(&self) -> Option<InspectorPaint> {
+    /// After input in `from`'s window: bring forward the window it shows in.
+    fn follow(&self, from: Pane, main_win: AnyWindowHandle, cx: &mut App) {
+        match self.home(Some(from)) {
+            Some(p) if p == from => {}
+            Some(p) => {
+                if let Some(h) = self.pane_win(p) {
+                    activate(h, cx);
+                }
+            }
+            None => activate(main_win, cx),
+        }
+    }
+
+    /// A key in `p`'s window: that pane's keys (the grid's in the inspector:
+    /// `j`/`k` change the row, `h`/`l` the field).
+    fn pane_window_key(&mut self, p: Pane, ks: &gpui::Keystroke, cx: &mut Context<Self>) {
+        // A grid field open over the inspector's grid keeps its keys.
+        let field_elsewhere = p == Pane::Inspector && self.ws.field_open();
+        if !self.main_modal() && !field_elsewhere && self.ws.menu.is_none() {
+            self.pane_activated(p, cx);
+        }
+        self.key(ks, cx);
+        cx.notify();
+    }
+
+    /// What `p`'s window paints: None until the main window has drawn once
+    /// (font, metrics, colors).
+    fn pane_paint(&self, p: Pane) -> Option<PanePaint> {
         let frame = self.frame.as_ref()?;
         let t = Theme::from_frame(frame);
-        let view = self.ws.results.clone();
-        let badge = view.as_ref().and_then(|v| self.ws.badge(&v.set.conn, &t));
-        let menu = self.ws.menu.clone().filter(|m| m.detached);
-        Some(InspectorPaint { font: self.font.clone()?, m: self.metrics?, t, bg: frame.default_bg, view, badge, menu })
+        let menu = self.ws.menu.clone().filter(|m| m.window == Some(p));
+        let content = match p {
+            Pane::Explorer => {
+                let badge = self.ws.explorer.conn.as_deref().and_then(|c| self.ws.badge(c, &t));
+                Content::Explorer(self.ws.explorer.clone(), badge)
+            }
+            Pane::Results | Pane::Inspector => match self.ws.results.clone() {
+                None => Content::Empty,
+                Some(v) => {
+                    let badge = self.ws.badge(&v.set.conn, &t);
+                    if p == Pane::Inspector {
+                        Content::Inspector(v, badge)
+                    } else {
+                        let field = self.ws.detached_field_rect().filter(|_| self.field_grid().is_some());
+                        Content::Results(v, badge, field.map(|r| (r, frame.clone())))
+                    }
+                }
+            },
+        };
+        let focused = self.ws.focus == p.focus();
+        Some(PanePaint { font: self.font.clone()?, m: self.metrics?, t, bg: frame.default_bg, content, menu, focused })
     }
 }
 
-struct InspectorPaint {
+enum Content {
+    Empty,
+    Explorer(crate::panes::explorer::ExplorerView, Option<crate::panes::Badge>),
+    Inspector(crate::panes::results::ResultsView, Option<crate::panes::Badge>),
+    /// The grid, and an open cell field: (col, row, width) and nvim's frame.
+    Results(
+        crate::panes::results::ResultsView,
+        Option<crate::panes::Badge>,
+        Option<((usize, usize, usize), std::sync::Arc<crate::grid::Frame>)>,
+    ),
+}
+
+struct PanePaint {
     font: crate::render::ResolvedFont,
     m: crate::render::CellMetrics,
     t: Theme,
     bg: u32,
-    view: Option<crate::panes::results::ResultsView>,
-    badge: Option<crate::panes::Badge>,
+    content: Content,
     /// Its right-click menu, when open.
     menu: Option<crate::context_menu::ContextMenu>,
+    focused: bool,
 }
 
 fn close(h: WindowHandle<PaneWindow>, cx: &mut App) {
@@ -120,28 +243,37 @@ fn close(h: WindowHandle<PaneWindow>, cx: &mut App) {
 }
 
 pub struct PaneWindow {
+    pane: Pane,
     main: WeakEntity<NvimView>,
     main_win: AnyWindowHandle,
     focus: FocusHandle,
     /// Size in cells, as last told to the workspace.
     size: (usize, usize),
     scroll_acc: f32,
+    scroll_acc_x: f32,
+    /// A left press in the grid, so moves drag (column edge or row selection).
+    pressed: bool,
     _subs: Vec<Subscription>,
 }
 
 impl PaneWindow {
-    fn open(main: Entity<NvimView>, main_win: AnyWindowHandle, cx: &mut App) -> Option<WindowHandle<Self>> {
-        let bounds = Bounds::centered(None, size(px(440.), px(640.)), cx);
+    fn open(pane: Pane, main: Entity<NvimView>, main_win: AnyWindowHandle, cx: &mut App) -> Option<WindowHandle<Self>> {
+        let (w, h) = match pane {
+            Pane::Explorer => (300., 640.),
+            Pane::Results => (900., 420.),
+            Pane::Inspector => (440., 640.),
+        };
+        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some("squeal: inspector".into()), ..Default::default() }),
+            titlebar: Some(TitlebarOptions { title: Some(format!("squeal: {}", pane.name()).into()), ..Default::default() }),
             ..Default::default()
         };
         cx.open_window(opts, |window, cx| {
             let weak = main.downgrade();
             window.on_window_should_close(cx, move |_, cx| {
                 if let Some(main) = weak.upgrade() {
-                    main.update(cx, |v, cx| v.inspector_window_closed(cx));
+                    main.update(cx, |v, cx| v.pane_window_closed(pane, cx));
                 }
                 true
             });
@@ -149,10 +281,27 @@ impl PaneWindow {
                 let subs = vec![
                     // Redraw with the main view (its every frame and change).
                     cx.observe(&main, |_, _, cx| cx.notify()),
-                    // The statusline shows focus.
-                    cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+                    // Coming forward focuses the pane.
+                    cx.observe_window_activation(window, move |this: &mut PaneWindow, window, cx| {
+                        if !window.is_window_active() {
+                            return;
+                        }
+                        if let Some(main) = this.main.upgrade() {
+                            main.update(cx, |v, cx| v.pane_activated(pane, cx));
+                        }
+                    }),
                 ];
-                PaneWindow { main: main.downgrade(), main_win, focus: cx.focus_handle(), size: (0, 0), scroll_acc: 0.0, _subs: subs }
+                PaneWindow {
+                    pane,
+                    main: main.downgrade(),
+                    main_win,
+                    focus: cx.focus_handle(),
+                    size: (0, 0),
+                    scroll_acc: 0.0,
+                    scroll_acc_x: 0.0,
+                    pressed: false,
+                    _subs: subs,
+                }
             });
             window.focus(&view.read(cx).focus.clone());
             view
@@ -160,69 +309,115 @@ impl PaneWindow {
         .ok()
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// Run `f` on the main view, then bring forward the window its result shows in.
+    fn with_main(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut NvimView, &mut Context<NvimView>)) {
         let Some(main) = self.main.upgrade() else { return };
+        let (pane, main_win) = (self.pane, self.main_win);
+        main.update(cx, |v, cx| {
+            f(v, cx);
+            v.follow(pane, main_win, cx);
+        });
+    }
+
+    fn menu_action(&mut self, a: &dyn gpui::Action, cx: &mut Context<Self>) {
+        let a = a.boxed_clone();
+        self.with_main(cx, |v, cx| v.menu_action(a.as_ref(), cx));
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let ks = &ev.keystroke;
+        let ks = ev.keystroke.clone();
+        let pane = self.pane;
         // ⌘W closes this window, not nvim's tab.
         if ks.modifiers.platform && ks.key == "w" {
-            main.update(cx, |v, cx| v.inspector_window_closed(cx));
+            if let Some(main) = self.main.upgrade() {
+                main.update(cx, |v, cx| v.pane_window_closed(pane, cx));
+            }
             window.remove_window();
             return;
         }
-        if main.update(cx, |v, cx| v.inspector_key(ks, cx)) {
-            let _ = self.main_win.update(cx, |_, w, _| w.activate_window());
-        }
+        self.with_main(cx, |v, cx| v.pane_window_key(pane, &ks, cx));
     }
 
-    /// Window position → (col, row) in this window's cells.
-    fn cell_at(&self, pos: gpui::Point<gpui::Pixels>, cx: &App) -> Option<(usize, usize)> {
+    /// Window position → (col, row) in this window's cells (off the top or
+    /// left edge: the first cell).
+    fn cell_at(&self, pos: gpui::Point<Pixels>, cx: &App) -> Option<(usize, usize)> {
         let m = self.main.upgrade()?.read(cx).metrics?;
-        let col = (f32::from(pos.x) - PAD) / f32::from(m.cell_w);
-        let row = (f32::from(pos.y) - PAD) / f32::from(m.cell_h);
-        (col >= 0.0 && row >= 0.0).then_some((col as usize, row as usize))
+        let col = ((f32::from(pos.x) - PAD) / f32::from(m.cell_w)).max(0.0);
+        let row = ((f32::from(pos.y) - PAD) / f32::from(m.cell_h)).max(0.0);
+        Some((col as usize, row as usize))
     }
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(main) = self.main.upgrade() else { return };
-        let (col, row) = self.cell_at(ev.position, cx).unwrap_or((usize::MAX, usize::MAX));
-        let wants_main = main.update(cx, |v, cx| {
-            // The menu is open: pick an item, or close it.
+        let Some((col, row)) = self.cell_at(ev.position, cx) else { return };
+        let (pane, count) = (self.pane, ev.click_count);
+        let mut pressed = false;
+        self.with_main(cx, |v, cx| {
+            // A menu is open: pick an item, or close it.
             if v.ws.menu.is_some() {
-                let action = v.ws.menu_click(col, row, &mut v.app);
+                let here = v.ws.menu.as_ref().is_some_and(|m| m.window == Some(pane));
+                let action = if here { v.ws.menu_click(col, row, &mut v.app) } else { v.ws.menu_click(usize::MAX, usize::MAX, &mut v.app) };
                 v.run_action(action, cx);
-                return v.wants_main();
+                return;
             }
-            if row != usize::MAX {
-                v.ws.inspector_click(row);
-                v.report_focus();
+            if v.main_modal() {
+                return;
             }
+            match pane {
+                Pane::Inspector => v.ws.inspector_click(row),
+                Pane::Explorer => v.ws.click(Focus::Explorer, col, row, count, &mut v.app),
+                Pane::Results => {
+                    if v.detached_field_click(col, row) {
+                        return;
+                    }
+                    v.ws.click(Focus::Results, col, row, count, &mut v.app);
+                    pressed = true;
+                }
+            }
+            v.report_focus();
             cx.notify();
-            false
         });
-        if wants_main {
-            let _ = self.main_win.update(cx, |_, w, _| w.activate_window());
+        self.pressed = pressed;
+    }
+
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.pressed) {
+            if let Some(main) = self.main.upgrade() {
+                main.update(cx, |v, cx| {
+                    v.ws.end_drag();
+                    cx.notify();
+                });
+            }
         }
     }
 
-    /// Right-click: the inspector's menu, on the field under the pointer.
+    /// Right-click: the pane's menu, with its cursor moved under the pointer.
     fn on_right_down(&mut self, ev: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let (Some((col, row)), Some(main)) = (self.cell_at(ev.position, cx), self.main.upgrade()) else { return };
-        let (cols, rows) = self.size;
-        main.update(cx, |v, cx| {
+        let Some((col, row)) = self.cell_at(ev.position, cx) else { return };
+        let (pane, (cols, rows)) = (self.pane, self.size);
+        self.with_main(cx, |v, cx| {
             if v.ws.field_open() {
                 v.app.commit_field();
             }
-            v.ws.open_inspector_menu(row, col, row, cols, rows, true);
+            let at = (col, row, cols, rows);
+            match pane {
+                Pane::Inspector => v.ws.open_inspector_menu(row, col, row, cols, rows, Some(pane)),
+                p => v.ws.open_pane_menu(p.focus(), col, row, false, at, Some(pane)),
+            };
             v.report_focus();
             cx.notify();
         });
     }
 
-    fn on_mouse_move(&mut self, ev: &gpui::MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (Some((col, row)), Some(main)) = (self.cell_at(ev.position, cx), self.main.upgrade()) else { return };
+        let (pane, pressed) = (self.pane, self.pressed && ev.pressed_button == Some(MouseButton::Left));
         main.update(cx, |v, cx| {
-            if v.ws.menu.as_ref().is_some_and(|m| m.detached) && v.ws.menu_hover(col, row) {
+            if v.ws.menu.as_ref().is_some_and(|m| m.window == Some(pane)) {
+                if v.ws.menu_hover(col, row) {
+                    cx.notify();
+                }
+            } else if pressed && v.ws.drag(col, row) {
                 cx.notify();
             }
         });
@@ -238,17 +433,53 @@ impl PaneWindow {
             });
             return;
         }
-        self.scroll_acc += match ev.delta {
-            ScrollDelta::Pixels(p) => f32::from(p.y) / f32::from(m.cell_h),
-            ScrollDelta::Lines(l) => l.y,
+        // Positive is wheel up / left: earlier rows / columns.
+        let (lines, cells) = match ev.delta {
+            ScrollDelta::Pixels(p) => (f32::from(p.y) / f32::from(m.cell_h), f32::from(p.x) / f32::from(m.cell_w)),
+            ScrollDelta::Lines(l) => (l.y, l.x * super::SIDE_STEP),
         };
+        self.scroll_acc += lines;
+        self.scroll_acc_x += cells;
         let whole = self.scroll_acc.trunc();
         self.scroll_acc -= whole;
-        if whole != 0.0 {
-            main.update(cx, |v, cx| {
-                v.ws.inspector_scroll(-(whole as isize));
-                cx.notify();
-            });
+        let side = (self.scroll_acc_x / super::SIDE_STEP).trunc();
+        self.scroll_acc_x -= side * super::SIDE_STEP;
+        if whole == 0.0 && side == 0.0 {
+            return;
+        }
+        let pane = self.pane;
+        main.update(cx, |v, cx| {
+            match pane {
+                Pane::Inspector => v.ws.inspector_scroll(-(whole as isize)),
+                p => {
+                    v.ws.scroll(p.focus(), -(whole as isize));
+                    v.ws.scroll_cols(p.focus(), -(side as isize));
+                }
+            }
+            cx.notify();
+        });
+    }
+}
+
+impl NvimView {
+    /// With a field open over the detached grid: a click on it goes to
+    /// nvim's field window (true); anywhere else keeps its value (false).
+    fn detached_field_click(&mut self, col: usize, row: usize) -> bool {
+        if !self.ws.field_open() {
+            return false;
+        }
+        let grid = self.field_grid().map(|g| g.grid);
+        match (self.ws.detached_field_rect(), grid) {
+            (Some((fc, fr, w)), Some(grid)) if row == fr && (fc..fc + w).contains(&col) => {
+                let c = (col - fc) as u64;
+                self.nvim.input_mouse_on(grid, "left", "press", "", 0, c);
+                self.nvim.input_mouse_on(grid, "left", "release", "", 0, c);
+                true
+            }
+            _ => {
+                self.app.commit_field();
+                false
+            }
         }
     }
 }
@@ -258,11 +489,25 @@ impl Render for PaneWindow {
         let root = div()
             .size_full()
             .track_focus(&self.focus)
+            // ⌘O opens the launcher here too (`menu::bind_keys`).
+            .key_context("workspace")
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_scroll_wheel(cx.listener(Self::on_scroll));
+            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            // The menu bar acts on the window in front: hand its actions to the main view.
+            .on_action(cx.listener(|w, a: &menu::OpenSettings, _, cx| w.menu_action(a, cx)))
+            .on_action(cx.listener(|w, a: &menu::NewConnection, _, cx| w.menu_action(a, cx)))
+            .on_action(cx.listener(|w, a: &menu::EditConnection, _, cx| w.menu_action(a, cx)))
+            .on_action(cx.listener(|w, a: &menu::ReloadSettings, _, cx| w.menu_action(a, cx)))
+            .on_action(cx.listener(|w, a: &menu::ShowConnections, _, cx| w.menu_action(a, cx)))
+            .on_action(cx.listener(|w, a: &menu::Connect, _, cx| w.menu_action(a, cx)))
+            .on_action(cx.listener(|w, a: &menu::TogglePane, _, cx| w.menu_action(a, cx)))
+            .on_action(cx.listener(|w, a: &menu::TogglePaneWindow, _, cx| w.menu_action(a, cx)))
+            .on_action(cx.listener(|w, a: &menu::Quit, _, cx| w.menu_action(a, cx)));
         let Some(main) = self.main.upgrade() else { return root };
         let Some(m) = main.read(cx).metrics else { return root };
         let win = window.viewport_size();
@@ -270,21 +515,42 @@ impl Render for PaneWindow {
         let rows = ((f32::from(win.height) - 2.0 * PAD) / f32::from(m.cell_h)).floor().max(1.0) as usize;
         if self.size != (cols, rows) {
             self.size = (cols, rows);
-            main.update(cx, |v, _| v.ws.set_detached_size(cols, rows));
+            let pane = self.pane;
+            main.update(cx, |v, _| v.ws.set_detached_size(pane, cols, rows));
         }
-        let Some(p) = main.read(cx).inspector_paint() else { return root };
-        let focused = window.is_window_active();
+        let Some(p) = main.read(cx).pane_paint(self.pane) else { return root };
         let root = root.bg(rgb(p.bg));
-        let Some(view) = p.view else {
+        // The inspector shows the window's focus; the others the pane's.
+        let focused = if self.pane == Pane::Inspector { window.is_window_active() } else { p.focused };
+        if let Content::Empty = p.content {
             return root.p(px(PAD)).text_color(rgb(p.t.fg)).font_family(p.font.family.clone()).child("no results");
-        };
+        }
         root.child(
             canvas(
                 |_, _, _| (),
                 move |b, (), window, cx| {
                     let origin = b.origin + point(px(PAD), px(PAD));
                     let painter = Painter { font: &p.font, m: p.m, origin };
-                    view.paint_inspector(&painter, window, cx, cols, rows, focused, &p.t, p.badge.as_ref());
+                    match &p.content {
+                        Content::Empty => {}
+                        Content::Explorer(v, badge) => v.paint(&painter, window, cx, cols, rows, focused, &p.t, badge.as_ref()),
+                        Content::Inspector(v, badge) => {
+                            v.paint_inspector(&painter, window, cx, cols, rows, focused, &p.t, badge.as_ref())
+                        }
+                        Content::Results(v, badge, field) => {
+                            v.paint(&painter, window, cx, cols, rows, focused, &p.t, badge.as_ref());
+                            // An open cell field: nvim's window, over the cell.
+                            if let Some(((fc, fr, w), f)) = field {
+                                if let Some(g) = &f.field {
+                                    let at = origin + point(p.m.cell_w * *fc as f32, p.m.cell_h * *fr as f32);
+                                    let clip = Bounds::new(at, size(p.m.cell_w * *w as f32, p.m.cell_h));
+                                    window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+                                        crate::render::paint_rows(f, &g.rows, g.cursor, &p.font, &p.m, at, window, cx);
+                                    });
+                                }
+                            }
+                        }
+                    }
                     if let Some(menu) = &p.menu {
                         let (x, y, _, _) = menu.rect;
                         let origin = origin + point(p.m.cell_w * x as f32, p.m.cell_h * y as f32);

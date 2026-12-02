@@ -17,7 +17,7 @@ mod complete;
 mod context_menu;
 mod form;
 mod grid_edit;
-mod inspector_window;
+mod pane_windows;
 mod keys;
 mod multigrid;
 mod onepassword;

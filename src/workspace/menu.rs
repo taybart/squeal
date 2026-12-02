@@ -4,7 +4,7 @@
 use super::{Action, Workspace};
 use crate::app::App;
 use crate::context_menu::{self, Context, ContextMenu, Do, Pick};
-use crate::panes::Focus;
+use crate::panes::{Focus, Pane};
 
 impl Workspace {
     /// A right-click at window cell (col, row). The pane takes focus and its
@@ -12,14 +12,31 @@ impl Workspace {
     /// `visual` is nvim's mode. False if there's nothing to open it on.
     pub fn open_menu(&mut self, col: usize, row: usize, visual: bool) -> bool {
         self.menu = None;
+        if let Some(r) = self.inspector_row(col, row) {
+            let (cols, rows) = (self.layout.cols, self.layout.rows);
+            return self.open_inspector_menu(r, col, row, cols, rows, None);
+        }
+        let Some((pane, c, r)) = self.hit(col, row) else { return false };
+        let (cols, rows) = (self.layout.cols, self.layout.rows);
+        self.open_pane_menu(pane, c, r, visual, (col, row, cols, rows), None)
+    }
+
+    /// A right-click in `pane` at its cell (c, r). `at`: where, in the
+    /// cells of the window it's in, and that window's size; `window`: a
+    /// pane's own window (None: the main one).
+    pub fn open_pane_menu(
+        &mut self,
+        pane: Focus,
+        c: usize,
+        r: usize,
+        visual: bool,
+        at: (usize, usize, usize, usize),
+        window: Option<Pane>,
+    ) -> bool {
+        self.menu = None;
         if self.form.is_some() || self.launcher.is_some() {
             return false;
         }
-        if let Some(r) = self.inspector_row(col, row) {
-            let (cols, rows) = (self.layout.cols, self.layout.rows);
-            return self.open_inspector_menu(r, col, row, cols, rows, false);
-        }
-        let Some((pane, c, r)) = self.hit(col, row) else { return false };
         self.end_drag();
         self.set_focus(pane);
         if self.focus != pane {
@@ -33,33 +50,38 @@ impl Workspace {
                     // No tables (no connection, or still loading).
                     return false;
                 }
-                Context { on_table: self.explorer.on_table_row(), ..Default::default() }
+                Context { on_table: self.explorer.on_table_row(), detached: self.is_detached(Pane::Explorer), ..Default::default() }
             }
             Focus::Results => {
+                let detached = self.is_detached(Pane::Results);
                 let Some(v) = self.results.as_mut() else { return false };
                 if v.field_open() {
                     return false;
                 }
                 v.point(r, c);
-                Context { selecting: v.selecting(), dirty: v.dirty() > 0, ..Default::default() }
+                Context { selecting: v.selecting(), dirty: v.dirty() > 0, detached, ..Default::default() }
             }
         };
-        let (cols, rows) = (self.layout.cols, self.layout.rows);
-        self.menu = Some(ContextMenu::new(pane, context_menu::items(pane, cx), col, row, cols, rows));
+        let (col, row, cols, rows) = at;
+        let mut m = ContextMenu::new(pane, context_menu::items(pane, cx), col, row, cols, rows);
+        m.window = window;
+        self.menu = Some(m);
         true
     }
 
     /// A right-click on the inspector's line `line`, at cell (col, row) of a
     /// window `cols` × `rows` cells: the grid's cursor goes to that field,
-    /// and the inspector's menu opens there. `detached`: in its own window.
-    pub fn open_inspector_menu(&mut self, line: usize, col: usize, row: usize, cols: usize, rows: usize, detached: bool) -> bool {
+    /// and the inspector's menu opens there. `window`: Some(Inspector) in its
+    /// own window.
+    pub fn open_inspector_menu(&mut self, line: usize, col: usize, row: usize, cols: usize, rows: usize, window: Option<Pane>) -> bool {
         self.menu = None;
         if self.form.is_some() || self.launcher.is_some() || self.results.as_ref().is_none_or(|r| r.field_open()) {
             return false;
         }
         self.inspector_click(line);
-        let mut m = ContextMenu::new(Focus::Results, context_menu::inspector_items(detached), col, row, cols, rows);
-        m.detached = detached;
+        let items = context_menu::inspector_items(self.is_detached(Pane::Inspector));
+        let mut m = ContextMenu::new(Focus::Results, items, col, row, cols, rows);
+        m.window = window;
         self.menu = Some(m);
         true
     }
@@ -103,8 +125,12 @@ impl Workspace {
                 app.copy_request = Some(fmt);
                 Action::None
             }
-            Do::InspectorWindow => {
-                app.inspector_request = Some(crate::app::InspectorRequest::Window);
+            Do::Window(p) => {
+                self.toggle_window(p, app);
+                Action::None
+            }
+            Do::Hide(p) => {
+                self.hide(p);
                 Action::None
             }
             Do::Keys(keys) => {

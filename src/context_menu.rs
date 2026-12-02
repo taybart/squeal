@@ -5,7 +5,7 @@
 //! elsewhere closes it.
 
 use crate::panes::results::Format;
-use crate::panes::{clip, Focus, Painter, TextStyle};
+use crate::panes::{clip, Focus, Painter, Pane, TextStyle};
 use crate::render::hsla;
 use crate::theme::Theme;
 use gpui::{point, px, size, App, Bounds, Window};
@@ -20,8 +20,10 @@ pub enum Do {
     Feed(&'static str),
     /// `:Squeal copy <format>`.
     Copy(Format),
-    /// `:Squeal inspector window`: pop the inspector out, or dock it back.
-    InspectorWindow,
+    /// `:Squeal <pane> window`: pop the pane out, or dock it back.
+    Window(Pane),
+    /// Hide the pane (wherever it is).
+    Hide(Pane),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +49,18 @@ pub struct Context {
     pub dirty: bool,
     /// Explorer: the cursor is on a table (not one of its columns).
     pub on_table: bool,
+    /// The pane is in its own window.
+    pub detached: bool,
+}
+
+/// Pop out (or dock) and hide, last on a pane's menu.
+fn window_items(pane: Pane, detached: bool, hide_hint: &'static str) -> [Item; 3] {
+    let hide = match pane {
+        Pane::Explorer => "Hide explorer",
+        Pane::Results => "Hide results",
+        Pane::Inspector => "Hide inspector",
+    };
+    [SEP, item(if detached { "Dock" } else { "Pop out" }, "", Do::Window(pane)), item(hide, hide_hint, Do::Hide(pane))]
 }
 
 pub fn items(pane: Focus, cx: Context) -> Vec<Item> {
@@ -77,6 +91,7 @@ pub fn items(pane: Focus, cx: Context) -> Vec<Item> {
             if cx.dirty {
                 v.extend([SEP, item("Undo", "u", Do::Keys(&["u"])), item("Save changes", "⌘S", Do::Keys(&["<D-s>"]))]);
             }
+            v.extend(window_items(Pane::Results, cx.detached, "⌘J"));
             v
         }
         Focus::Explorer => {
@@ -85,6 +100,7 @@ pub fn items(pane: Focus, cx: Context) -> Vec<Item> {
                 v.push(item("Expand / collapse", "za", Do::Keys(&["z", "a"])));
             }
             v.extend([SEP, item("Filter…", "/", Do::Keys(&["/"])), item("Connections…", "-", Do::Keys(&["-"]))]);
+            v.extend(window_items(Pane::Explorer, cx.detached, "⌘B"));
             v
         }
         Focus::Editor => {
@@ -110,22 +126,21 @@ pub fn items(pane: Focus, cx: Context) -> Vec<Item> {
 /// The row inspector's menu (the right-click on it). Its keys are the grid's,
 /// on the field that was clicked. `detached`: it's in its own window.
 pub fn inspector_items(detached: bool) -> Vec<Item> {
-    vec![
+    let mut v = vec![
         item("Copy value", "y", Do::Keys(&["y"])),
         item("Edit value", "↵", Do::Keys(&["<CR>"])),
         item("Edit in nvim", "E", Do::Keys(&["E"])),
-        SEP,
-        item(if detached { "Dock" } else { "Pop out" }, "", Do::InspectorWindow),
-        item("Hide inspector", "K", Do::Keys(&["K"])),
-    ]
+    ];
+    v.extend(window_items(Pane::Inspector, detached, "K"));
+    v
 }
 
 #[derive(Clone, Debug)]
 pub struct ContextMenu {
     pub pane: Focus,
-    /// Opened in the inspector's own window (it's painted and clicked there,
-    /// in that window's cells).
-    pub detached: bool,
+    /// Opened in a pane's own window (it's painted and clicked there, in
+    /// that window's cells); None: the main window.
+    pub window: Option<Pane>,
     pub items: Vec<Item>,
     /// The highlighted item (hover or j/k).
     pub sel: Option<usize>,
@@ -152,7 +167,7 @@ impl ContextMenu {
         let x = col.min(cols.saturating_sub(w));
         // Below the pointer if it fits, else above it.
         let y = if row + 1 + h <= rows { row + 1 } else { row.saturating_sub(h).min(rows.saturating_sub(h)) };
-        Self { pane, detached: false, items, sel: None, rect: (x, y, w, h) }
+        Self { pane, window: None, items, sel: None, rect: (x, y, w, h) }
     }
 
     /// The item at window cell (col, row), if it's one you can pick.
@@ -264,7 +279,7 @@ mod tests {
         // Upward from nothing wraps to the last.
         let mut m = menu();
         m.key("k");
-        assert_eq!(m.items[m.sel.unwrap()].label, "Delete row");
+        assert_eq!(m.items[m.sel.unwrap()].label, "Hide results");
     }
 
     #[test]
@@ -280,6 +295,10 @@ mod tests {
         let sel = labels(Focus::Results, Context { selecting: true, dirty: true, ..Default::default() });
         assert!(sel.contains(&"Copy rows") && sel.contains(&"Save changes") && !sel.contains(&"Edit cell"));
         assert!(!labels(Focus::Results, Context::default()).contains(&"Undo"));
+        let res = labels(Focus::Results, Context::default());
+        assert!(res.contains(&"Pop out") && res.contains(&"Hide results"));
+        assert!(labels(Focus::Explorer, Context { detached: true, ..Default::default() }).contains(&"Dock"));
+        assert!(!labels(Focus::Editor, Context::default()).contains(&"Pop out"));
         let names = |detached| inspector_items(detached).into_iter().map(|i| i.label).collect::<Vec<_>>();
         assert!(names(false).contains(&"Pop out") && !names(false).contains(&"Dock"));
         assert!(names(true).contains(&"Dock") && !names(true).contains(&"Pop out"));

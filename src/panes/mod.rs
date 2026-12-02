@@ -18,6 +18,42 @@ pub enum Focus {
     Explorer,
 }
 
+/// A pane that can be hidden, or live in its own window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pane {
+    Explorer,
+    Results,
+    Inspector,
+}
+
+impl Pane {
+    pub const ALL: [Pane; 3] = [Pane::Explorer, Pane::Results, Pane::Inspector];
+
+    /// Where keys go while it's in front (the inspector follows the grid).
+    pub fn focus(self) -> Focus {
+        match self {
+            Pane::Explorer => Focus::Explorer,
+            Pane::Results | Pane::Inspector => Focus::Results,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Pane::Explorer => "explorer",
+            Pane::Results => "results",
+            Pane::Inspector => "inspector",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Pane::Explorer => "Explorer",
+            Pane::Results => "Results",
+            Pane::Inspector => "Inspector",
+        }
+    }
+}
+
 /// What a key in a pane asks the app to do.
 #[derive(Debug, PartialEq)]
 pub enum Outcome {

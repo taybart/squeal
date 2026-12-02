@@ -68,14 +68,17 @@ pub struct NvimView {
     editor_press: Option<(u64, u64)>,
     /// A pane border being dragged.
     border_drag: Option<crate::layout::Border>,
-    /// What the menu bar was last built from: (settings_seq, active connection).
-    menu_for: (u64, Option<String>),
+    /// What the menu bar was last built from: (settings_seq, active connection, panes).
+    menu_for: (u64, Option<String>, menu::PaneStates),
     /// Follows macOS light/dark for config.lua's `background = 'system'`.
     _appearance: Option<gpui::Subscription>,
     /// The launcher was open last render (to read the clipboard once it opens).
     launcher_open: bool,
-    /// The inspector's own window (`:Squeal inspector window`).
-    inspector_win: detached::WinState,
+    /// Panes in their own windows (`:Squeal <pane> window`).
+    windows: HashMap<panes::Pane, detached::WinState>,
+    /// Focus as of the last render, to bring a pane's window forward when it moves there.
+    last_focus: Focus,
+    _activation: Option<gpui::Subscription>,
     _frames: Task<()>,
 }
 
@@ -122,11 +125,6 @@ impl NvimView {
                             view.app.on_db(r);
                         }
                         view.ws.sync(&mut view.app);
-                        let menu_for = (view.app.settings_seq, view.app.active.clone());
-                        if menu_for != view.menu_for {
-                            menu::set(cx, &view.app.settings, view.app.active.as_deref());
-                            view.menu_for = menu_for;
-                        }
                         if let Some(text) = view.ws.take_yank() {
                             view.yank(text, cx);
                         }
@@ -174,10 +172,12 @@ impl NvimView {
             ws: Workspace::new(),
             editor_press: None,
             border_drag: None,
-            menu_for: (0, None),
+            menu_for: (0, None, Vec::new()),
             _appearance: None,
             launcher_open: false,
-            inspector_win: detached::WinState::Closed,
+            windows: HashMap::new(),
+            last_focus: Focus::Editor,
+            _activation: None,
             _frames: frames,
         }
     }
@@ -293,6 +293,52 @@ impl NvimView {
         let g = self.frame.as_ref()?.field.as_ref()?;
         let (id, win) = self.app.field_win.as_ref()?;
         (Some(id.as_str()) == self.ws.field_id().as_deref() && g.win == Some(*win)).then_some(g)
+    }
+
+    /// Rebuild the menu bar when what it shows changed.
+    fn sync_menu_bar(&mut self, cx: &mut Context<Self>) {
+        let panes = panes::Pane::ALL.iter().map(|&p| (p, self.ws.is_shown(p), self.ws.is_detached(p))).collect();
+        let menu_for = (self.app.settings_seq, self.app.active.clone(), panes);
+        if menu_for != self.menu_for {
+            menu::set(cx, &self.app.settings, self.app.active.as_deref(), &menu_for.2);
+            self.menu_for = menu_for;
+        }
+    }
+
+    /// A menu bar action (or its key), from this window or a pane's.
+    pub(super) fn menu_action(&mut self, a: &dyn gpui::Action, cx: &mut Context<Self>) {
+        let any = a.as_any();
+        if any.is::<menu::OpenSettings>() {
+            self.menu_then(cx, |v| v.app.open_settings(), Some(Focus::Editor));
+        } else if any.is::<menu::NewConnection>() {
+            self.menu_then(cx, |v| v.ws.open_new_form(&v.app, &[]), None);
+        } else if any.is::<menu::EditConnection>() {
+            self.menu_then(cx, |v| if let Some(a) = v.app.active.clone() { v.ws.open_edit_form(&v.app, &a) }, None);
+        } else if any.is::<menu::ReloadSettings>() {
+            self.menu_then(cx, |v| settings::reload(&v.nvim), None);
+        } else if any.is::<menu::ShowConnections>() {
+            self.menu_then(cx, |v| v.ws.toggle_launcher(&v.app), None);
+        } else if let Some(a) = any.downcast_ref::<menu::Connect>() {
+            let name = a.name.clone();
+            self.menu_then(cx, |v| v.app.connect(&name), Some(Focus::Editor));
+        } else if let Some(a) = any.downcast_ref::<menu::TogglePane>() {
+            let pane = a.pane;
+            self.menu_then(
+                cx,
+                |v| match pane {
+                    panes::Pane::Explorer => v.app.toggle_request = Some(Focus::Explorer),
+                    panes::Pane::Results => v.app.toggle_request = Some(Focus::Results),
+                    panes::Pane::Inspector => v.app.inspector_toggle = true,
+                },
+                None,
+            );
+        } else if let Some(a) = any.downcast_ref::<menu::TogglePaneWindow>() {
+            let pane = a.pane;
+            self.menu_then(cx, |v| v.app.window_request = Some(pane), None);
+        } else if any.is::<menu::Quit>() {
+            self.lat.borrow().report("final");
+            cx.quit();
+        }
     }
 
     /// Run a menu action, then optionally move focus, and redraw.
@@ -475,6 +521,7 @@ impl Render for NvimView {
         let layout = self.ws.compute(total_cols, total_rows - bar);
         self.report_focus();
         self.sync_windows(window, cx);
+        self.sync_menu_bar(cx);
         let (cols, rows) = (layout.editor.cols.max(1) as u64, layout.editor.rows.max(1) as u64);
         // The editor box: nvim's grid plus PAD on each side, like the whole window used to be.
         let ed_left = metrics.cell_w * layout.editor.col as f32;
@@ -487,6 +534,11 @@ impl Render for NvimView {
             self._appearance = Some(cx.observe_window_appearance(window, |view, window, cx| {
                 view.app.set_system_dark(is_dark(window.appearance()));
                 cx.notify();
+            }));
+            self._activation = Some(cx.observe_window_activation(window, |view, window, cx| {
+                if window.is_window_active() {
+                    view.main_activated(cx);
+                }
             }));
             self.app.start();
             self.ws.remember_splits(crate::layout::state_path());
@@ -553,18 +605,15 @@ impl Render for NvimView {
             // ⌘O opens the launcher, except in the form (`menu::bind_keys`).
             .key_context(if self.ws.form.is_some() { "form" } else { "workspace" })
             .on_key_down(cx.listener(Self::on_key))
-            .on_action(cx.listener(|v, _: &menu::OpenSettings, _, cx| v.menu_then(cx, |v| v.app.open_settings(), Some(Focus::Editor))))
-            .on_action(cx.listener(|v, _: &menu::NewConnection, _, cx| v.menu_then(cx, |v| v.ws.open_new_form(&v.app, &[]), None)))
-            .on_action(cx.listener(|v, _: &menu::EditConnection, _, cx| {
-                v.menu_then(cx, |v| if let Some(a) = v.app.active.clone() { v.ws.open_edit_form(&v.app, &a) }, None)
-            }))
-            .on_action(cx.listener(|v, _: &menu::ReloadSettings, _, cx| v.menu_then(cx, |v| settings::reload(&v.nvim), None)))
-            .on_action(cx.listener(|v, _: &menu::ShowConnections, _, cx| v.menu_then(cx, |v| v.ws.toggle_launcher(&v.app), None)))
-            .on_action(cx.listener(|v, a: &menu::Connect, _, cx| v.menu_then(cx, |v| v.app.connect(&a.name), Some(Focus::Editor))))
-            .on_action(cx.listener(|v, _: &menu::Quit, _, cx| {
-                v.lat.borrow().report("final");
-                cx.quit();
-            }))
+            .on_action(cx.listener(|v, a: &menu::OpenSettings, _, cx| v.menu_action(a, cx)))
+            .on_action(cx.listener(|v, a: &menu::NewConnection, _, cx| v.menu_action(a, cx)))
+            .on_action(cx.listener(|v, a: &menu::EditConnection, _, cx| v.menu_action(a, cx)))
+            .on_action(cx.listener(|v, a: &menu::ReloadSettings, _, cx| v.menu_action(a, cx)))
+            .on_action(cx.listener(|v, a: &menu::ShowConnections, _, cx| v.menu_action(a, cx)))
+            .on_action(cx.listener(|v, a: &menu::Connect, _, cx| v.menu_action(a, cx)))
+            .on_action(cx.listener(|v, a: &menu::TogglePane, _, cx| v.menu_action(a, cx)))
+            .on_action(cx.listener(|v, a: &menu::TogglePaneWindow, _, cx| v.menu_action(a, cx)))
+            .on_action(cx.listener(|v, a: &menu::Quit, _, cx| v.menu_action(a, cx)))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))

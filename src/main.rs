@@ -108,7 +108,7 @@ fn main() {
 
     Application::new().run(move |cx: &mut App| {
         menu::bind_keys(cx);
-        menu::set(cx, &settings::Settings::default(), None);
+        menu::set(cx, &settings::Settings::default(), None, &Vec::new());
         let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
         cx.open_window(
             WindowOptions {

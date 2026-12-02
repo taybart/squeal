@@ -15,7 +15,7 @@ use crate::layout::{Border, Layout, Rect, Splits};
 use crate::panes::explorer::ExplorerView;
 use crate::panes::results::ResultsView;
 use crate::db::TableRef;
-use crate::panes::{Badge, Focus, Outcome, Painter};
+use crate::panes::{Badge, Focus, Outcome, Painter, Pane};
 use crate::tabs::TabBar;
 use std::collections::HashMap;
 use crate::render::{hsla, CellMetrics, ResolvedFont};
@@ -73,11 +73,9 @@ pub struct Workspace {
     pub launcher: Option<crate::launcher::Launcher>,
     /// The right-click menu, when open (modal: keys and clicks go to it).
     pub menu: Option<crate::context_menu::ContextMenu>,
-    /// The row inspector lives in its own window (`:Squeal inspector window`);
-    /// the view opens and closes that window to match.
-    pub inspector_detached: bool,
-    /// That window's size in cells.
-    detached_size: (usize, usize),
+    /// Panes in their own windows (`:Squeal <pane> window`), with each
+    /// window's size in cells; the view opens and closes windows to match.
+    detached: HashMap<Pane, (usize, usize)>,
 }
 
 impl Workspace {
@@ -106,8 +104,7 @@ impl Workspace {
             form: None,
             launcher: None,
             menu: None,
-            inspector_detached: false,
-            detached_size: (0, 0),
+            detached: HashMap::new(),
         }
     }
 
@@ -232,47 +229,107 @@ impl Workspace {
         if let Some(p) = app.toggle_request.take() {
             self.toggle_pane(p, app);
         }
-        if let Some(req) = app.inspector_request.take() {
-            self.inspector_request(req, app);
+        if std::mem::take(&mut app.inspector_toggle) {
+            match self.results.as_ref().map(|r| r.inspecting()) {
+                None => app.nvim.echo("squeal: no results yet", "WarningMsg"),
+                Some(true) => self.hide(Pane::Inspector),
+                Some(false) => self.show(Pane::Inspector),
+            }
+        }
+        if let Some(p) = app.window_request.take() {
+            self.toggle_window(p, app);
         }
     }
 
-    /// `:Squeal inspector [window]`.
-    fn inspector_request(&mut self, req: crate::app::InspectorRequest, app: &App) {
-        let Some(r) = self.results.as_mut() else {
-            app.nvim.echo("squeal: no results yet", "WarningMsg");
-            return;
-        };
-        match req {
-            crate::app::InspectorRequest::Toggle => {
-                let on = !r.inspecting();
-                r.show_inspector(on);
-                if !on {
-                    self.inspector_detached = false;
+    /// Is `p` in its own window?
+    pub fn is_detached(&self, p: Pane) -> bool {
+        self.detached.contains_key(&p)
+    }
+
+    /// Is `p` showing (docked or in its own window)?
+    pub fn is_shown(&self, p: Pane) -> bool {
+        match p {
+            Pane::Explorer => self.explorer_open,
+            Pane::Results => self.results_open && self.results.is_some(),
+            Pane::Inspector => self.results_open && self.results.as_ref().is_some_and(|r| r.inspecting()),
+        }
+    }
+
+    pub fn show(&mut self, p: Pane) {
+        match p {
+            Pane::Explorer => self.explorer_open = true,
+            Pane::Results => self.results_open = true,
+            Pane::Inspector => {
+                self.results_open = true;
+                if let Some(r) = self.results.as_mut() {
+                    r.show_inspector(true);
                 }
             }
-            crate::app::InspectorRequest::Window => {
-                r.show_inspector(true);
-                self.inspector_detached = !self.inspector_detached;
+        }
+    }
+
+    /// Hide `p`, closing its window if it has one (showing it again docks it).
+    pub fn hide(&mut self, p: Pane) {
+        self.detached.remove(&p);
+        match p {
+            Pane::Explorer => self.explorer_open = false,
+            Pane::Results => self.results_open = false,
+            Pane::Inspector => {
+                if let Some(r) = self.results.as_mut() {
+                    r.show_inspector(false);
+                }
+            }
+        }
+        if self.focus == p.focus() && p != Pane::Inspector {
+            self.set_focus(Focus::Editor);
+        }
+    }
+
+    /// `:Squeal <pane> window`: pop `p` out into its own window (showing
+    /// it), or dock it back.
+    pub fn toggle_window(&mut self, p: Pane, app: &App) {
+        if p != Pane::Explorer && self.results.is_none() {
+            app.nvim.echo("squeal: no results yet", "WarningMsg");
+            return;
+        }
+        self.show(p);
+        if self.detached.remove(&p).is_none() {
+            self.detached.insert(p, (0, 0));
+        }
+    }
+
+    /// `p`'s window was closed: hide it.
+    pub fn pane_window_closed(&mut self, p: Pane) {
+        self.hide(p);
+    }
+
+    /// `p`'s window is `cols` × `rows` cells: size the pane to it.
+    pub fn set_detached_size(&mut self, p: Pane, cols: usize, rows: usize) {
+        let Some(size) = self.detached.get_mut(&p) else { return };
+        *size = (cols, rows);
+        match p {
+            Pane::Explorer => self.explorer.layout(rows),
+            Pane::Results => {
+                if let Some(r) = self.results.as_mut() {
+                    r.layout(cols, rows);
+                }
+            }
+            Pane::Inspector => {
+                if let Some(r) = self.results.as_mut() {
+                    r.layout_inspector(cols, rows);
+                }
             }
         }
     }
 
-    /// The inspector's window was closed: hide the inspector (`K` brings it
-    /// back, docked).
-    pub fn inspector_window_closed(&mut self) {
-        self.inspector_detached = false;
-        if let Some(r) = self.results.as_mut() {
-            r.show_inspector(false);
+    /// The open grid field in the results window's cells: (col, row, width).
+    pub fn detached_field_rect(&self) -> Option<(usize, usize, usize)> {
+        let (cols, _) = *self.detached.get(&Pane::Results)?;
+        if self.form.is_some() {
+            return None;
         }
-    }
-
-    /// The inspector's window is `cols` × `rows` cells.
-    pub fn set_detached_size(&mut self, cols: usize, rows: usize) {
-        self.detached_size = (cols, rows);
-        if let (true, Some(r)) = (self.inspector_detached, self.results.as_mut()) {
-            r.layout_inspector(cols, rows);
-        }
+        let (y, x, w) = self.results.as_ref()?.field_at()?;
+        Some((x, y, w.min(cols.saturating_sub(x))))
     }
 
     /// The grid for `set`, replacing `old` (that tab's previous grid).
@@ -405,6 +462,9 @@ impl Workspace {
         if let Some(f) = &self.form {
             return f.field_rect();
         }
+        if self.is_detached(Pane::Results) {
+            return None;
+        }
         let rect = self.layout.results?;
         let (y, x, w) = self.results.as_ref()?.field_at()?;
         Some((rect.col + x, rect.row + y, w.min(rect.cols.saturating_sub(x))))
@@ -421,9 +481,18 @@ impl Workspace {
 
     /// Split `cols × rows` cells into panes and size the pane views.
     pub fn compute(&mut self, cols: usize, rows: usize) -> Layout {
+        // A pane that was hidden some other way (`q`, ⌘J, `K`) leaves its window.
+        let shown: Vec<Pane> = self.detached.keys().copied().filter(|&p| match p {
+            Pane::Explorer => self.explorer_open,
+            Pane::Results => self.results_open,
+            // Every tab's grid shows it while the window's open.
+            Pane::Inspector => true,
+        }).collect();
+        self.detached.retain(|p, _| shown.contains(p));
         let results = self.results_open && self.results.is_some();
-        let mut l = self.splits.layout(cols, rows, self.explorer_open, results);
-        if results && !self.inspector_detached && self.results.as_ref().is_some_and(|r| r.inspecting()) {
+        let explorer = self.explorer_open && !self.is_detached(Pane::Explorer);
+        let mut l = self.splits.layout(cols, rows, explorer, results && !self.is_detached(Pane::Results));
+        if results && !self.is_detached(Pane::Inspector) && self.results.as_ref().is_some_and(|r| r.inspecting()) {
             l = l.with_inspector();
         }
         if self.tabs_visible {
@@ -437,24 +506,28 @@ impl Workspace {
             }
             self.tabbar.place(r.cols);
         }
+        let size = |p: Pane| self.detached.get(&p).copied();
+        let (ex_win, res_win, insp_win) = (size(Pane::Explorer), size(Pane::Results), size(Pane::Inspector));
         if let Some(v) = self.results.as_mut() {
-            let (w, h) = if self.inspector_detached {
-                // Every tab's grid shows in the window while it's open.
-                v.show_inspector(true);
-                self.detached_size
-            } else {
-                l.inspector.map_or((0, 0), |r| (r.cols, r.rows))
+            let (w, h) = match insp_win {
+                Some(s) => {
+                    v.show_inspector(true);
+                    s
+                }
+                None => l.inspector.map_or((0, 0), |r| (r.cols, r.rows)),
             };
             v.layout_inspector(w, h);
         }
-        if let Some(r) = l.explorer {
-            self.explorer.layout(r.rows);
+        if let Some(rows) = l.explorer.map(|r| r.rows).or(ex_win.map(|s| s.1)) {
+            self.explorer.layout(rows);
         }
-        if let (Some(r), Some(v)) = (l.results, self.results.as_mut()) {
-            v.layout(r.cols, r.rows);
+        if let (Some((c, r)), Some(v)) = (l.results.map(|r| (r.cols, r.rows)).or(res_win), self.results.as_mut()) {
+            v.layout(c, r);
         }
         // A hidden pane can't keep focus.
-        if (self.focus == Focus::Explorer && l.explorer.is_none()) || (self.focus == Focus::Results && l.results.is_none()) {
+        let explorer_gone = l.explorer.is_none() && ex_win.is_none();
+        let results_gone = l.results.is_none() && !(res_win.is_some() && self.results.is_some());
+        if (self.focus == Focus::Explorer && explorer_gone) || (self.focus == Focus::Results && results_gone) {
             self.focus = Focus::Editor;
         }
         self.layout = l;
@@ -476,7 +549,7 @@ impl Workspace {
                     let out = r.key(key);
                     // `K` hides the inspector wherever it is, its window too.
                     if was && !r.inspecting() {
-                        self.inspector_detached = false;
+                        self.detached.remove(&Pane::Inspector);
                     }
                     out
                 }
@@ -604,7 +677,8 @@ impl Workspace {
     /// a grid column if a header edge was grabbed, else extend a row
     /// selection started in the grid. True if anything changed.
     pub fn drag(&mut self, col: usize, row: usize) -> bool {
-        let (Some(r), Some(rect)) = (self.results.as_mut(), self.layout.results) else { return false };
+        let rect = if self.is_detached(Pane::Results) { Some(Rect::default()) } else { self.layout.results };
+        let (Some(r), Some(rect)) = (self.results.as_mut(), rect) else { return false };
         r.drag_to(col.saturating_sub(rect.col)) || r.drag_rows_to(row as isize - rect.row as isize)
     }
 
