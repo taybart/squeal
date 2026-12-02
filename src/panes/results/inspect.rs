@@ -57,6 +57,13 @@ impl ResultsView {
         self.scroll_inspector();
     }
 
+    /// Show or hide the inspector.
+    pub fn show_inspector(&mut self, on: bool) {
+        if self.inspect != on {
+            self.toggle_inspect();
+        }
+    }
+
     pub fn inspecting(&self) -> bool {
         self.inspect
     }

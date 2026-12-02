@@ -50,6 +50,7 @@ pub const SUBS: &[Sub] = &[
     Sub { name: "describe", desc: "columns and indexes of a table", arg: Some("tables"), buffer: false },
     Sub { name: "explorer", desc: "focus the table explorer (q hides it); toggle: show/hide it (⌘B)", arg: Some("pane_subs"), buffer: false },
     Sub { name: "results", desc: "focus the results grid; toggle: show/hide it (⌘J)", arg: Some("pane_subs"), buffer: false },
+    Sub { name: "inspector", desc: "show/hide the row inspector (K); window: pop it out into its own window, or dock it back", arg: Some("inspector_subs"), buffer: false },
     Sub { name: "copy", desc: "copy the selected rows (V) or all as tsv/csv/json/insert/markdown", arg: Some("formats"), buffer: false },
     Sub { name: "save", desc: "save the grid's pending edits", arg: None, buffer: false },
     Sub { name: "log", desc: "open the query log (every statement run)", arg: None, buffer: false },

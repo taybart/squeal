@@ -15,6 +15,10 @@ impl Workspace {
         if self.form.is_some() || self.launcher.is_some() {
             return false;
         }
+        if let Some(r) = self.inspector_row(col, row) {
+            let (cols, rows) = (self.layout.cols, self.layout.rows);
+            return self.open_inspector_menu(r, col, row, cols, rows, false);
+        }
         let Some((pane, c, r)) = self.hit(col, row) else { return false };
         self.end_drag();
         self.set_focus(pane);
@@ -42,6 +46,21 @@ impl Workspace {
         };
         let (cols, rows) = (self.layout.cols, self.layout.rows);
         self.menu = Some(ContextMenu::new(pane, context_menu::items(pane, cx), col, row, cols, rows));
+        true
+    }
+
+    /// A right-click on the inspector's line `line`, at cell (col, row) of a
+    /// window `cols` × `rows` cells: the grid's cursor goes to that field,
+    /// and the inspector's menu opens there. `detached`: in its own window.
+    pub fn open_inspector_menu(&mut self, line: usize, col: usize, row: usize, cols: usize, rows: usize, detached: bool) -> bool {
+        self.menu = None;
+        if self.form.is_some() || self.launcher.is_some() || self.results.as_ref().is_none_or(|r| r.field_open()) {
+            return false;
+        }
+        self.inspector_click(line);
+        let mut m = ContextMenu::new(Focus::Results, context_menu::inspector_items(detached), col, row, cols, rows);
+        m.detached = detached;
+        self.menu = Some(m);
         true
     }
 
@@ -82,6 +101,10 @@ impl Workspace {
             }
             Do::Copy(fmt) => {
                 app.copy_request = Some(fmt);
+                Action::None
+            }
+            Do::InspectorWindow => {
+                app.inspector_request = Some(crate::app::InspectorRequest::Window);
                 Action::None
             }
             Do::Keys(keys) => {

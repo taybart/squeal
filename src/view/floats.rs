@@ -57,7 +57,8 @@ impl NvimView {
         }
         .or(launcher);
         let menu = match (&self.ws.menu, &self.frame) {
-            (Some(m), Some(fr)) => {
+            // One in the inspector's window paints there.
+            (Some(m), Some(fr)) if !m.detached => {
                 let (m, font, t) = (m.clone(), font.clone(), theme::Theme::from_frame(fr));
                 Some(
                     div().absolute().left(px(0.0)).top(px(0.0)).size_full().child(

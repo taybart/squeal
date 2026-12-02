@@ -47,6 +47,9 @@ pub struct App {
     pub launcher_request: bool,
     /// A pane to show/hide without focusing it (`:Squeal explorer toggle`).
     pub toggle_request: Option<Focus>,
+    /// `:Squeal inspector [window]`: show/hide the row inspector, or move it
+    /// between the main window and its own.
+    pub inspector_request: Option<InspectorRequest>,
     /// `:Squeal save` from the editor; the grid builds the edits.
     pub save_request: Option<SaveRequest>,
     /// `:Squeal copy <format>`; the grid builds the text.
@@ -105,6 +108,15 @@ pub struct App {
     in_flight: std::cell::Cell<(usize, Option<std::time::Instant>)>,
 }
 
+/// What `:Squeal inspector` asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InspectorRequest {
+    /// Show or hide it (like `K` in the grid).
+    Toggle,
+    /// Pop it out into its own window, or dock it back.
+    Window,
+}
+
 /// A grid's query, to run again into its tab once its edits are saved.
 struct Refresh {
     sql: String,
@@ -138,6 +150,7 @@ impl App {
             focus_request: None,
             launcher_request: false,
             toggle_request: None,
+            inspector_request: None,
             save_request: None,
             copy_request: None,
             save_failed: Vec::new(),
@@ -186,6 +199,7 @@ impl App {
         set_completion(&self.nvim, "formats", &formats);
         set_completion(&self.nvim, "connection_subs", &["save".to_string()]);
         set_completion(&self.nvim, "pane_subs", &["toggle".to_string()]);
+        set_completion(&self.nvim, "inspector_subs", &["window".to_string()]);
         settings::load_from(&self.nvim, &self.settings_path);
         self.refresh_scripts();
     }

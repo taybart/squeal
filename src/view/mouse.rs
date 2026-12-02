@@ -17,6 +17,12 @@ impl NvimView {
     }
 
     pub(super) fn on_mouse_down(&mut self, ev: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.ws.menu.as_ref().is_some_and(|m| m.detached) {
+            // Open in the inspector's window: a click here just closes it.
+            self.ws.menu = None;
+            cx.notify();
+            return;
+        }
         if self.ws.menu.is_some() {
             // An item, or anywhere else just closes it.
             let (col, row) = self.cell_at(ev.position).unwrap_or((usize::MAX, usize::MAX));
@@ -137,7 +143,10 @@ impl NvimView {
     }
 
     pub(super) fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.ws.menu.is_some() {
+        if let Some(m) = &self.ws.menu {
+            if m.detached {
+                return;
+            }
             if let Some((col, row)) = self.cell_at(ev.position) {
                 if self.ws.menu_hover(col, row) {
                     cx.notify();

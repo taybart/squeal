@@ -20,6 +20,8 @@ pub enum Do {
     Feed(&'static str),
     /// `:Squeal copy <format>`.
     Copy(Format),
+    /// `:Squeal inspector window`: pop the inspector out, or dock it back.
+    InspectorWindow,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,9 +107,25 @@ pub fn items(pane: Focus, cx: Context) -> Vec<Item> {
     }
 }
 
+/// The row inspector's menu (the right-click on it). Its keys are the grid's,
+/// on the field that was clicked. `detached`: it's in its own window.
+pub fn inspector_items(detached: bool) -> Vec<Item> {
+    vec![
+        item("Copy value", "y", Do::Keys(&["y"])),
+        item("Edit value", "↵", Do::Keys(&["<CR>"])),
+        item("Edit in nvim", "E", Do::Keys(&["E"])),
+        SEP,
+        item(if detached { "Dock" } else { "Pop out" }, "", Do::InspectorWindow),
+        item("Hide inspector", "K", Do::Keys(&["K"])),
+    ]
+}
+
 #[derive(Clone, Debug)]
 pub struct ContextMenu {
     pub pane: Focus,
+    /// Opened in the inspector's own window (it's painted and clicked there,
+    /// in that window's cells).
+    pub detached: bool,
     pub items: Vec<Item>,
     /// The highlighted item (hover or j/k).
     pub sel: Option<usize>,
@@ -134,7 +152,7 @@ impl ContextMenu {
         let x = col.min(cols.saturating_sub(w));
         // Below the pointer if it fits, else above it.
         let y = if row + 1 + h <= rows { row + 1 } else { row.saturating_sub(h).min(rows.saturating_sub(h)) };
-        Self { pane, items, sel: None, rect: (x, y, w, h) }
+        Self { pane, detached: false, items, sel: None, rect: (x, y, w, h) }
     }
 
     /// The item at window cell (col, row), if it's one you can pick.
@@ -262,6 +280,9 @@ mod tests {
         let sel = labels(Focus::Results, Context { selecting: true, dirty: true, ..Default::default() });
         assert!(sel.contains(&"Copy rows") && sel.contains(&"Save changes") && !sel.contains(&"Edit cell"));
         assert!(!labels(Focus::Results, Context::default()).contains(&"Undo"));
+        let names = |detached| inspector_items(detached).into_iter().map(|i| i.label).collect::<Vec<_>>();
+        assert!(names(false).contains(&"Pop out") && !names(false).contains(&"Dock"));
+        assert!(names(true).contains(&"Dock") && !names(true).contains(&"Pop out"));
         assert!(labels(Focus::Editor, Context { selecting: true, ..Default::default() }).contains(&"Run selection"));
         assert!(!labels(Focus::Editor, Context::default()).contains(&"Copy"));
         assert!(labels(Focus::Explorer, Context { on_table: true, ..Default::default() }).contains(&"Expand / collapse"));

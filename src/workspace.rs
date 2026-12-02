@@ -73,6 +73,11 @@ pub struct Workspace {
     pub launcher: Option<crate::launcher::Launcher>,
     /// The right-click menu, when open (modal: keys and clicks go to it).
     pub menu: Option<crate::context_menu::ContextMenu>,
+    /// The row inspector lives in its own window (`:Squeal inspector window`);
+    /// the view opens and closes that window to match.
+    pub inspector_detached: bool,
+    /// That window's size in cells.
+    detached_size: (usize, usize),
 }
 
 impl Workspace {
@@ -101,6 +106,8 @@ impl Workspace {
             form: None,
             launcher: None,
             menu: None,
+            inspector_detached: false,
+            detached_size: (0, 0),
         }
     }
 
@@ -224,6 +231,47 @@ impl Workspace {
         }
         if let Some(p) = app.toggle_request.take() {
             self.toggle_pane(p, app);
+        }
+        if let Some(req) = app.inspector_request.take() {
+            self.inspector_request(req, app);
+        }
+    }
+
+    /// `:Squeal inspector [window]`.
+    fn inspector_request(&mut self, req: crate::app::InspectorRequest, app: &App) {
+        let Some(r) = self.results.as_mut() else {
+            app.nvim.echo("squeal: no results yet", "WarningMsg");
+            return;
+        };
+        match req {
+            crate::app::InspectorRequest::Toggle => {
+                let on = !r.inspecting();
+                r.show_inspector(on);
+                if !on {
+                    self.inspector_detached = false;
+                }
+            }
+            crate::app::InspectorRequest::Window => {
+                r.show_inspector(true);
+                self.inspector_detached = !self.inspector_detached;
+            }
+        }
+    }
+
+    /// The inspector's window was closed: hide the inspector (`K` brings it
+    /// back, docked).
+    pub fn inspector_window_closed(&mut self) {
+        self.inspector_detached = false;
+        if let Some(r) = self.results.as_mut() {
+            r.show_inspector(false);
+        }
+    }
+
+    /// The inspector's window is `cols` × `rows` cells.
+    pub fn set_detached_size(&mut self, cols: usize, rows: usize) {
+        self.detached_size = (cols, rows);
+        if let (true, Some(r)) = (self.inspector_detached, self.results.as_mut()) {
+            r.layout_inspector(cols, rows);
         }
     }
 
@@ -375,7 +423,7 @@ impl Workspace {
     pub fn compute(&mut self, cols: usize, rows: usize) -> Layout {
         let results = self.results_open && self.results.is_some();
         let mut l = self.splits.layout(cols, rows, self.explorer_open, results);
-        if results && self.results.as_ref().is_some_and(|r| r.inspecting()) {
+        if results && !self.inspector_detached && self.results.as_ref().is_some_and(|r| r.inspecting()) {
             l = l.with_inspector();
         }
         if self.tabs_visible {
@@ -390,7 +438,13 @@ impl Workspace {
             self.tabbar.place(r.cols);
         }
         if let Some(v) = self.results.as_mut() {
-            let (w, h) = l.inspector.map_or((0, 0), |r| (r.cols, r.rows));
+            let (w, h) = if self.inspector_detached {
+                // Every tab's grid shows in the window while it's open.
+                v.show_inspector(true);
+                self.detached_size
+            } else {
+                l.inspector.map_or((0, 0), |r| (r.cols, r.rows))
+            };
             v.layout_inspector(w, h);
         }
         if let Some(r) = l.explorer {
@@ -417,7 +471,15 @@ impl Workspace {
             Focus::Editor => return Action::Feed(key.into()),
             Focus::Explorer => self.explorer.key(key),
             Focus::Results => match self.results.as_mut() {
-                Some(r) => r.key(key),
+                Some(r) => {
+                    let was = r.inspecting();
+                    let out = r.key(key);
+                    // `K` hides the inspector wherever it is, its window too.
+                    if was && !r.inspecting() {
+                        self.inspector_detached = false;
+                    }
+                    out
+                }
                 None => Outcome::Focus(Focus::Editor),
             },
         };
@@ -612,6 +674,12 @@ impl Workspace {
         }
     }
 
+    /// A connection's badge from config.lua, in theme colors.
+    pub fn badge(&self, conn: &str, t: &Theme) -> Option<Badge> {
+        let (label, color) = self.badges.get(conn)?;
+        Some(Badge { label: label.clone(), color: t.badge_color(color.as_deref()) })
+    }
+
     /// Canvas elements for the explorer and results panes.
     pub fn elements(&self, font: &ResolvedFont, m: CellMetrics, pad: f32, t: Theme) -> Vec<AnyElement> {
         let place = |r: Rect| {
@@ -622,10 +690,7 @@ impl Workspace {
                 .w(m.cell_w * r.cols as f32)
                 .h(m.cell_h * r.rows as f32)
         };
-        let badge = |conn: Option<&str>| {
-            let (label, color) = self.badges.get(conn?)?;
-            Some(Badge { label: label.clone(), color: t.badge_color(color.as_deref()) })
-        };
+        let badge = |conn: Option<&str>| self.badge(conn?, &t);
         let mut out = Vec::new();
         if let Some(r) = self.layout.tabs {
             let bar = self.tabbar.clone();

@@ -3,6 +3,7 @@
 
 use crate::grid::Frame;
 use crate::{app, commands, db, ext, keys, latency, menu, overlay, panes, render, rpc, settings, theme, workspace};
+mod detached;
 mod floats;
 mod mouse;
 
@@ -73,6 +74,8 @@ pub struct NvimView {
     _appearance: Option<gpui::Subscription>,
     /// The launcher was open last render (to read the clipboard once it opens).
     launcher_open: bool,
+    /// The inspector's own window (`:Squeal inspector window`).
+    inspector_win: detached::WinState,
     _frames: Task<()>,
 }
 
@@ -174,12 +177,17 @@ impl NvimView {
             menu_for: (0, None),
             _appearance: None,
             launcher_open: false,
+            inspector_win: detached::WinState::Closed,
             _frames: frames,
         }
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let ks = &ev.keystroke;
+        self.key(&ev.keystroke, cx);
+    }
+
+    /// A key typed in this window or one of the pane windows.
+    fn key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) {
         if ks.modifiers.platform && ks.key == "q" {
             self.lat.borrow().report("final");
             cx.quit();
@@ -466,6 +474,7 @@ impl Render for NvimView {
         let bar = usize::from(total_rows > 4);
         let layout = self.ws.compute(total_cols, total_rows - bar);
         self.report_focus();
+        self.sync_windows(window, cx);
         let (cols, rows) = (layout.editor.cols.max(1) as u64, layout.editor.rows.max(1) as u64);
         // The editor box: nvim's grid plus PAD on each side, like the whole window used to be.
         let ed_left = metrics.cell_w * layout.editor.col as f32;
