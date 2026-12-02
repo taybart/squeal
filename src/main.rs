@@ -15,6 +15,7 @@
 //! Any CLI args are passed through to nvim (files, -u, ...).
 
 mod app;
+mod bundle;
 mod commands;
 mod context_menu;
 mod db;
@@ -50,7 +51,12 @@ use rpc::Incoming;
 use view::{NvimView, UiMsg};
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    bundle::fix_env();
+    // Old macOS passes `-psn_…` to apps started from Finder.
+    let args: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|a| !a.starts_with("-psn_"))
+        .collect();
     let (nvim, mut child, stdout) = match rpc::spawn(&args) {
         Ok(v) => v,
         Err(e) => {

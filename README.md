@@ -7,6 +7,8 @@ cargo run --release -- some_file.sql            # your normal nvim config
 SQUEAL_HUD=1 cargo run --release -- file.sql # latency overlay
 ```
 
+**Install.** `make install` builds `squeal.app` (ad-hoc signed) and copies it to `/Applications` (`make install APP_DIR=~/Applications` for elsewhere), so Spotlight, Raycast, Alfred and the Dock can launch it. `make install-bin` also links `squeal` into `~/.local/bin`, and `make uninstall` removes both. Started from the app, squeal takes `PATH` from your login shell (`$SHELL -l -i`) so nvim, LSPs and `ssh` are found, and starts in `$HOME`. The icon is a placeholder (Lucide's database glyph, ISC); `make icon` rebuilds `assets/squeal.icns` from `assets/icon.svg`.
+
 | env | effect |
 | --- | --- |
 | `SQUEAL_FONT="JetBrainsMono NFM:h16"` | font; overrides config.lua `font` and `guifont`. Comma list allowed, first installed wins, a Nerd Font is auto-added as fallback |
