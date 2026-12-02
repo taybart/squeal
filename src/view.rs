@@ -83,6 +83,11 @@ pub struct NvimView {
     windows: HashMap<panes::Pane, detached::WinState>,
     /// Focus as of the last render, to bring a pane's window forward when it moves there.
     last_focus: Focus,
+    /// The window the last key was typed in (None: the main one): nvim's
+    /// cmdline and messages show there while its pane has focus.
+    key_window: Option<panes::Pane>,
+    /// The messages showing (by seq), as of the last main render.
+    shown_msgs: Vec<u64>,
     _activation: Option<gpui::Subscription>,
     /// Where the session is saved (`view/session.rs`); None until attached.
     session_path: Option<std::path::PathBuf>,
@@ -144,6 +149,9 @@ impl NvimView {
                         }
                         view.report_focus();
                         if let Some(f) = frame {
+                            if overlay::cmdline_active(&f) {
+                                view.ws.cmdline_pending = None;
+                            }
                             view.frame = Some(Arc::new(*f));
                         }
                         cx.notify();
@@ -191,6 +199,8 @@ impl NvimView {
             launcher_open: false,
             windows: HashMap::new(),
             last_focus: Focus::Editor,
+            key_window: None,
+            shown_msgs: Vec::new(),
             _activation: None,
             session_path: None,
             main_bounds: None,
@@ -203,7 +213,18 @@ impl NvimView {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.key_window = None;
         self.key(&ev.keystroke, cx);
+    }
+
+    /// nvim is waiting for keys: its cmdline is up (or about to be, after a
+    /// pane's `:`), or a prompt like confirm() is.
+    fn nvim_waiting(&self) -> bool {
+        self.ws.cmdline_pending.is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+            || self.frame.as_ref().is_some_and(|f| {
+                overlay::cmdline_active(f)
+                    || f.ext.messages.iter().any(|m| m.kind.starts_with("confirm"))
+            })
     }
 
     /// A key typed in this window or one of the pane windows.
@@ -259,6 +280,11 @@ impl NvimView {
         // A grid cell open in an nvim field: it's nvim's key (⌘v pastes there).
         if self.ws.focus == Focus::Results && self.ws.field_open() {
             self.field_key(&input, cx);
+            return;
+        }
+        // nvim's cmdline or a prompt is up (a pane's `:`, `:w`'s confirm): its keys.
+        if self.ws.focus != Focus::Editor && self.nvim_waiting() {
+            self.nvim.input(&input);
             return;
         }
         // ⌘↵ / ⇧⌘↵ run from nvim's buffer whichever pane has focus; ⌘E opens
@@ -515,8 +541,19 @@ impl NvimView {
             })
         });
 
+        self.shown_msgs = visible.iter().map(|m| m.seq).collect();
+
         if let Some(el) = ov.status() {
             out.push(el);
+        }
+        // Typing in a pane's window: its cmdline and messages show there
+        // (`prompt_overlays`), not here.
+        if self.prompt_pane().is_some() {
+            if !overlay::cmdline_active(&frame) {
+                // The editor's own completion menu (insert mode) stays here.
+                out.extend(ov.popupmenu(None));
+            }
+            return out;
         }
         if let Some(el) = ov.messages(&visible) {
             out.push(el);
@@ -530,6 +567,36 @@ impl NvimView {
         });
         if let Some(el) = ov.popupmenu(cmd) {
             out.push(el);
+        }
+        out
+    }
+
+    /// What a pane's window draws of nvim's UI while you type in it
+    /// (`prompt_pane`): messages, :messages, the cmdline and its completion
+    /// menu, over a window of size `vp`.
+    pub(super) fn prompt_overlays(&self, vp: gpui::Size<gpui::Pixels>) -> Vec<gpui::AnyElement> {
+        let (Some(frame), Some(font), Some(m)) = (&self.frame, &self.font, self.metrics) else {
+            return Vec::new();
+        };
+        let ov = overlay::Overlay {
+            cmdline_pos: self.cmdline_env.or(self.app.cmdline_pos()).unwrap_or(overlay::CmdlinePos::Center),
+            descriptions: &self.app.descriptions,
+            frame,
+            font,
+            m,
+            vp,
+            pad: PAD,
+        };
+        let mut out = Vec::new();
+        let visible: Vec<&ext::Message> =
+            frame.ext.messages.iter().filter(|msg| self.shown_msgs.contains(&msg.seq)).collect();
+        out.extend(ov.messages(&visible));
+        if frame.ext.history_seq > self.history_dismissed {
+            out.push(ov.history());
+        }
+        if let Some((el, geom)) = ov.cmdline() {
+            out.push(el);
+            out.extend(ov.popupmenu(Some(geom)));
         }
         out
     }

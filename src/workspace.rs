@@ -79,6 +79,9 @@ pub struct Workspace {
     /// Panes the last session had in their own window, popped out again
     /// once they show (the results once there are some).
     pop_out_when_shown: Vec<Pane>,
+    /// `:` from a pane went to nvim, and its cmdline hasn't shown yet: the
+    /// keys typed meanwhile are nvim's too (the view clears it once it shows).
+    pub cmdline_pending: Option<std::time::Instant>,
 }
 
 impl Workspace {
@@ -109,6 +112,7 @@ impl Workspace {
             menu: None,
             detached: HashMap::new(),
             pop_out_when_shown: Vec::new(),
+            cmdline_pending: None,
         }
     }
 
@@ -697,7 +701,9 @@ impl Workspace {
                 } else {
                     ""
                 };
-                self.focus = Focus::Editor;
+                // Focus stays: like vim's cmdline, it hands back to where you
+                // were (the grid, after `:w`). Keys go to nvim while it's up.
+                self.cmdline_pending = Some(std::time::Instant::now());
                 return Action::Feed(format!("<Cmd>let g:squeal_cmdline_from = '{from}'<CR>:"));
             }
             Outcome::Ignored => {}

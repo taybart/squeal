@@ -50,11 +50,11 @@
     - [x] results grid (inline cell field draws in its window; `:` brings the main window forward for the cmdline)
     - [x] explorer
     - [x] remember pane windows (open + position) across launches (session.json: also the main window, tabs, explorer, active connection)
-    - [ ] cmdline in the grid's window for `:w` instead of bringing the main window forward
+    - [x] cmdline in the grid's window for `:w` instead of bringing the main window forward (and `:` keeps focus on the pane)
 - [x] "Hide" on every pane's right-click menu; View menu to show/hide panes
 - [x] allow temp hiding of panels that aren't useful all the time like schema panel (⌘B explorer, ⌘J results)
 - [ ] middleclick close tab
-- [ ] remember previous session conenctions scratch pads etc
+- [x] remember previous session conenctions scratch pads etc
 
 # bugs
 - [x] when the results table is saved, it scrolls to the bottom right instead of staying where it is

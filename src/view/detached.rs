@@ -6,8 +6,9 @@
 //! Focus follows the window in front: bringing a pane's window forward
 //! focuses that pane, and bringing the main one forward takes focus back
 //! from a pane that isn't in it. When a key or pick does something that
-//! shows in another window (`:` goes to nvim's cmdline, `i` in the
-//! inspector opens a field over the grid), that window comes forward.
+//! shows in another window (`i` in the inspector opens a field over the
+//! grid), that window comes forward. nvim's cmdline and messages show in
+//! the window you're typing in (`prompt_pane`).
 
 use super::{NvimView, PAD};
 use crate::menu;
@@ -101,6 +102,18 @@ impl NvimView {
         }
     }
 
+    /// The pane window you're typing in, if its pane has focus: nvim's
+    /// cmdline and messages show there instead of in the main window.
+    pub(super) fn prompt_pane(&self) -> Option<Pane> {
+        let p = self.key_window?;
+        let focused = match p {
+            // The inspector's window works the grid.
+            Pane::Inspector => self.ws.focus == Focus::Results,
+            p => self.ws.focus == p.focus(),
+        };
+        (focused && self.pane_win(p).is_some() && !self.main_modal()).then_some(p)
+    }
+
     /// `p`'s window, if it's open.
     fn pane_win(&self, p: Pane) -> Option<AnyWindowHandle> {
         match self.windows.get(&p)? {
@@ -185,6 +198,7 @@ impl NvimView {
     /// A key in `p`'s window: that pane's keys (the grid's in the inspector:
     /// `j`/`k` change the row, `h`/`l` the field).
     fn pane_window_key(&mut self, p: Pane, ks: &gpui::Keystroke, cx: &mut Context<Self>) {
+        self.key_window = Some(p);
         // A grid field open over the inspector's grid keeps its keys.
         let field_elsewhere = p == Pane::Inspector && self.ws.field_open();
         if !self.main_modal() && !field_elsewhere && self.ws.menu.is_none() {
@@ -622,6 +636,11 @@ impl Render for PaneWindow {
             return root;
         };
         let root = root.bg(rgb(p.bg));
+        // nvim's cmdline and messages, while you type here.
+        let prompts = main.read(cx).prompt_pane() == Some(self.pane);
+        let prompts = if prompts { main.read(cx).prompt_overlays(win) } else { Vec::new() };
+        // Over the pane (added last, so painted last).
+        let prompts = div().absolute().top_0().left_0().w(win.width).h(win.height).children(prompts);
         // The inspector shows the window's focus; the others the pane's.
         let focused = if self.pane == Pane::Inspector {
             window.is_window_active()
@@ -633,7 +652,8 @@ impl Render for PaneWindow {
                 .p(px(PAD))
                 .text_color(rgb(p.t.fg))
                 .font_family(p.font.family.clone())
-                .child("no results");
+                .child("no results")
+                .child(prompts);
         }
         root.child(
             canvas(
@@ -715,5 +735,6 @@ impl Render for PaneWindow {
             )
             .size_full(),
         )
+        .child(prompts)
     }
 }

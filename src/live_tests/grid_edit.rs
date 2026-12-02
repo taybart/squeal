@@ -175,6 +175,9 @@ fn grid_edit_save_and_nvim_cell_round_trip() {
         let Action::Feed(keys) = ws.pane_key(":", app) else {
             panic!(": should go to nvim")
         };
+        // Focus stays on the grid (keys go to nvim while its cmdline is up).
+        assert_eq!(ws.focus, Focus::Results);
+        assert!(ws.cmdline_pending.is_some());
         nv.nvim.input(&keys);
         nv.wait("cmdline", |f| !f.ext.cmdlines.is_empty());
         nv.nvim.input("w<CR>");
