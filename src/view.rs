@@ -217,7 +217,9 @@ impl NvimView {
     /// nvim is waiting for keys: its cmdline is up (or about to be, after a
     /// pane's `:`), or a prompt like confirm() is.
     fn nvim_waiting(&self) -> bool {
-        self.ws.cmdline_pending.is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+        self.ws
+            .cmdline_pending
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
             || self.frame.as_ref().is_some_and(|f| {
                 overlay::cmdline_active(f)
                     || f.ext.messages.iter().any(|m| m.kind.starts_with("confirm"))
@@ -285,12 +287,13 @@ impl NvimView {
             return;
         }
         // ⌘↵ / ⇧⌘↵ run from nvim's buffer whichever pane has focus; ⌘E opens
-        // the scratch pad, ⌘B / ⌘J show or hide the explorer / results, and
+        // the scratch pad, ⌘B / ⌘J show or hide the explorer / results,
+        // ⇧⌘B / ⇧⌘J pop them out or dock them, and
         // the tab keys (squeal/tabs.lua) switch or close tabs.
         if self.ws.focus != Focus::Editor
             && (matches!(
                 input.as_str(),
-                "<D-CR>" | "<D-S-CR>" | "<D-e>" | "<D-b>" | "<D-j>"
+                "<D-CR>" | "<D-S-CR>" | "<D-e>" | "<D-b>" | "<D-j>" | "<D-S-b>" | "<D-S-j>"
             ) || is_tab_key(&input))
         {
             self.nvim.input(&input);
@@ -435,6 +438,14 @@ impl NvimView {
             Action::None => {}
             Action::Yank(text) => self.yank(text, cx),
             Action::Feed(keys) => self.nvim.input(&keys),
+            Action::ToggleWindow => {
+                self.app.window_request = match (self.key_window, self.ws.focus) {
+                    (Some(panes::Pane::Inspector), Focus::Results) => Some(panes::Pane::Inspector),
+                    (_, Focus::Results) => Some(panes::Pane::Results),
+                    (_, Focus::Explorer) => Some(panes::Pane::Explorer),
+                    (_, Focus::Editor) => None,
+                };
+            }
             Action::Paste => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                     self.ws.paste(&text);
@@ -603,7 +614,10 @@ impl NvimView {
         };
         let frame = &frame;
         let ov = overlay::Overlay {
-            cmdline_pos: self.cmdline_env.or(self.app.cmdline_pos()).unwrap_or_default(),
+            cmdline_pos: self
+                .cmdline_env
+                .or(self.app.cmdline_pos())
+                .unwrap_or_default(),
             descriptions: &self.app.descriptions,
             frame,
             font,
@@ -613,8 +627,12 @@ impl NvimView {
             grid,
         };
         let mut out = Vec::new();
-        let visible: Vec<&ext::Message> =
-            frame.ext.messages.iter().filter(|msg| shown.contains(&msg.seq)).collect();
+        let visible: Vec<&ext::Message> = frame
+            .ext
+            .messages
+            .iter()
+            .filter(|msg| shown.contains(&msg.seq))
+            .collect();
         out.extend(ov.messages(&visible));
         if frame.ext.history_seq > self.history_dismissed {
             out.push(ov.history());

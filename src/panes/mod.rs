@@ -69,6 +69,8 @@ pub enum Outcome {
     Expand(TableRef),
     /// Hide the pane.
     Close,
+    /// `<C-w>T`: pop the pane out into its own window, or dock it back.
+    ToggleWindow,
     /// Wants the clipboard's text (`p`).
     Paste,
     /// Show a message in nvim's message area.
@@ -94,6 +96,15 @@ pub enum Outcome {
         width: usize,
         start: &'static str,
     },
+}
+
+/// The key after `<C-w>` in a pane: `T` pops it out (or docks it, like
+/// vim's "break out into a tab"), the rest are window motions.
+pub fn window_key(key: &str, from: Focus) -> Outcome {
+    if key == "T" {
+        return Outcome::ToggleWindow;
+    }
+    window_motion(key, from).map_or(Outcome::Handled, Outcome::Focus)
 }
 
 /// `<C-w>` window motions shared by every pane: where they go from `from`.

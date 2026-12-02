@@ -645,7 +645,13 @@ impl Render for PaneWindow {
             Vec::new()
         };
         // Over the pane (added last, so painted last).
-        let prompts = div().absolute().top_0().left_0().w(win.width).h(win.height).children(prompts);
+        let prompts = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(win.width)
+            .h(win.height)
+            .children(prompts);
         // The inspector shows the window's focus; the others the pane's.
         let focused = if self.pane == Pane::Inspector {
             window.is_window_active()

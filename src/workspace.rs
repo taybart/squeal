@@ -32,6 +32,9 @@ pub enum Action {
     Paste,
     /// Hand keys to nvim (focus already moved to the editor).
     Feed(String),
+    /// Pop the focused pane out, or dock it (the view knows which window
+    /// the key came from, so the inspector's window docks the inspector).
+    ToggleWindow,
 }
 
 pub struct Workspace {
@@ -749,6 +752,7 @@ impl Workspace {
                     app.apply(&set, self.shown_tab, table, edits);
                 }
             }
+            Outcome::ToggleWindow => return Action::ToggleWindow,
             Outcome::Close => {
                 match self.focus {
                     Focus::Explorer => self.explorer_open = false,

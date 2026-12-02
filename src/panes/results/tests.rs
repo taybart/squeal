@@ -148,6 +148,7 @@ fn window_keys_yank_close() {
         keys(&mut v, &["<C-w>", "h"]),
         Outcome::Focus(Focus::Explorer)
     );
+    assert_eq!(keys(&mut v, &["<C-w>", "T"]), Outcome::ToggleWindow);
     assert_eq!(keys(&mut v, &["j", "l", "y"]), Outcome::Yank("11".into()));
     assert_eq!(keys(&mut v, &["Y"]), Outcome::Yank("10\t11\t12".into()));
     assert_eq!(keys(&mut v, &["q"]), Outcome::Close);

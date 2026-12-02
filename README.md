@@ -81,7 +81,9 @@ Explorer on the left (the active connection's tables), nvim on the right, result
 | `<C-w>h` `<C-w>j` (and `<C-w><C-h>` …) | editor | the next nvim window that way, or past the last one, the explorer / results grid; a `<C-w>` mapping of your own wins |
 | `⌘↵` / `⇧⌘↵` | anywhere | run the statement under nvim's cursor (or the selection) / the whole buffer |
 | `⌘B` / `⌘J` | anywhere | show or hide the explorer / results grid (focus stays put; a mapping of your own wins) |
+| `⇧⌘B` / `⇧⌘J` | anywhere | pop the explorer / results grid out into its own window, or dock it back |
 | `<C-w>h/j/k/l/w` | panes | window motions between panes |
+| `<C-w>T` | panes | pop the pane out into its own window, or dock it back (in the inspector's window: the inspector) |
 | `:` | panes | jump to nvim's cmdline |
 | `j k gg G <C-d> <C-u>`, counts | both | move |
 | `h l w b 0 $`, `<C-f> <C-b> H M L` | results | columns, pages, screen rows |

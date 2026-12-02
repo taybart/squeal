@@ -4,7 +4,7 @@
 //! Connections are picked in the launcher (`crate::launcher`): `-`, or `h`
 //! on a collapsed table, opens it.
 
-use super::{clip, window_motion, Badge, Focus, Outcome, Painter, TextStyle};
+use super::{clip, window_key, Badge, Focus, Outcome, Painter, TextStyle};
 use crate::db::{ColumnInfo, IndexInfo, TableInfo, TableRef};
 use crate::theme::Theme;
 use gpui::{App, Window};
@@ -245,7 +245,7 @@ impl ExplorerView {
         }
         if self.pending == "<C-w>" {
             self.pending.clear();
-            return window_motion(key, Focus::Explorer).map_or(Outcome::Handled, Outcome::Focus);
+            return window_key(key, Focus::Explorer);
         }
         let prefix = std::mem::take(&mut self.pending);
         let c = self.cursor as isize;

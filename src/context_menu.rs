@@ -64,7 +64,11 @@ fn window_items(pane: Pane, detached: bool, hide_hint: &'static str) -> [Item; 3
         SEP,
         item(
             if detached { "Dock" } else { "Pop out" },
-            "",
+            match pane {
+                Pane::Explorer => "⇧⌘B",
+                Pane::Results => "⇧⌘J",
+                Pane::Inspector => "<C-w>T",
+            },
             Do::Window(pane),
         ),
         item(hide, hide_hint, Do::Hide(pane)),

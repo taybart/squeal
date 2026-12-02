@@ -18,7 +18,7 @@ mod tests;
 pub use edits::EditInfo;
 pub use export::Format;
 
-use super::{clip, window_motion, Focus, Outcome};
+use super::{clip, window_key, Focus, Outcome};
 use crate::db::{Cell, QueryResult, TableRef};
 use crate::settings::DbKind;
 use editing::OpenField;
@@ -246,7 +246,7 @@ impl ResultsView {
         }
         if self.pending.ends_with("<C-w>") {
             self.pending.clear();
-            return window_motion(key, Focus::Results).map_or(Outcome::Handled, Outcome::Focus);
+            return window_key(key, Focus::Results);
         }
         if key == "<C-w>" {
             self.pending = key.into();

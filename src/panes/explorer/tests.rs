@@ -58,6 +58,10 @@ fn select_describe_and_motions() {
         (v.key("<C-w>"), v.key("l")),
         (Outcome::Handled, Outcome::Focus(Focus::Editor))
     );
+    assert_eq!(
+        (v.key("<C-w>"), v.key("T")),
+        (Outcome::Handled, Outcome::ToggleWindow)
+    );
 }
 
 #[test]

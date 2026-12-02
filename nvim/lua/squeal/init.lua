@@ -178,6 +178,8 @@ function M.setup(subs)
   map({ 'n', 'i' }, '<D-e>', '<Cmd>Squeal scratch<CR>', 'squeal: scratch pad')
   map({ 'n', 'i', 'x' }, '<D-b>', '<Cmd>Squeal explorer toggle<CR>', 'squeal: show/hide the explorer')
   map({ 'n', 'i', 'x' }, '<D-j>', '<Cmd>Squeal results toggle<CR>', 'squeal: show/hide the results')
+  map({ 'n', 'i', 'x' }, '<D-S-b>', '<Cmd>Squeal explorer window<CR>', 'squeal: pop out/dock the explorer')
+  map({ 'n', 'i', 'x' }, '<D-S-j>', '<Cmd>Squeal results window<CR>', 'squeal: pop out/dock the results')
   map({ 'n', 'i', 'x' }, '<D-k>', M.cmdline, 'squeal: :Squeal cmdline')
   map({ 'n', 'i', 'x' }, '<D-S-k>', M.pick, 'squeal: pick a :Squeal command')
   -- ⌘V / ⌘C like any Mac app: paste the system clipboard (+) in every
