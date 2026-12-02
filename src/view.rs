@@ -494,7 +494,7 @@ impl NvimView {
         let cmdline_pos = self
             .cmdline_env
             .or(self.app.cmdline_pos())
-            .unwrap_or(overlay::CmdlinePos::Center);
+            .unwrap_or_default();
         let ov = overlay::Overlay {
             cmdline_pos,
             descriptions: &self.app.descriptions,
@@ -579,7 +579,7 @@ impl NvimView {
             return Vec::new();
         };
         let ov = overlay::Overlay {
-            cmdline_pos: self.cmdline_env.or(self.app.cmdline_pos()).unwrap_or(overlay::CmdlinePos::Center),
+            cmdline_pos: self.cmdline_env.or(self.app.cmdline_pos()).unwrap_or_default(),
             descriptions: &self.app.descriptions,
             frame,
             font,
@@ -623,11 +623,22 @@ impl Render for NvimView {
                 }
             }
         };
-        if self.font.is_none() || self.font_req.as_ref() != Some(&req) {
-            let resolved = req.resolve(&window.text_system().all_font_names());
+        // Applies with SQUEAL_FONT too: it only names the face.
+        let ligatures = self
+            .app
+            .settings
+            .font
+            .as_ref()
+            .and_then(|f| f.ligatures)
+            .unwrap_or(false);
+        if self.font_req.as_ref() != Some(&req)
+            || self.font.as_ref().map(|f| f.ligatures) != Some(ligatures)
+        {
+            let mut resolved = req.resolve(&window.text_system().all_font_names());
+            resolved.ligatures = ligatures;
             eprintln!(
-                "font: {} {}pt (fallbacks: {:?}) from {:?}",
-                resolved.family, resolved.size, resolved.fallbacks.0, req.families
+                "font: {} {}pt (fallbacks: {:?}, ligatures: {}) from {:?}",
+                resolved.family, resolved.size, resolved.fallbacks.0, ligatures, req.families
             );
             self.font = Some(resolved);
             self.font_req = Some(req);

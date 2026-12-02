@@ -10,6 +10,7 @@ fn font_shapes() {
     let fs = |fam: &[&str], size| FontSetting {
         families: fam.iter().map(|s| s.to_string()).collect(),
         size,
+        ligatures: None,
     };
     assert_eq!(
         f(map(vec![
@@ -26,6 +27,16 @@ fn font_shapes() {
     assert_eq!(f(map(vec![("size", 18.into())])), Ok(fs(&[], Some(18.0))));
     assert_eq!(f("Menlo:h12".into()), Ok(fs(&["Menlo"], Some(12.0))));
     assert_eq!(f("Menlo".into()), Ok(fs(&["Menlo"], None)));
+    assert_eq!(
+        f(map(vec![("ligatures", true.into())])),
+        Ok(FontSetting {
+            ligatures: Some(true),
+            ..Default::default()
+        })
+    );
+    assert!(f(map(vec![("ligatures", "yes".into())]))
+        .unwrap_err()
+        .contains("font.ligatures"));
     assert!(f(map(vec![("size", "big".into())]))
         .unwrap_err()
         .contains("font.size"));

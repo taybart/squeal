@@ -8,11 +8,13 @@
 //! ```lua
 //! return {
 //!   default_connection = 'acme local',
-//!   ui = { cmdline = 'center' },          -- or 'bottom'
+//!   ui = { cmdline = 'bottom' },          -- or 'center'
 //!   colorscheme = 'gruvbox',              -- :colorscheme in squeal (your nvim config's otherwise)
 //!                                         -- or { dark = 'gruvbox', light = 'catppuccin-latte' }
 //!   background = 'system',                -- or 'dark'/'light'; see settings/look.rs
 //!   font = { name = 'JetBrainsMono', size = 16 }, -- name may be a list of fallbacks
+//!                                         -- ligatures = true: needs a font whose ligatures keep
+//!                                         -- one glyph per cell (Fira Code, JetBrains Mono, ...)
 //!   max_rows = 1000,                      -- rows kept per result; 0 = no cap
 //!   scratch = { autosave = false },       -- write scratch pads on leave/focus loss/quit
 //!                                         -- dir = '~/sql/pads' (default ~/.local/state/squeal/scratch)
@@ -54,11 +56,12 @@ pub const DEFAULT_MAX_ROWS: usize = 1000;
 pub const TEMPLATE: &str = r#"-- squeal settings: evaluated by neovim, saved = reloaded
 return {
   -- default_connection = 'local',
-  ui = { cmdline = 'center' }, -- or 'bottom'
+  -- ui = { cmdline = 'bottom' }, -- or 'center' (a floating palette)
   -- colorscheme = 'gruvbox', -- squeal's colorscheme (else your nvim config's)
   -- colorscheme = { dark = 'gruvbox', light = 'catppuccin-latte' }, -- follows macOS light/dark
   -- background = 'system', -- or 'dark' / 'light' (default: 'system' with a dark/light colorscheme)
   -- font = { name = 'JetBrainsMono', size = 16 }, -- name can be a list: { 'Iosevka', 'Menlo' }
+  -- font = { ligatures = true }, -- if text drifts out of its cells, use another font or turn it off
   -- max_rows = 1000, -- rows kept per result (0 = no cap)
   -- scratch = { autosave = false, dir = '~/.local/state/squeal/scratch' },
   -- keys = { ['<C-f>'] = '<C-w>' }, -- remaps in squeal only: its panes and its nvim (normal mode)
@@ -614,6 +617,9 @@ fn walk(
 pub struct FontSetting {
     pub families: Vec<String>,
     pub size: Option<f32>,
+    /// Off by default. Fonts that merge `->` into one glyph break cell
+    /// snapping (see `render.rs`); that's on the font, not us.
+    pub ligatures: Option<bool>,
 }
 
 impl FontSetting {
@@ -630,13 +636,14 @@ impl FontSetting {
     }
 }
 
-/// `font = { name = 'X' | { 'X', 'Y' }, size = 16 }`, or a guifont string `'X:h16'`.
+/// `font = { name = 'X' | { 'X', 'Y' }, size = 16, ligatures = true }`, or a guifont string `'X:h16'`.
 fn parse_font(v: &Value) -> Result<FontSetting, String> {
     if let Some(s) = v.as_str() {
         let f = FontSpec::parse(s);
         return Ok(FontSetting {
             families: f.families,
             size: s.contains(":h").then_some(f.size),
+            ligatures: None,
         });
     }
     let m = as_map(v);
@@ -655,10 +662,21 @@ fn parse_font(v: &Value) -> Result<FontSetting, String> {
             _ => return Err(format!("font.size: expected a number, got {v}")),
         },
     };
-    if families.is_empty() && size.is_none() {
-        return Err("font: expected { name = '…', size = 14 }".into());
+    let ligatures = match get(m, "ligatures") {
+        None => None,
+        Some(v) => match v.as_bool() {
+            Some(b) => Some(b),
+            None => return Err(format!("font.ligatures: expected true/false, got {v}")),
+        },
+    };
+    if families.is_empty() && size.is_none() && ligatures.is_none() {
+        return Err("font: expected { name = '…', size = 14, ligatures = false }".into());
     }
-    Ok(FontSetting { families, size })
+    Ok(FontSetting {
+        families,
+        size,
+        ligatures,
+    })
 }
 
 /// Parse the `squeal_settings` notification.

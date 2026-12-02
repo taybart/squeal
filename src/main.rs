@@ -6,7 +6,7 @@
 //!   SQUEAL_FONT="JetBrainsMono NFM:h16"  font (overrides 'guifont')
 //!   SQUEAL_OPTION_AS_META=1           Option sends <M-x>
 //!   SQUEAL_HUD=1                      latency overlay in the corner
-//!   SQUEAL_CMDLINE=bottom             dock the cmdline on the last row (default: centered palette)
+//!   SQUEAL_CMDLINE=center             centered cmdline palette (default: docked on the last row)
 //!   SQUEAL_DIR=~/.config/squeal          scripts dir + config.lua location
 //!   SQUEAL_CONFIG=/path/config.lua     config file override (SQUEAL_SETTINGS still works)
 //!   SQUEAL_STATE_DIR=~/.local/state/squeal  scratch pads, session.json (default $XDG_STATE_HOME/squeal)

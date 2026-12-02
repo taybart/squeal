@@ -12,7 +12,7 @@ SQUEAL_HUD=1 cargo run --release -- file.sql # latency overlay
 | `SQUEAL_FONT="JetBrainsMono NFM:h16"` | font; overrides config.lua `font` and `guifont`. Comma list allowed, first installed wins, a Nerd Font is auto-added as fallback |
 | `SQUEAL_OPTION_AS_META=1` | Option sends `<M-x>` instead of macOS special characters |
 | `SQUEAL_HUD=1` | p50/p95 latency overlay, top right |
-| `SQUEAL_CMDLINE=bottom` | dock the cmdline on the last row instead of the centered palette (lines up with blink.cmp's cmdline menu) |
+| `SQUEAL_CMDLINE=center` | float the cmdline as a centered palette instead of docking it on the last row (overrides config.lua `ui.cmdline`) |
 | `SQUEAL_DIR=~/.config/squeal` | scripts (`$SQUEAL_DIR/scripts`) and `config.lua` |
 | `SQUEAL_CONFIG=path/config.lua` | config file override (`SQUEAL_SETTINGS` still works) |
 | `SQUEAL_EXT=0` | turn off native cmdline/popupmenu/messages (nvim draws them in the grid) |
@@ -143,6 +143,8 @@ Menu bar: **squeal → Settings… (⌘,)**, and **Connection** with every conne
 `colorscheme = 'gruvbox'` runs `:colorscheme` in squeal's nvim when settings load and when the name changes on reload (skipped if it's already active; an unknown name warns). Without it you get whatever your nvim config sets.
 
 squeal can follow macOS light/dark, since nvim inside a GUI has no terminal to ask: `colorscheme = { dark = 'gruvbox', light = 'catppuccin-latte' }` switches scheme live when the system appearance flips, and sets `background` to match. `background = 'system'` (the default with a dark/light table) does the same for one scheme that reads `background` itself, like gruvbox; `'dark'`/`'light'` pin it. Without `background`, squeal leaves it to your nvim config (nvim's default is dark).
+
+**Ligatures** are off by default; `font = { ligatures = true }` turns them on. Grid text is snapped to cells by glyph count, so this needs a font whose ligatures keep one glyph per character (Fira Code, JetBrains Mono, Cascadia Code, Iosevka). If text after a `->` or `=>` drifts out of its cells, your font merges ligatures into one glyph: use another font or turn ligatures off. The block cursor shows the plain character under it.
 
 Connections can carry a badge, drawn next to their name in the pane statuslines: `label = 'PROD', color = 'error'` (`error` `warn` `ok` `info` `hint` use your colorscheme's Diagnostic colors, or `'#rrggbb'`).
 

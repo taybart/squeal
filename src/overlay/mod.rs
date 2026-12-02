@@ -24,10 +24,11 @@ const MAX_PUM_ROWS: usize = 12;
 const PANEL_PAD_X: f32 = 10.0;
 const PANEL_PAD_Y: f32 = 6.0;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum CmdlinePos {
     /// On the last grid row, like nvim with cmdheight=0. Completion plugins
     /// that anchor to the cmdline row (blink.cmp, nvim-cmp) line up with it.
+    #[default]
     Bottom,
     /// Floating panel near the top-center.
     Center,

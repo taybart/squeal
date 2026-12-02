@@ -83,6 +83,7 @@ impl FontSpec {
             family,
             fallbacks: FontFallbacks::from_fonts(fallbacks),
             size: self.size,
+            ligatures: false,
         }
     }
 }
@@ -128,14 +129,22 @@ pub struct ResolvedFont {
     pub family: String,
     pub fallbacks: FontFallbacks,
     pub size: f32,
+    /// `calt` on. Grid text is snapped to cells by glyph count (gpui's
+    /// `force_width`), so this only lines up with fonts whose ligatures keep
+    /// one glyph per char (Fira Code, JetBrains Mono, Cascadia, Iosevka).
+    /// Fonts that merge `->` into a single glyph shift the rest of the run.
+    pub ligatures: bool,
 }
 
 impl ResolvedFont {
     pub fn font(&self, bold: bool, italic: bool) -> Font {
         Font {
             family: self.family.clone().into(),
-            // Ligatures would merge glyphs and break the 1 glyph = 1 cell snapping.
-            features: FontFeatures::disable_ligatures(),
+            features: if self.ligatures {
+                FontFeatures::default()
+            } else {
+                FontFeatures::disable_ligatures()
+            },
             fallbacks: Some(self.fallbacks.clone()),
             weight: if bold {
                 FontWeight::BOLD

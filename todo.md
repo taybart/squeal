@@ -63,5 +63,5 @@
 # etc, smaller rough edges (from the README)
 - [x] no right-click menu (grid, explorer, editor)
 - [x] pane sizes aren't remembered between launches
-- [ ] font ligatures are turned off
+- [x] font ligatures are turned off (`font = { ligatures = true }`)
 - [x] long cmdlines are clipped rather than scrolled
