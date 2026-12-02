@@ -95,6 +95,9 @@ pub struct App {
     pub system_dark: bool,
     /// config.lua (connections.lua sits next to it). Tests point it at a temp dir.
     pub settings_path: std::path::PathBuf,
+    /// The last session's tabs and connection, reopened once settings first
+    /// load (`session.rs`); taken then.
+    pub session: Option<crate::session::Session>,
     /// Where the query log goes; set by `start`, so tests don't write one.
     log_path: Option<std::path::PathBuf>,
     /// The active connection's state, for the status bar (Idle when none is active).
@@ -141,6 +144,7 @@ impl App {
             tabs_seq: 0,
             focus_request: None,
             launcher_request: false,
+            session: None,
             toggle_request: None,
             inspector_toggle: false,
             window_request: None,
@@ -235,7 +239,7 @@ impl App {
                 self.settings_seq += 1;
                 self.setup_scratch();
                 self.apply_look();
-                if first {
+                if first && !self.restore_session() {
                     self.launcher_request = true;
                 }
                 if !keep && self.active.is_some() {
@@ -247,19 +251,57 @@ impl App {
                 }
             }
             Loaded::Missing(path) => {
-                if self.settings_loaded {
+                let first = !self.settings_loaded;
+                if !first {
                     self.nvim.echo(&format!("config.lua not found: {path}"), "WarningMsg");
-                } else {
-                    self.launcher_request = true;
                 }
                 let mut s = Settings::default();
                 self.merge_temps(&mut s);
                 self.settings = s;
                 self.settings_loaded = true;
                 self.settings_seq += 1;
+                if first && !self.restore_session() {
+                    self.launcher_request = true;
+                }
             }
             Loaded::Error(e) => self.nvim.echo(&format!("config.lua: {e}"), "ErrorMsg"),
         }
+    }
+
+    /// Settings have loaded once (squeal has started up).
+    pub fn settings_loaded(&self) -> bool {
+        self.settings_loaded
+    }
+
+    /// Reopen the last session's tabs (squeal/tabs.lua) and make its
+    /// connection active again, instead of starting in the launcher. Only
+    /// that connection lists its tables now; a tab on another connects when
+    /// it's entered. False if there was nothing to come back to.
+    fn restore_session(&mut self) -> bool {
+        let Some(s) = self.session.take() else { return false };
+        let active = s.active.filter(|a| self.settings.connection(a).is_some());
+        if active.is_none() && s.tabs.is_empty() {
+            return false;
+        }
+        if let Some(a) = &active {
+            self.activate(a);
+        }
+        if !s.tabs.is_empty() {
+            let kv = |pairs: Vec<(&str, &str)>| Value::Map(pairs.into_iter().map(|(k, v)| (Value::from(k), Value::from(v))).collect());
+            let tabs: Vec<Value> = s
+                .tabs
+                .iter()
+                .map(|t| match t {
+                    crate::session::SavedTab::File(p) => kv(vec![("file", p)]),
+                    crate::session::SavedTab::Table { conn, label, text } => {
+                        kv(vec![("table", label), ("conn", conn), ("text", text)])
+                    }
+                })
+                .collect();
+            let current = s.current.map_or(Value::Nil, |i| Value::from(i + 1));
+            self.nvim.exec_lua("require('squeal.tabs').restore(...)", vec![Value::Array(tabs), current]);
+        }
+        true
     }
 
     /// Make `name` the active connection and fetch its tables for completion.

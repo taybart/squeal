@@ -20,6 +20,10 @@ pub struct Tab {
     pub modified: bool,
     /// A table opened from the explorer.
     pub table: bool,
+    /// A file's full path (for the session; not for unwritten buffers).
+    pub path: Option<String>,
+    /// A table tab's text (its select), for the session.
+    pub text: Option<String>,
 }
 
 /// What nvim last said about its buffers.
@@ -45,6 +49,8 @@ impl Tabs {
                     conn: t.get("conn").and_then(|c| c.as_str()).map(str::to_string),
                     modified: t.get("modified").and_then(|m| m.as_bool()).unwrap_or(false),
                     table: t.get("table").and_then(|m| m.as_bool()).unwrap_or(false),
+                    path: t.get("path").and_then(|p| p.as_str()).map(str::to_string),
+                    text: t.get("text").and_then(|p| p.as_str()).map(str::to_string),
                 })
             })
             .collect();
@@ -259,7 +265,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(t.current, Some(4));
-        assert_eq!(t.list[0], Tab { buf: 1, name: "pg.sql".into(), conn: Some("pg".into()), modified: true, table: false });
+        assert_eq!(t.list[0], Tab { buf: 1, name: "pg.sql".into(), conn: Some("pg".into()), modified: true, ..Default::default() });
         assert!(t.list[1].table && t.contains(4) && !t.contains(2));
         // Lua's empty table is `{}`, and nothing is current before a buffer is entered.
         assert_eq!(Tabs::parse(r#"{"tabs":{}}"#).unwrap(), Tabs::default());

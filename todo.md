@@ -36,6 +36,7 @@
 - [x] allow other fields to be pulled from 1pass (username, host, port, etc)
 - [x] scratch pads should live in ~/.local/state or somewhere (probably not ~/.cache because they are long lived session scripts) that isn't XDG_CONFIG
     - [x] maybe add config entry for where it is with a default (`scratch = { dir = … }`)
+- [ ] prefix folder name for connections so harmony { local, prod } becomes harmony:local, harmony:prod in the connection picker and makes it so you can name "prod" connections "prod" without conflicting each other
 
 # UI
 - [x] put status in title bar or in a new bottom most bar (gpui status bar: connection state, edits, query time; title starts with the connection)
@@ -48,11 +49,12 @@
     - [x] row inspector
     - [x] results grid (inline cell field draws in its window; `:` brings the main window forward for the cmdline)
     - [x] explorer
-    - [ ] remember pane windows (open + position) across launches
+    - [x] remember pane windows (open + position) across launches (session.json: also the main window, tabs, explorer, active connection)
     - [ ] cmdline in the grid's window for `:w` instead of bringing the main window forward
 - [x] "Hide" on every pane's right-click menu; View menu to show/hide panes
 - [x] allow temp hiding of panels that aren't useful all the time like schema panel (⌘B explorer, ⌘J results)
 - [ ] middleclick close tab
+- [ ] remember previous session conenctions scratch pads etc
 
 # bugs
 - [x] when the results table is saved, it scrolls to the bottom right instead of staying where it is

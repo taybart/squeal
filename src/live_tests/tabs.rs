@@ -85,3 +85,43 @@ fn tab_keys_switch_and_close() {
     assert_eq!(t.list.len(), 3);
     assert_eq!(eval(&nv, &format!("return vim.api.nvim_buf_is_valid({table})")), "false", "unwritten buffers are wiped");
 }
+
+#[test]
+fn restoring_a_session_reopens_tabs() {
+    let Some(nv) = Live::start() else {
+        eprintln!("nvim not found, skipping");
+        return;
+    };
+    nv.bootstrap();
+    let dir = std::env::temp_dir().join(format!("squeal-restore-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a.sql");
+    std::fs::write(&file, "select 1;\n").unwrap();
+    let file = file.canonicalize().unwrap().to_string_lossy().to_string();
+    let gone = dir.join("deleted.sql").to_string_lossy().to_string();
+    // What App::restore_session sends: a file, one that's since been
+    // deleted (skipped), and a table tab, shown.
+    let tabs = format!(
+        r#"{{ {{ file = {file:?} }}, {{ file = {gone:?} }}, {{ table = 'users', conn = 'lite', text = "-- squeal: lite\nselect * from users" }} }}"#
+    );
+    nv.nvim.exec_lua(&format!("require('squeal.tabs').restore({tabs}, 3)"), vec![]);
+    let t = tabs_until(&nv, "the session's tabs", |t| t.list.len() == 2 && current_name(t) == Some("users"));
+    assert_eq!(t.list[0].path.as_deref(), Some(file.as_str()), "the startup [No Name] is gone");
+    assert!(t.list[1].table && t.list[1].conn.as_deref() == Some("lite"));
+    assert_eq!(t.list[1].text.as_deref(), Some("-- squeal: lite\nselect * from users"));
+    assert_eq!(
+        crate::session::saved_tabs(&t).0,
+        [
+            crate::session::SavedTab::File(file.clone()),
+            crate::session::SavedTab::Table { conn: "lite".into(), label: "users".into(), text: "-- squeal: lite\nselect * from users".into() }
+        ]
+    );
+    // Shown, so its select runs (only now: nothing ran before it was entered).
+    loop {
+        let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("the table tab runs");
+        if c.sub == "run" {
+            break;
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

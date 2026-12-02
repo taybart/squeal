@@ -9,7 +9,7 @@
 //!   SQUEAL_CMDLINE=bottom             dock the cmdline on the last row (default: centered palette)
 //!   SQUEAL_DIR=~/.config/squeal          scripts dir + config.lua location
 //!   SQUEAL_CONFIG=/path/config.lua     config file override (SQUEAL_SETTINGS still works)
-//!   SQUEAL_STATE_DIR=~/.local/state/squeal  scratch pads (default $XDG_STATE_HOME/squeal)
+//!   SQUEAL_STATE_DIR=~/.local/state/squeal  scratch pads, session.json (default $XDG_STATE_HOME/squeal)
 //!   SQUEAL_EXT=0                      let nvim draw cmdline/pum/messages in the grid
 //!   SQUEAL_NVIM=/path/to/nvim         nvim binary
 //! Any CLI args are passed through to nvim (files, -u, ...).
@@ -35,6 +35,7 @@ mod plugin;
 mod render;
 mod rpc;
 mod secrets;
+mod session;
 mod settings;
 mod sql;
 mod statusbar;
@@ -109,10 +110,12 @@ fn main() {
     Application::new().run(move |cx: &mut App| {
         menu::bind_keys(cx);
         menu::set(cx, &settings::Settings::default(), None, &Vec::new());
-        let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
+        // Where it was last time (`session.rs`), if that's still on a display.
+        let saved = session::Session::load(&session::path()).and_then(|s| s.main).and_then(|r| r.window_bounds(cx));
+        let bounds = saved.unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size(px(1100.), px(720.)), cx)));
         cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(bounds),
                 ..Default::default()
             },
             |window, cx| {

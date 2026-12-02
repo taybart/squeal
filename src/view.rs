@@ -6,6 +6,7 @@ use crate::{app, commands, db, ext, keys, latency, menu, overlay, panes, render,
 mod detached;
 mod floats;
 mod mouse;
+mod session;
 
 use gpui::{
     canvas, div, prelude::*, px, rgb, size, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton, Task, Window,
@@ -79,6 +80,15 @@ pub struct NvimView {
     /// Focus as of the last render, to bring a pane's window forward when it moves there.
     last_focus: Focus,
     _activation: Option<gpui::Subscription>,
+    /// Where the session is saved (`view/session.rs`); None until attached.
+    session_path: Option<std::path::PathBuf>,
+    /// The main window's place on screen, and each pane window's (kept when docked).
+    main_bounds: Option<crate::session::WinRect>,
+    pane_bounds: HashMap<panes::Pane, crate::session::WinRect>,
+    /// The session as last written, and one waiting to be.
+    session_saved: String,
+    _session_save: Option<(String, Task<()>)>,
+    _session_subs: Vec<gpui::Subscription>,
     _frames: Task<()>,
 }
 
@@ -178,6 +188,12 @@ impl NvimView {
             windows: HashMap::new(),
             last_focus: Focus::Editor,
             _activation: None,
+            session_path: None,
+            main_bounds: None,
+            pane_bounds: HashMap::new(),
+            session_saved: String::new(),
+            _session_save: None,
+            _session_subs: Vec::new(),
             _frames: frames,
         }
     }
@@ -522,6 +538,7 @@ impl Render for NvimView {
         self.report_focus();
         self.sync_windows(window, cx);
         self.sync_menu_bar(cx);
+        self.save_session_soon(cx);
         let (cols, rows) = (layout.editor.cols.max(1) as u64, layout.editor.rows.max(1) as u64);
         // The editor box: nvim's grid plus PAD on each side, like the whole window used to be.
         let ed_left = metrics.cell_w * layout.editor.col as f32;
@@ -542,6 +559,7 @@ impl Render for NvimView {
             }));
             self.app.start();
             self.ws.remember_splits(crate::layout::state_path());
+            self.begin_session(window, cx);
             self.attached = true;
             self.grid_size = (cols, rows);
         } else if self.grid_size != (cols, rows) {

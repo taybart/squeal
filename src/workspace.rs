@@ -76,6 +76,9 @@ pub struct Workspace {
     /// Panes in their own windows (`:Squeal <pane> window`), with each
     /// window's size in cells; the view opens and closes windows to match.
     detached: HashMap<Pane, (usize, usize)>,
+    /// Panes the last session had in their own window, popped out again
+    /// once they show (the results once there are some).
+    pop_out_when_shown: Vec<Pane>,
 }
 
 impl Workspace {
@@ -105,6 +108,7 @@ impl Workspace {
             launcher: None,
             menu: None,
             detached: HashMap::new(),
+            pop_out_when_shown: Vec::new(),
         }
     }
 
@@ -241,6 +245,18 @@ impl Workspace {
         }
     }
 
+    /// Start as the last session left off (`session.rs`): the explorer
+    /// showing or not, and `detached` in their own windows once they show.
+    pub fn restore(&mut self, detached: &[Pane], explorer_open: bool) {
+        self.explorer_open = explorer_open;
+        self.pop_out_when_shown = detached.to_vec();
+    }
+
+    /// The panes in their own window, or waiting to be (for the session).
+    pub fn detached_panes(&self) -> Vec<Pane> {
+        Pane::ALL.into_iter().filter(|p| self.is_detached(*p) || self.pop_out_when_shown.contains(p)).collect()
+    }
+
     /// Is `p` in its own window?
     pub fn is_detached(&self, p: Pane) -> bool {
         self.detached.contains_key(&p)
@@ -271,6 +287,7 @@ impl Workspace {
     /// Hide `p`, closing its window if it has one (showing it again docks it).
     pub fn hide(&mut self, p: Pane) {
         self.detached.remove(&p);
+        self.pop_out_when_shown.retain(|&q| q != p);
         match p {
             Pane::Explorer => self.explorer_open = false,
             Pane::Results => self.results_open = false,
@@ -293,6 +310,7 @@ impl Workspace {
             return;
         }
         self.show(p);
+        self.pop_out_when_shown.retain(|&q| q != p);
         if self.detached.remove(&p).is_none() {
             self.detached.insert(p, (0, 0));
         }
@@ -481,6 +499,14 @@ impl Workspace {
 
     /// Split `cols × rows` cells into panes and size the pane views.
     pub fn compute(&mut self, cols: usize, rows: usize) -> Layout {
+        // The last session's windows, as their panes show.
+        if !self.pop_out_when_shown.is_empty() {
+            let showing: Vec<Pane> = self.pop_out_when_shown.iter().copied().filter(|&p| self.is_shown(p)).collect();
+            self.pop_out_when_shown.retain(|p| !showing.contains(p));
+            for p in showing {
+                self.detached.entry(p).or_insert((0, 0));
+            }
+        }
         // A pane that was hidden some other way (`q`, ⌘J, `K`) leaves its window.
         let shown: Vec<Pane> = self.detached.keys().copied().filter(|&p| match p {
             Pane::Explorer => self.explorer_open,

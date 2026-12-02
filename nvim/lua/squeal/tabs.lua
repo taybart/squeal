@@ -81,6 +81,9 @@ function M.send()
         conn = require('squeal.scratch').connection(b),
         modified = M.modified(b),
         table = vim.b[b].squeal_table ~= nil,
+        -- For the session (squeal/session.rs): files reopen, tables keep their text.
+        path = (vim.bo[b].buftype == '' and vim.api.nvim_buf_get_name(b) ~= '') and vim.api.nvim_buf_get_name(b) or nil,
+        text = (vim.b[b].squeal_table and vim.api.nvim_buf_is_loaded(b)) and text(b) or nil,
       })
     end
     local payload = vim.json.encode({ current = M.current, tabs = tabs })
@@ -163,6 +166,29 @@ function M.close(b)
   pcall(vim.cmd, (vim.bo[b].buftype ~= '' and 'bwipeout! ' or 'bdelete! ') .. b)
 end
 
+-- A table tab's buffer: unwritten, holding `lines` (its select under a
+-- `-- squeal: <conn>` header).
+local function table_buf(conn, label, lines)
+  local b = vim.api.nvim_create_buf(true, false)
+  pcall(vim.api.nvim_buf_set_name, b, 'squeal://' .. conn .. '/' .. label)
+  vim.bo[b].buftype = 'nofile'
+  vim.bo[b].bufhidden = 'hide'
+  vim.bo[b].swapfile = false
+  vim.b[b].squeal_table = label
+  vim.b[b].squeal_table_conn = conn
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
+  vim.bo[b].filetype = 'sql'
+  M.mark_clean(b)
+  return b
+end
+
+-- Run a table tab's select, from its second line (under the header).
+local function run_table(b)
+  if vim.api.nvim_get_current_buf() ~= b then return end
+  vim.api.nvim_win_set_cursor(0, { math.min(2, vim.api.nvim_buf_line_count(b)), 0 })
+  vim.cmd('Squeal run')
+end
+
 --- Open table `label` of connection `conn` in its own tab, or switch to it
 --- if it's open. A new one runs `sql` (its select) right away.
 function M.open_table(conn, label, sql)
@@ -172,20 +198,39 @@ function M.open_table(conn, label, sql)
       return M.switch(b)
     end
   end
-  local b = vim.api.nvim_create_buf(true, false)
-  pcall(vim.api.nvim_buf_set_name, b, 'squeal://' .. conn .. '/' .. label)
-  vim.bo[b].buftype = 'nofile'
-  vim.bo[b].bufhidden = 'hide'
-  vim.bo[b].swapfile = false
-  vim.b[b].squeal_table = label
-  vim.b[b].squeal_table_conn = conn
-  vim.api.nvim_buf_set_lines(b, 0, -1, false, { '-- squeal: ' .. conn, sql })
-  vim.bo[b].filetype = 'sql'
-  M.mark_clean(b)
+  local b = table_buf(conn, label, { '-- squeal: ' .. conn, sql })
   M.switch(b)
-  if vim.api.nvim_get_current_buf() ~= b then return end
-  vim.api.nvim_win_set_cursor(0, { 2, 0 })
-  vim.cmd('Squeal run')
+  run_table(b)
+end
+
+--- Reopen the last session's tabs (squeal/session.rs): `list` holds
+--- `{ file = path }` and `{ table = label, conn = …, text = … }`; `current`
+--- (1-based) is shown. Table tabs run their select when first entered, so
+--- nothing connects until its tab is looked at.
+function M.restore(list, current)
+  local start = vim.api.nvim_get_current_buf()
+  local show
+  for i, t in ipairs(list) do
+    local b
+    if t.file then
+      if vim.fn.filereadable(t.file) == 1 then
+        b = vim.fn.bufadd(t.file)
+        vim.bo[b].buflisted = true
+      end
+    elseif t.table and t.conn then
+      b = table_buf(t.conn, t.table, vim.split(t.text or '', '\n', { plain = true }))
+      vim.b[b].squeal_run_on_enter = true
+    end
+    if b and (i == current or not show) then show = b end
+  end
+  if not show then return end
+  M.switch(show)
+  -- nvim's empty startup buffer isn't worth a tab.
+  if start ~= show and vim.api.nvim_buf_is_valid(start) and vim.api.nvim_buf_get_name(start) == ''
+    and not vim.bo[start].modified and vim.api.nvim_buf_line_count(start) == 1
+    and vim.api.nvim_buf_get_lines(start, 0, 1, false)[1] == '' then
+    pcall(vim.cmd, 'bwipeout ' .. start)
+  end
 end
 
 --- Keep the app's tab list current. Called once at startup.
@@ -194,7 +239,14 @@ function M.watch()
   vim.api.nvim_create_autocmd('BufEnter', {
     group = group,
     callback = function(ev)
-      if is_tab(ev.buf) and normal_win() then M.current = ev.buf end
+      if is_tab(ev.buf) and normal_win() then
+        M.current = ev.buf
+        -- A table tab from the last session: its rows, now that it's looked at.
+        if vim.b[ev.buf].squeal_run_on_enter then
+          vim.b[ev.buf].squeal_run_on_enter = nil
+          vim.schedule(function() run_table(ev.buf) end)
+        end
+      end
       M.send()
     end,
   })

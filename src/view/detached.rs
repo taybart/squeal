@@ -12,6 +12,7 @@
 use super::{NvimView, PAD};
 use crate::menu;
 use crate::panes::{Focus, Painter, Pane};
+use crate::session::WinRect;
 use crate::theme::Theme;
 use gpui::{
     canvas, div, point, prelude::*, px, rgb, size, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle,
@@ -49,8 +50,9 @@ impl NvimView {
                 (WinState::Closed, true) => {
                     *state = WinState::Opening;
                     let main = cx.entity();
+                    let saved = self.pane_bounds.get(&p).copied();
                     cx.defer(move |cx| {
-                        let h = PaneWindow::open(p, main.clone(), main_win, cx);
+                        let h = PaneWindow::open(p, main.clone(), main_win, saved, cx);
                         main.update(cx, |v, cx| {
                             let state = v.windows.entry(p).or_default();
                             match h {
@@ -257,15 +259,25 @@ pub struct PaneWindow {
 }
 
 impl PaneWindow {
-    fn open(pane: Pane, main: Entity<NvimView>, main_win: AnyWindowHandle, cx: &mut App) -> Option<WindowHandle<Self>> {
+    /// Open `pane`'s window where it last was (`saved`, if that's still on
+    /// a display), else centered.
+    fn open(
+        pane: Pane,
+        main: Entity<NvimView>,
+        main_win: AnyWindowHandle,
+        saved: Option<WinRect>,
+        cx: &mut App,
+    ) -> Option<WindowHandle<Self>> {
         let (w, h) = match pane {
             Pane::Explorer => (300., 640.),
             Pane::Results => (900., 420.),
             Pane::Inspector => (440., 640.),
         };
-        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+        let bounds = saved
+            .and_then(|r| r.window_bounds(cx))
+            .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size(px(w), px(h)), cx)));
         let opts = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions { title: Some(format!("squeal: {}", pane.name()).into()), ..Default::default() }),
             ..Default::default()
         };
@@ -277,8 +289,23 @@ impl PaneWindow {
                 }
                 true
             });
+            // Remembered for next time it opens (this launch or the next).
+            let at = WinRect::from_bounds(window.window_bounds());
+            main.update(cx, |v, cx| {
+                v.pane_bounds.insert(pane, at);
+                v.save_session_soon(cx);
+            });
             let view = cx.new(|cx| {
                 let subs = vec![
+                    cx.observe_window_bounds(window, move |this: &mut PaneWindow, window, cx| {
+                        let at = WinRect::from_bounds(window.window_bounds());
+                        if let Some(main) = this.main.upgrade() {
+                            main.update(cx, |v, cx| {
+                                v.pane_bounds.insert(pane, at);
+                                v.save_session_soon(cx);
+                            });
+                        }
+                    }),
                     // Redraw with the main view (its every frame and change).
                     cx.observe(&main, |_, _, cx| cx.notify()),
                     // Coming forward focuses the pane.
