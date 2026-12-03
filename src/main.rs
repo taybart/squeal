@@ -42,6 +42,7 @@ mod sql;
 mod statusbar;
 mod tabs;
 mod theme;
+mod titlebar;
 mod view;
 mod workspace;
 
@@ -192,6 +193,15 @@ pub fn open_workspace(
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(bounds),
+            // squeal draws its own (`titlebar.rs`).
+            titlebar: Some(gpui::TitlebarOptions {
+                appears_transparent: true,
+                traffic_light_position: Some(gpui::point(
+                    px(titlebar::LIGHTS_AT.0),
+                    px(titlebar::LIGHTS_AT.1),
+                )),
+                ..Default::default()
+            }),
             ..Default::default()
         },
         |window, cx| {

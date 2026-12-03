@@ -298,10 +298,15 @@ impl ContextMenu {
         let (cw, ch) = (p.m.cell_w, p.m.cell_h);
         let edge = crate::theme::blend(t.fg, t.float_bg, 0.3);
         // A little taller than its rows, so the first and last breathe.
-        let panel = Bounds::new(
-            point(p.origin.x, p.origin.y - ch * 0.25),
-            size(cw * w as f32, ch * (h as f32 + 0.5)),
+        // Snapped to device pixels, so the outline is a clean line.
+        let scale = window.scale_factor();
+        let snap = |v| crate::render::snap_at(v, scale);
+        let (x0, y0) = (snap(p.origin.x), snap(p.origin.y - ch * 0.25));
+        let (x1, y1) = (
+            snap(p.origin.x + cw * w as f32),
+            snap(p.origin.y + ch * (h as f32 + 0.25)),
         );
+        let panel = Bounds::new(point(x0, y0), size(x1 - x0, y1 - y0));
         window.paint_quad(gpui::fill(panel, hsla(t.float_bg)).corner_radii(px(5.0)));
         window.paint_quad(
             gpui::outline(panel, hsla(t.float_border), gpui::BorderStyle::Solid)
@@ -310,7 +315,10 @@ impl ContextMenu {
         for (i, it) in self.items.iter().enumerate() {
             if it.does == Do::Separator {
                 let rule = Bounds::new(
-                    point(p.origin.x + cw * 0.5, p.origin.y + ch * (i as f32 + 0.5)),
+                    point(
+                        snap(p.origin.x + cw * 0.5),
+                        snap(p.origin.y + ch * (i as f32 + 0.5)),
+                    ),
                     size(cw * (w as f32 - 1.0), px(1.0)),
                 );
                 window.paint_quad(gpui::fill(rule, hsla(edge)));

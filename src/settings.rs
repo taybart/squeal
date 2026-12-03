@@ -394,6 +394,12 @@ pub struct Settings {
     /// in nvim notation (normalized like `keys::to_nvim` sends them).
     /// nvim gets the same table as normal-mode maps (nvim/lua/squeal/init.lua).
     pub keys: Vec<(String, String)>,
+    /// `ui = { accent = '…' }`: the titlebar's color (`titlebar.rs`), a
+    /// Diagnostic name or `#rrggbb`.
+    pub accent: Option<String>,
+    /// `ui = { titlebar = 'solid' }`: the whole titlebar in the accent,
+    /// rather than tinted with it (`'tint'`, the default).
+    pub titlebar_solid: bool,
 }
 
 impl Settings {
@@ -764,6 +770,17 @@ pub fn parse(params: &[Value]) -> Loaded {
                     "ui.window_picker: expected 'fuzzy' or 'labels', got '{other}'"
                 ));
                 WindowPicker::Fuzzy
+            }
+        };
+        s.accent = get_str(as_map(ui), "accent").filter(|a| !a.trim().is_empty());
+        s.titlebar_solid = match get_str(as_map(ui), "titlebar").as_deref() {
+            Some("solid") => true,
+            Some("tint") | None => false,
+            Some(other) => {
+                s.warnings.push(format!(
+                    "ui.titlebar: expected 'tint' or 'solid', got '{other}'"
+                ));
+                false
             }
         };
     }

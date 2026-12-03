@@ -209,6 +209,18 @@ fn style(frame: &Frame, hl: u32) -> Style {
     }
 }
 
+/// `v` rounded to a whole device pixel. A 1px line on a fractional edge
+/// (cell sizes rarely are whole) blurs across two pixels and looks faint
+/// or broken.
+pub fn snap(v: gpui::Pixels, window: &gpui::Window) -> gpui::Pixels {
+    snap_at(v, window.scale_factor())
+}
+
+/// `snap` with the window's scale factor already in hand.
+pub fn snap_at(v: gpui::Pixels, scale: f32) -> gpui::Pixels {
+    gpui::px((f32::from(v) * scale).round() / scale)
+}
+
 pub fn hsla(c: u32) -> Hsla {
     rgb(c).into()
 }

@@ -602,6 +602,14 @@ impl Workspace {
         Some(self.tabbar.hit(col - r.col))
     }
 
+    /// Drag tab `buf` to grid column `col` on the bar. True if it moved.
+    pub fn drag_tab(&mut self, buf: i64, col: usize) -> bool {
+        let Some(r) = self.layout.tabs else {
+            return false;
+        };
+        self.tabbar.drag_to(buf, col.saturating_sub(r.col))
+    }
+
     /// Clipboard text a command produced (`:Squeal copy`).
     pub fn take_yank(&mut self) -> Option<String> {
         self.yanked.take()
@@ -1144,7 +1152,10 @@ impl Workspace {
                                     badge.as_ref(),
                                 );
                                 // Separator down the middle of the gap column, edge to edge.
-                                let x = b.origin.x + m.cell_w * (r.cols as f32 + 0.5);
+                                let x = crate::render::snap(
+                                    b.origin.x + m.cell_w * (r.cols as f32 + 0.5),
+                                    window,
+                                );
                                 let rule = Bounds::new(
                                     point(x, b.origin.y - px(pad)),
                                     size(px(1.0), total_h),
@@ -1204,7 +1215,7 @@ impl Workspace {
                                     badge.as_ref(),
                                 );
                                 // Separator down the middle of the gap column, edge to edge.
-                                let x = b.origin.x - m.cell_w * 0.5;
+                                let x = crate::render::snap(b.origin.x - m.cell_w * 0.5, window);
                                 let rule = Bounds::new(
                                     point(x, b.origin.y - px(pad)),
                                     size(px(1.0), total_h),

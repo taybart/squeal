@@ -668,6 +668,15 @@ impl App {
             .exec_lua("require('squeal.tabs').switch(...)", vec![Value::from(buf)]);
     }
 
+    /// Put the tabs in this order (a drag on the tab bar).
+    pub fn reorder_tabs(&self, bufs: &[i64]) {
+        let bufs = bufs.iter().map(|&b| Value::from(b)).collect();
+        self.nvim.exec_lua(
+            "require('squeal.tabs').reorder(...)",
+            vec![Value::Array(bufs)],
+        );
+    }
+
     /// Close a tab like ⌘W does (asks first if it's modified). Scheduled, so
     /// its confirm() doesn't run inside the RPC call.
     pub fn close_tab(&self, buf: i64) {

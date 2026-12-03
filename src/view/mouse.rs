@@ -4,18 +4,27 @@
 
 use super::{NvimView, PAD, SIDE_STEP};
 use crate::panes::Focus;
+use crate::titlebar;
 use gpui::{
     Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
     ScrollWheelEvent, Window,
 };
 use std::time::Instant;
 
+/// A tab held down on the bar: dragging moves it along.
+pub(super) struct TabDrag {
+    buf: i64,
+    /// Grid column it was last dragged to.
+    col: usize,
+    moved: bool,
+}
+
 impl NvimView {
-    /// Grid cell under a window position.
+    /// Grid cell under a window position (below the titlebar).
     fn cell_at(&self, pos: Point<Pixels>) -> Option<(usize, usize)> {
         let m = self.metrics?;
         let col = (f32::from(pos.x) - PAD) / f32::from(m.cell_w);
-        let row = (f32::from(pos.y) - PAD) / f32::from(m.cell_h);
+        let row = (f32::from(pos.y) - PAD - titlebar::HEIGHT) / f32::from(m.cell_h);
         (col >= 0.0 && row >= 0.0).then_some((col as usize, row as usize))
     }
 
@@ -66,7 +75,7 @@ impl NvimView {
         }
         if let Some(m) = self.metrics {
             let col = (f32::from(ev.position.x) - PAD) / f32::from(m.cell_w);
-            let row = (f32::from(ev.position.y) - PAD) / f32::from(m.cell_h);
+            let row = (f32::from(ev.position.y) - PAD - titlebar::HEIGHT) / f32::from(m.cell_h);
             if let Some(b) = self.ws.border_at(col, row) {
                 if ev.click_count >= 2 {
                     self.ws.reset_border(b);
@@ -94,9 +103,14 @@ impl NvimView {
             cx.notify();
             return;
         }
-        // A tab: show it (nvim switches; the bar follows).
+        // A tab: show it (nvim switches; the bar follows), and drag it along.
         if let Some(tab) = self.ws.tab_at(col, row) {
             if let Some(buf) = tab {
+                self.tab_drag = Some(TabDrag {
+                    buf,
+                    col,
+                    moved: false,
+                });
                 self.app.show_tab(buf);
                 self.ws.set_focus(Focus::Editor);
                 self.report_focus();
@@ -226,10 +240,19 @@ impl NvimView {
         let Some(m) = self.metrics else { return };
         // Off the window's top/left edge counts as the first cell.
         let col = ((f32::from(ev.position.x) - PAD) / f32::from(m.cell_w)).max(0.0) as usize;
-        let row = ((f32::from(ev.position.y) - PAD) / f32::from(m.cell_h)).max(0.0) as usize;
+        let row = ((f32::from(ev.position.y) - PAD - titlebar::HEIGHT) / f32::from(m.cell_h))
+            .max(0.0) as usize;
         if let Some(b) = self.border_drag {
             self.ws.drag_border(b, col, row);
             cx.notify();
+            return;
+        }
+        if let Some(d) = self.tab_drag.as_mut() {
+            d.col = col;
+            if self.ws.drag_tab(d.buf, col) {
+                d.moved = true;
+                cx.notify();
+            }
             return;
         }
         if let Some(last) = self.editor_press {
@@ -256,6 +279,11 @@ impl NvimView {
     ) {
         if self.border_drag.take().is_some() {
             self.ws.save_splits();
+        }
+        if let Some(d) = self.tab_drag.take().filter(|d| d.moved) {
+            // Again, in case nvim's list came in mid-drag and reset the bar.
+            self.ws.drag_tab(d.buf, d.col);
+            self.app.reorder_tabs(&self.ws.tabbar.order());
         }
         self.ws.end_drag();
         if let Some((r, c)) = self.editor_press.take() {

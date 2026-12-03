@@ -74,6 +74,8 @@ pub struct NvimView {
     editor_press: Option<(u64, u64)>,
     /// A pane border being dragged.
     border_drag: Option<crate::layout::Border>,
+    /// A tab being dragged along the bar.
+    tab_drag: Option<mouse::TabDrag>,
     /// What the menu bar was last built from: (settings_seq, active connection, panes).
     menu_for: (u64, Option<String>, menu::PaneStates),
     /// Follows macOS light/dark for config.lua's `background = 'system'`.
@@ -204,6 +206,7 @@ impl NvimView {
             ws: Workspace::new(),
             editor_press: None,
             border_drag: None,
+            tab_drag: None,
             menu_for: (0, None, Vec::new()),
             _appearance: None,
             launcher_open: false,
@@ -803,10 +806,12 @@ impl Render for NvimView {
 
         // Lay out panes on the window's cell grid; nvim gets the editor pane.
         let win = window.viewport_size();
+        // Everything sits below squeal's titlebar (`titlebar.rs`).
+        let body_h = win.height - px(crate::titlebar::HEIGHT);
         let total_cols = ((f32::from(win.width) - 2.0 * PAD) / f32::from(metrics.cell_w))
             .floor()
             .max(1.0) as usize;
-        let total_rows = ((f32::from(win.height) - 2.0 * PAD) / f32::from(metrics.cell_h))
+        let total_rows = ((f32::from(body_h) - 2.0 * PAD) / f32::from(metrics.cell_h))
             .floor()
             .max(1.0) as usize;
         // The bottom row is the status bar (`statusbar.rs`).
@@ -901,7 +906,7 @@ impl Render for NvimView {
                 .left(px(0.0))
                 .top(top)
                 .w(win.width)
-                .h(win.height - top)
+                .h(body_h - top)
                 .child(
                     canvas(
                         |_, _, _| (),
@@ -943,6 +948,26 @@ impl Render for NvimView {
         let (form, field) = self.floats(&font, metrics);
 
         let bg = self.frame.as_ref().map_or(0x1c1c1c, |f| f.default_bg);
+        let titlebar = self.frame.as_ref().map(|f| {
+            let t = theme::Theme::from_frame(f);
+            let conn = self
+                .app
+                .active
+                .as_deref()
+                .and_then(|a| self.app.settings.connection(a));
+            crate::titlebar::Bar {
+                title: self.title.clone().unwrap_or_else(|| "squeal".into()),
+                color: crate::titlebar::color(
+                    &t,
+                    conn.is_some_and(|c| c.production),
+                    conn.and_then(|c| c.color.as_deref()),
+                    self.app.settings.accent.as_deref(),
+                ),
+                fullscreen: window.is_fullscreen(),
+                solid: self.app.settings.titlebar_solid,
+            }
+            .element(&t, font.family.clone().into(), win.width)
+        });
         let frame = self.frame.clone();
         let lat = self.lat.clone();
         let hud = self.hud;
@@ -977,60 +1002,69 @@ impl Render for NvimView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .children(panes)
             .child(
                 div()
                     .absolute()
-                    .left(ed_left)
-                    .top(ed_top)
-                    .w(vp.width)
-                    .h(vp.height)
+                    .left_0()
+                    .top(px(crate::titlebar::HEIGHT))
+                    .w(win.width)
+                    .h(body_h)
+                    .children(panes)
                     .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, (), window, cx| {
-                                let Some(frame) = frame else { return };
-                                let start = Instant::now();
-                                let origin = bounds.origin + gpui::point(px(PAD), px(PAD));
-                                render::paint_grid(
-                                    &frame,
-                                    &font,
-                                    &metrics,
-                                    origin,
-                                    show_cursor,
-                                    window,
-                                    cx,
-                                );
-                                let mut l = lat.borrow_mut();
-                                l.on_paint(start, Instant::now());
-                                if hud {
-                                    render::paint_hud(
-                                        &l.hud_line(),
-                                        &font,
-                                        &metrics,
-                                        bounds,
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            },
-                        )
-                        .size_full(),
-                    ),
+                        div()
+                            .absolute()
+                            .left(ed_left)
+                            .top(ed_top)
+                            .w(vp.width)
+                            .h(vp.height)
+                            .child(
+                                canvas(
+                                    |_, _, _| (),
+                                    move |bounds, (), window, cx| {
+                                        let Some(frame) = frame else { return };
+                                        let start = Instant::now();
+                                        let origin = bounds.origin + gpui::point(px(PAD), px(PAD));
+                                        render::paint_grid(
+                                            &frame,
+                                            &font,
+                                            &metrics,
+                                            origin,
+                                            show_cursor,
+                                            window,
+                                            cx,
+                                        );
+                                        let mut l = lat.borrow_mut();
+                                        l.on_paint(start, Instant::now());
+                                        if hud {
+                                            render::paint_hud(
+                                                &l.hud_line(),
+                                                &font,
+                                                &metrics,
+                                                bounds,
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    },
+                                )
+                                .size_full(),
+                            ),
+                    )
+                    .children(status_bar)
+                    .children(form)
+                    .children(field)
+                    .child(
+                        div()
+                            .absolute()
+                            .left(ed_left)
+                            .top(ed_top)
+                            .w(vp.width)
+                            .h(vp.height)
+                            .children(overlays),
+                    )
+                    .children(labels),
             )
-            .children(status_bar)
-            .children(form)
-            .children(field)
-            .child(
-                div()
-                    .absolute()
-                    .left(ed_left)
-                    .top(ed_top)
-                    .w(vp.width)
-                    .h(vp.height)
-                    .children(overlays),
-            )
-            .children(labels)
+            .children(titlebar)
     }
 }
 

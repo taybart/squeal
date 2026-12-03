@@ -38,6 +38,17 @@ pub fn readable(c: u32, bg: u32) -> bool {
     (luma(c) - luma(bg)).abs() >= 0.2
 }
 
+/// A pane separator that shows on `bg`. Some schemes (tokyonight) draw
+/// splits darker than the background, which nvim's padded windows get
+/// away with but a 1px rule between panes doesn't: those get a faint fg.
+fn visible_rule(c: u32, fg: u32, bg: u32) -> u32 {
+    if (luma(c) - luma(bg)).abs() >= 0.06 {
+        c
+    } else {
+        blend(fg, bg, 0.2)
+    }
+}
+
 /// `fg` if it reads on `bg`, else `alt` (the editor's background, say, for
 /// text on a bright fill).
 pub fn text_on(fg: u32, alt: u32, bg: u32) -> u32 {
@@ -149,7 +160,11 @@ impl Theme {
             },
             status: colors(f, &["StatusLine"]),
             status_nc: colors(f, &["StatusLineNC", "StatusLine"]),
-            separator: fg(f, &["WinSeparator", "VertSplit"]).unwrap_or(line_nr),
+            separator: visible_rule(
+                fg(f, &["WinSeparator", "VertSplit"]).unwrap_or(line_nr),
+                f.default_fg,
+                f.default_bg,
+            ),
             directory: fg(f, &["Directory", "Title"]).unwrap_or(f.default_fg),
             error: ink(f, &["DiagnosticError", "ErrorMsg"]).unwrap_or(0xe06c75),
             diff_add: bg(f, &["DiffAdd"]).unwrap_or(blend(0x50fa7b, f.default_bg, 0.18)),
@@ -193,19 +208,12 @@ pub fn blend(a: u32, b: u32, t: f32) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    #[test]
-    fn blend_channels() {
-        assert_eq!(blend(0xffffff, 0x000000, 0.5), 0x808080);
-        assert_eq!(blend(0xff0000, 0x0000ff, 1.0), 0xff0000);
-        assert_eq!(blend(0xff0000, 0x0000ff, 0.0), 0x0000ff);
-    }
-
-    #[test]
-    fn badge_colors() {
-        let t = Theme {
+    /// All zeros but Title 7 and diag 1…5.
+    pub(crate) fn sample() -> Theme {
+        Theme {
             fg: 0,
             bg: 0,
             title: 7,
@@ -228,7 +236,28 @@ mod tests {
             comment: 0,
             float_bg: 0,
             float_border: 0,
-        };
+        }
+    }
+
+    #[test]
+    fn separators_show() {
+        // tokyonight-night: WinSeparator darker than Normal's bg.
+        let (fg, bg) = (0xc0caf5, 0x1a1b26);
+        assert_eq!(visible_rule(0x15161e, fg, bg), blend(fg, bg, 0.2));
+        // gruvbox: bg3 on bg0 already shows.
+        assert_eq!(visible_rule(0x665c54, 0xebdbb2, 0x282828), 0x665c54);
+    }
+
+    #[test]
+    fn blend_channels() {
+        assert_eq!(blend(0xffffff, 0x000000, 0.5), 0x808080);
+        assert_eq!(blend(0xff0000, 0x0000ff, 1.0), 0xff0000);
+        assert_eq!(blend(0xff0000, 0x0000ff, 0.0), 0x0000ff);
+    }
+
+    #[test]
+    fn badge_colors() {
+        let t = sample();
         assert_eq!(t.badge_color(Some("error")), 1);
         assert_eq!(t.badge_color(Some("Warn")), 2);
         assert_eq!(t.badge_color(Some("#ff8000")), 0xff8000);
