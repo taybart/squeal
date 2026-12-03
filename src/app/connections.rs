@@ -54,8 +54,10 @@ impl App {
         self.worker.submit(Job::Forget { conn: conn.clone() });
         if self.active.as_deref() == Some(conn.name.as_str()) {
             self.table_cache.remove(&conn.name);
-            self.nvim
-                .echo(&format!("reconnecting: {} ({})", conn.name, conn.summary()), "Normal");
+            self.nvim.echo(
+                &format!("reconnecting: {} ({})", conn.name, conn.summary()),
+                "Normal",
+            );
             self.activate(&conn.name);
         } else {
             self.connect(&conn.name);

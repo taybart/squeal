@@ -103,7 +103,9 @@ impl NvimView {
             return;
         }
         if let Some(r) = self.ws.inspector_row(col, row) {
-            self.ws.inspector_click(r);
+            let action = self.ws.inspector_click(r, ev.click_count, &mut self.app);
+            self.stay_in_main();
+            self.run_action(action, cx);
             self.report_focus();
             cx.notify();
             return;
@@ -128,11 +130,14 @@ impl NvimView {
             return false;
         }
         let grid = self.field_grid().map(|g| g.grid);
+        let lines = self.field_lines();
         match (self.ws.field_rect(), grid) {
-            (Some((fc, fr, w)), Some(grid)) if row == fr && (fc..fc + w).contains(&col) => {
-                let c = (col - fc) as u64;
-                self.nvim.input_mouse_on(grid, "left", "press", "", 0, c);
-                self.nvim.input_mouse_on(grid, "left", "release", "", 0, c);
+            (Some((fc, fr, w, h)), Some(grid))
+                if (fr..fr + h.min(lines)).contains(&row) && (fc..fc + w).contains(&col) =>
+            {
+                let (r, c) = ((row - fr) as u64, (col - fc) as u64);
+                self.nvim.input_mouse_on(grid, "left", "press", "", r, c);
+                self.nvim.input_mouse_on(grid, "left", "release", "", r, c);
                 true
             }
             _ => {
@@ -187,7 +192,11 @@ impl NvimView {
                     .input_mouse("left", "release", "", r as u64, c as u64);
             }
         }
+        let on_inspector = self.ws.inspector_row(col, row).is_some();
         self.ws.open_menu(col, row, visual);
+        if on_inspector {
+            self.stay_in_main();
+        }
         self.report_focus();
         cx.notify();
     }
@@ -262,8 +271,10 @@ impl NvimView {
         if self.ws.form.is_some() {
             return;
         }
-        if self.ws.menu.take().is_some() {
-            cx.notify();
+        // The wheel does nothing while the menu is open (as with a mac
+        // menu). Closing it here closed it right after a two-finger click
+        // on a trackpad, which sends a little scroll with the click.
+        if self.ws.menu.is_some() {
             return;
         }
         if self.ws.launcher.is_some() {

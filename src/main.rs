@@ -173,14 +173,12 @@ pub fn open_workspace(cx: &mut App, files: Vec<String>, restore: Option<session:
             // The close button asks nvim to quit (it asks about unsaved
             // buffers); the window goes when nvim does.
             let weak = view.downgrade();
-            window.on_window_should_close(cx, move |_, cx| {
-                match weak.upgrade() {
-                    Some(v) => {
-                        v.update(cx, |v, _| v.ask_quit());
-                        false
-                    }
-                    None => true,
+            window.on_window_should_close(cx, move |_, cx| match weak.upgrade() {
+                Some(v) => {
+                    v.update(cx, |v, _| v.ask_quit());
+                    false
                 }
+                None => true,
             });
             let focus = view.read(cx).focus.clone();
             window.focus(&focus);

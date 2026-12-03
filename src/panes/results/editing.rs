@@ -13,6 +13,10 @@ pub(super) struct OpenField {
     pub col: usize,
     /// Field width in cells; at least the column's, wider for long values.
     pub width: usize,
+    /// Over the value in the row inspector instead of the grid cell.
+    pub inspector: bool,
+    /// Lines its nvim window has (one in the grid; it grows in the inspector).
+    pub lines: usize,
 }
 
 impl ResultsView {
@@ -58,6 +62,10 @@ impl ResultsView {
         if self.field.is_some() {
             return Outcome::Handled;
         }
+        // The inspector's field holds several lines (JSON pretty-printed, as
+        // it's shown there); the grid's one.
+        let in_inspector =
+            std::mem::take(&mut self.edit_from_inspector) && self.inspect_width().is_some();
         let text = match self.value(self.cursor.0, self.cursor.1) {
             _ if empty => String::new(),
             Some(Cell::Bytes(_)) => {
@@ -67,27 +75,62 @@ impl ResultsView {
                 return Outcome::Notify(format!("can't edit {t} values yet"))
             }
             Some(Cell::Null) | None => String::new(),
+            Some(c) if in_inspector => {
+                let ty = &self.set.result.columns[self.cursor.1].type_name;
+                super::inspect::pretty(c.display(), ty)
+            }
             Some(c) if c.display().contains('\n') => return self.edit_in_nvim(),
             Some(c) => c.display(),
         };
         let (row, col) = self.cursor;
+        let id = format!("{}:{row}:{col}", self.seq);
+        let start = if at_end || empty { "a" } else { "i" };
+        // From the inspector: over the value there, wrapping like it does.
+        if in_inspector {
+            if let Some(w) = self.inspect_width() {
+                let (_, width) = self.inspect_cols(w);
+                let max_height = self.inspect_size.1.max(1);
+                // As field.lua sizes it: each line wrapped, with a cell for the cursor.
+                let lines: usize = text
+                    .split('\n')
+                    .map(|l| (l.chars().count() + 1).div_ceil(width.max(1)))
+                    .sum();
+                self.field = Some(OpenField {
+                    id: id.clone(),
+                    row,
+                    col,
+                    width,
+                    inspector: true,
+                    lines: lines.clamp(1, max_height),
+                });
+                return Outcome::OpenField {
+                    id,
+                    text,
+                    width,
+                    start,
+                    max_height,
+                };
+            }
+        }
         let x = self.cell_x(col).unwrap_or(self.gutter());
         let avail = (self.gutter() + self.body_cols)
             .saturating_sub(x + 1)
             .max(1);
         let width = (text.chars().count() + 2).max(self.widths[col]).min(avail);
-        let id = format!("{}:{row}:{col}", self.seq);
         self.field = Some(OpenField {
             id: id.clone(),
             row,
             col,
             width,
+            inspector: false,
+            lines: 1,
         });
         Outcome::OpenField {
             id,
             text,
             width,
-            start: if at_end || empty { "a" } else { "i" },
+            start,
+            max_height: 1,
         }
     }
 
@@ -101,6 +144,11 @@ impl ResultsView {
             };
         };
         if let Some(text) = text {
+            let text = if f.inspector {
+                self.json_back(f.row, f.col, text)
+            } else {
+                text
+            };
             self.put_text(f.row, f.col, text);
         }
         let (row, col) = (f.row, f.col);
@@ -115,6 +163,17 @@ impl ResultsView {
         Outcome::Handled
     }
 
+    /// How many lines the open field's nvim window has now (it grows as
+    /// you type in the inspector), so the inspector makes room for it.
+    pub fn set_field_lines(&mut self, n: usize) {
+        if let Some(f) = self.field.as_mut().filter(|f| f.inspector) {
+            if f.lines != n.max(1) {
+                f.lines = n.max(1);
+                self.scroll_inspector();
+            }
+        }
+    }
+
     /// The open field's id (`seq:row:col`).
     pub fn field_id(&self) -> Option<&str> {
         self.field.as_ref().map(|f| f.id.as_str())
@@ -123,6 +182,33 @@ impl ResultsView {
     /// A cell is open in an nvim field.
     pub fn field_open(&self) -> bool {
         self.field.is_some()
+    }
+
+    /// JSON edited pretty-printed (or reformatted) in the inspector goes back
+    /// as it was stored: the original when it's the same JSON, else compact
+    /// when the original was. Anything else as typed.
+    fn json_back(&self, row: usize, col: usize, text: String) -> String {
+        use serde_json::Value;
+        let Some(Cell::Text(orig) | Cell::Other(orig)) = self.value(row, col) else {
+            return text;
+        };
+        let (Ok(was), Ok(now)) = (
+            serde_json::from_str::<Value>(orig),
+            serde_json::from_str::<Value>(&text),
+        ) else {
+            return text;
+        };
+        if !matches!(was, Value::Object(_) | Value::Array(_)) {
+            return text;
+        }
+        if was == now {
+            return orig.clone();
+        }
+        if orig.contains('\n') {
+            text
+        } else {
+            serde_json::to_string(&now).unwrap_or(text)
+        }
     }
 
     /// Typed text into a cell. An empty edit of a NULL/DEFAULT cell leaves it alone.

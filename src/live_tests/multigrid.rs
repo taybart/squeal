@@ -117,3 +117,47 @@ fn field_ignores_winborder_and_winbar() {
         .collect();
     assert_eq!((g.rows.len(), text.trim_end()), (1, "hello"));
 }
+
+/// A field over a value in the row inspector wraps, and grows (up to its
+/// limit) as the text gets longer.
+#[test]
+fn inspector_field_wraps_and_grows() {
+    let Some(nv) = Live::start_with(true) else {
+        eprintln!("nvim not found, skipping");
+        return;
+    };
+    nv.bootstrap();
+    nv.nvim.exec_lua(
+        "require('squeal.field').open('t', string.rep('x', 25), 10, 'a', 4)",
+        vec![],
+    );
+    let f = nv.wait("a 3-line field", |f| {
+        f.field.as_ref().is_some_and(|g| g.rows.len() == 3)
+    });
+    let g = f.field.as_ref().unwrap();
+    let first: String = g.rows[0].cells.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(first, "x".repeat(10), "wrapped at the field's width");
+    // Typing past it grows the window, then stops at max_height.
+    nv.nvim.input(&"y".repeat(30));
+    nv.wait("a 4-line field", |f| {
+        f.field.as_ref().is_some_and(|g| g.rows.len() == 4)
+    });
+    // Several lines (`:Expand`, a paste) take their own lines; <CR> in
+    // insert mode is a new one.
+    nv.nvim.input("<CR>z");
+    // Taller than its 4 lines, it scrolls by screen line to the cursor.
+    nv.wait("still 4 lines, at the cursor", |f| {
+        f.field
+            .as_ref()
+            .is_some_and(|g| g.rows.len() == 4 && g.cursor.is_some_and(|c| c.0 == 3))
+    });
+    // Out of insert mode, then <Esc> again keeps it: every line comes back.
+    nv.nvim.input("<Esc><Esc>");
+    let c = std::iter::from_fn(|| nv.cmds.recv_timeout(Duration::from_secs(5)).ok())
+        .find(|c| c.sub == "field")
+        .expect("the field's value");
+    assert_eq!(
+        c.lines,
+        vec![format!("{}{}", "x".repeat(25), "y".repeat(30)), "z".into()]
+    );
+}

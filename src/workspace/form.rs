@@ -92,7 +92,7 @@ impl Workspace {
                 text,
                 width,
                 start,
-            } => app.open_field(&id, &text, width, start),
+            } => app.open_field(&id, &text, width, start, 1),
             FormOutcome::Test { conn, token } => app.test_connection(conn, token),
             FormOutcome::Write { conn, replacing } => {
                 let name = conn.name.clone();

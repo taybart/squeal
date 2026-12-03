@@ -382,14 +382,41 @@ impl Workspace {
         }
     }
 
-    /// The open grid field in the results window's cells: (col, row, width).
-    pub fn detached_field_rect(&self) -> Option<(usize, usize, usize)> {
-        let (cols, _) = *self.detached.get(&Pane::Results)?;
+    /// The open grid field in `pane`'s window, in its cells: (col, row,
+    /// width, the lines it may take). The results window's when it's over
+    /// a cell, the inspector's when it's over a value there.
+    pub fn detached_field_rect(&self, pane: Pane) -> Option<(usize, usize, usize, usize)> {
+        let (cols, _) = *self.detached.get(&pane)?;
         if self.form.is_some() {
             return None;
         }
-        let (y, x, w) = self.results.as_ref()?.field_at()?;
-        Some((x, y, w.min(cols.saturating_sub(x))))
+        let r = self.results.as_ref()?;
+        let (y, x, w, h) = match pane {
+            Pane::Inspector => r.inspector_field_at()?,
+            Pane::Results => {
+                let (y, x, w) = r.field_at()?;
+                (y, x, w, 1)
+            }
+            Pane::Explorer => return None,
+        };
+        Some((x, y, w.min(cols.saturating_sub(x)), h))
+    }
+
+    /// The open grid field is over a value in the inspector.
+    pub fn field_in_inspector(&self) -> bool {
+        self.form.is_none()
+            && self
+                .results
+                .as_ref()
+                .is_some_and(|r| r.field_in_inspector())
+    }
+
+    /// The next edit (`i`, `<CR>`…) comes from the inspector, so it opens
+    /// there (when it's showing); false again after it.
+    pub fn edit_from_inspector(&mut self, on: bool) {
+        if let Some(r) = self.results.as_mut() {
+            r.set_edit_from_inspector(on);
+        }
     }
 
     /// The grid for `set`, replacing `old` (that tab's previous grid).
@@ -549,20 +576,36 @@ impl Workspace {
         std::mem::take(&mut self.field_commit)
     }
 
-    /// Where to draw the open field, in window cells: (col, row, width).
-    pub fn field_rect(&self) -> Option<(usize, usize, usize)> {
+    /// Where to draw the open field, in window cells: (col, row, width,
+    /// the lines it may take).
+    pub fn field_rect(&self) -> Option<(usize, usize, usize, usize)> {
         if let Some(f) = &self.form {
-            return f.field_rect();
+            return f.field_rect().map(|(c, r, w)| (c, r, w, 1));
+        }
+        let res = self.results.as_ref()?;
+        if res.field_in_inspector() {
+            if self.is_detached(Pane::Inspector) {
+                return None;
+            }
+            let rect = self.layout.inspector?;
+            let (y, x, w, h) = res.inspector_field_at()?;
+            return Some((
+                rect.col + x,
+                rect.row + y,
+                w.min(rect.cols.saturating_sub(x)),
+                h,
+            ));
         }
         if self.is_detached(Pane::Results) {
             return None;
         }
         let rect = self.layout.results?;
-        let (y, x, w) = self.results.as_ref()?.field_at()?;
+        let (y, x, w) = res.field_at()?;
         Some((
             rect.col + x,
             rect.row + y,
             w.min(rect.cols.saturating_sub(x)),
+            1,
         ))
     }
 
@@ -746,7 +789,8 @@ impl Workspace {
                 text,
                 width,
                 start,
-            } => app.open_field(&id, &text, width, start),
+                max_height,
+            } => app.open_field(&id, &text, width, start, max_height),
             Outcome::Save { table, edits } => {
                 if let Some(set) = self.results.as_ref().map(|r| r.set.clone()) {
                     app.apply(&set, self.shown_tab, table, edits);
@@ -791,8 +835,21 @@ impl Workspace {
         Some(row - r.row)
     }
 
-    /// A click on the inspector: the grid takes focus and goes to that field.
-    pub fn inspector_click(&mut self, row: usize) {
+    /// A click on the inspector: the grid takes focus and goes to that
+    /// field; a double-click edits it there.
+    pub fn inspector_click(&mut self, row: usize, count: usize, app: &mut App) -> Action {
+        self.inspector_goto(row);
+        if count != 2 {
+            return Action::None;
+        }
+        self.edit_from_inspector(true);
+        let a = self.pane_key("<CR>", app);
+        self.edit_from_inspector(false);
+        a
+    }
+
+    /// The grid takes focus and goes to the inspector's field on `row`.
+    pub fn inspector_goto(&mut self, row: usize) {
         self.end_drag();
         self.set_focus(Focus::Results);
         if let Some(r) = self.results.as_mut() {

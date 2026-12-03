@@ -361,6 +361,11 @@ impl NvimView {
         (Some(id.as_str()) == self.ws.field_id().as_deref() && g.win == Some(*win)).then_some(g)
     }
 
+    /// How many lines the open field's nvim window has (a wrapping one grows).
+    fn field_lines(&self) -> usize {
+        self.field_grid().map_or(1, |g| g.rows.len().max(1))
+    }
+
     /// Rebuild the menu bar when what it shows changed.
     fn sync_menu_bar(&mut self, cx: &mut Context<Self>) {
         // The menu bar is the app's: the window in front (or one of its panes') builds it.
@@ -387,7 +392,12 @@ impl NvimView {
     fn in_front(&self, cx: &App) -> bool {
         let Some(front) = cx.active_window() else {
             // None in front (squeal in the background): the only window builds it.
-            return cx.windows().iter().filter(|w| w.downcast::<NvimView>().is_some()).count() <= 1;
+            return cx
+                .windows()
+                .iter()
+                .filter(|w| w.downcast::<NvimView>().is_some())
+                .count()
+                <= 1;
         };
         Some(front) == self.main_win || self.pane_windows().any(|h| h == front)
     }
@@ -765,6 +775,13 @@ impl Render for NvimView {
         let bar = usize::from(total_rows > 4);
         let layout = self.ws.compute(total_cols, total_rows - bar);
         self.report_focus();
+        // The inspector makes room for its open field as it grows.
+        if let (Some(n), Some(r)) = (
+            self.field_grid().map(|g| g.rows.len()),
+            self.ws.results.as_mut(),
+        ) {
+            r.set_field_lines(n);
+        }
         self.sync_windows(window, cx);
         self.sync_menu_bar(cx);
         self.save_session_soon(cx);

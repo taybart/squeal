@@ -76,6 +76,8 @@ pub struct ResultsView {
     inspect_top: usize,
     /// Its size in cells (width, value lines), set by the workspace.
     inspect_size: (usize, usize),
+    /// The next edit started from the inspector: its field opens there.
+    edit_from_inspector: bool,
 }
 
 fn display(c: &Cell) -> String {
@@ -134,6 +136,7 @@ impl ResultsView {
             inspect: false,
             inspect_top: 0,
             inspect_size: (0, 0),
+            edit_from_inspector: false,
         }
     }
 
@@ -217,7 +220,7 @@ impl ResultsView {
     /// Where the open field goes, in pane cells: (row, col of its first
     /// character, width). None when it's scrolled out of view.
     pub fn field_at(&self) -> Option<(usize, usize, usize)> {
-        let f = self.field.as_ref()?;
+        let f = self.field.as_ref().filter(|f| !f.inspector)?;
         if f.row < self.top || f.row >= self.top + self.body_rows {
             return None;
         }

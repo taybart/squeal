@@ -105,10 +105,11 @@ impl Workspace {
         {
             return false;
         }
-        self.inspector_click(line);
+        self.inspector_goto(line);
         let items = context_menu::inspector_items(self.is_detached(Pane::Inspector));
         let mut m = ContextMenu::new(Focus::Results, items, col, row, cols, rows);
         m.window = window;
+        m.inspector = true;
         self.menu = Some(m);
         true
     }
@@ -145,7 +146,10 @@ impl Workspace {
             }
             Pick::Item(d) => d,
         };
-        let pane = self.menu.take().map_or(self.focus, |m| m.pane);
+        let (pane, inspector) = self
+            .menu
+            .take()
+            .map_or((self.focus, false), |m| (m.pane, m.inspector));
         match does {
             Do::Separator => Action::None,
             Do::Feed(keys) => {
@@ -166,10 +170,12 @@ impl Workspace {
             }
             Do::Keys(keys) => {
                 self.set_focus(pane);
+                self.edit_from_inspector(inspector);
                 let mut last = Action::None;
                 for k in keys {
                     last = self.pane_key(k, app);
                 }
+                self.edit_from_inspector(false);
                 last
             }
         }

@@ -178,6 +178,7 @@ fn edit_cells_and_save() {
         text,
         width,
         start,
+        max_height: 1,
     } = keys(&mut v, &["c"])
     else {
         panic!()
@@ -433,6 +434,108 @@ fn inspector_shows_pending_values_and_long_text_wrapped() {
     assert!(lines[1].first && !lines[2].first);
     v.set_from_nvim("7:0:0", "99");
     assert_eq!(v.inspect_lines(40)[0].text, "99");
+}
+
+#[test]
+fn edits_from_the_inspector_open_over_its_value() {
+    let mut s = set(2, 2, true);
+    s.result.rows[0][1] = Cell::Text("x".repeat(70));
+    let mut v = ResultsView::new(Arc::new(s), 7);
+    v.layout(100, 12);
+    // Hidden inspector: an edit from it opens in the grid as usual.
+    v.set_edit_from_inspector(true);
+    let Outcome::OpenField {
+        id, max_height: 1, ..
+    } = keys(&mut v, &["i"])
+    else {
+        panic!()
+    };
+    assert!(!v.field_in_inspector() && v.field_at().is_some());
+    v.field_done(&id, "cancel", None);
+
+    keys(&mut v, &["K", "l"]);
+    v.layout_inspector(40, 20);
+    // From the grid: still the grid.
+    let Outcome::OpenField { id, .. } = keys(&mut v, &["i"]) else {
+        panic!()
+    };
+    assert!(!v.field_in_inspector());
+    v.field_done(&id, "cancel", None);
+    // From the inspector: over the value, as wide as its values, and it
+    // may grow to the panel's height below it.
+    v.set_edit_from_inspector(true);
+    let Outcome::OpenField {
+        id,
+        text,
+        width,
+        max_height,
+        ..
+    } = keys(&mut v, &["i"])
+    else {
+        panic!()
+    };
+    assert_eq!((text.len(), width, max_height), (70, 33, 19));
+    assert!(v.field_in_inspector());
+    assert_eq!(v.field_at(), None, "not drawn over the grid");
+    // Field 1 starts on the inspector's second line, values at 1 + 4 + 2.
+    assert_eq!(v.inspector_field_at(), Some((1, 7, 33, 18)));
+    // Its value isn't painted under the field: blank lines as tall as the
+    // field (70 chars and the cursor at 33 a line: 3), following it as it grows.
+    let blank = |v: &ResultsView| {
+        let l = v.inspect_lines(40);
+        let mine: Vec<_> = l.iter().filter(|l| l.col == 1).collect();
+        assert!(mine.iter().all(|l| l.text.is_empty()));
+        mine.len()
+    };
+    assert_eq!(blank(&v), 3);
+    v.set_field_lines(5);
+    assert_eq!(blank(&v), 5);
+    // <CR> there: the value, then the next field (none here, so it stays).
+    v.field_done(&id, "right", Some("short".into()));
+    assert!(!v.field_in_inspector());
+    assert_eq!(v.inspect_lines(40)[1].text, "short");
+    // The flag is used up by the edit it started.
+    let Outcome::OpenField { .. } = keys(&mut v, &["i"]) else {
+        panic!()
+    };
+    assert!(!v.field_in_inspector());
+}
+
+#[test]
+fn json_edits_in_the_inspector_are_pretty_and_go_back_as_stored() {
+    let mut s = set(1, 2, true);
+    s.result.columns[1].type_name = "jsonb".into();
+    s.result.rows[0][1] = Cell::Other(r#"{"b":1,"a":[2,3]}"#.into());
+    let mut v = ResultsView::new(Arc::new(s), 7);
+    v.layout(100, 12);
+    keys(&mut v, &["K", "l"]);
+    v.layout_inspector(40, 20);
+    let open = |v: &mut ResultsView| {
+        v.set_edit_from_inspector(true);
+        let Outcome::OpenField { id, text, .. } = keys(v, &["i"]) else {
+            panic!()
+        };
+        (id, text)
+    };
+    // Opens as the inspector shows it, keys in their order, a line each.
+    let (id, text) = open(&mut v);
+    assert_eq!(text, "{\n  \"b\": 1,\n  \"a\": [\n    2,\n    3\n  ]\n}");
+    assert_eq!(v.inspector_field_at().map(|f| f.0), Some(1));
+    assert_eq!(v.inspect_lines(40).iter().filter(|l| l.col == 1).count(), 7);
+    // Unchanged (just reformatted): no edit.
+    v.field_done(&id, "stay", Some(text.replace("\n", "").replace(' ', "")));
+    assert_eq!(v.dirty(), 0);
+    // Changed: stored compact, like the original.
+    let (id, text) = open(&mut v);
+    v.field_done(&id, "stay", Some(text.replace('3', "4")));
+    assert_eq!(
+        v.value(0, 1),
+        Some(&Cell::Other(r#"{"b":1,"a":[2,4]}"#.into()))
+    );
+    // Not JSON any more: as typed.
+    let (id, _) = open(&mut v);
+    v.field_done(&id, "stay", Some("{oops\n}".into()));
+    assert_eq!(v.value(0, 1), Some(&Cell::Other("{oops\n}".into())));
 }
 
 #[test]

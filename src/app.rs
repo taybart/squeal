@@ -659,7 +659,8 @@ impl App {
 
     /// Edit a value in a one-line nvim field that squeal draws over the cell
     /// (see nvim/lua/squeal/field.lua). `start`: "i", "a" or "n".
-    pub fn open_field(&self, id: &str, text: &str, width: usize, start: &str) {
+    /// `max_height` > 1: it wraps, and grows to that many lines.
+    pub fn open_field(&self, id: &str, text: &str, width: usize, start: &str, max_height: usize) {
         self.nvim.exec_lua(
             "require('squeal.field').open(...)",
             vec![
@@ -667,6 +668,7 @@ impl App {
                 Value::from(text),
                 Value::from(width as u64),
                 Value::from(start),
+                Value::from(max_height as u64),
             ],
         );
     }

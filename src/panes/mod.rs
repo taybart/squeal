@@ -88,13 +88,16 @@ pub enum Outcome {
     },
     /// Open the connection launcher.
     ShowConnections,
-    /// Edit in a one-line nvim field drawn over the cell; it comes back
-    /// through `ResultsView::field_done` with the same `id`.
+    /// Edit in an nvim field drawn over the cell (or its value in the
+    /// inspector); it comes back through `ResultsView::field_done` with the
+    /// same `id`. `max_height` > 1: the value wraps, and the field grows
+    /// to that many lines as it gets longer.
     OpenField {
         id: String,
         text: String,
         width: usize,
         start: &'static str,
+        max_height: usize,
     },
 }
 

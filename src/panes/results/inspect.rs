@@ -3,7 +3,9 @@
 //! tables and long text or JSON. It follows the grid's cursor: `j`/`k`
 //! change the row, `h`/`l` the highlighted field, and it scrolls to keep
 //! that field in view. Values wrap; JSON is pretty-printed. A click on a
-//! field moves the grid's cursor to it; the wheel scrolls it.
+//! field moves the grid's cursor to it; the wheel scrolls it. Edits started
+//! from it (a double-click, its menu, keys in its window) open the nvim field
+//! over the value, wrapping and growing with it.
 
 use super::{display, ResultsView, Shown};
 use crate::db::Cell;
@@ -23,7 +25,7 @@ pub(super) struct Line {
 }
 
 /// JSON objects and arrays, pretty-printed; anything else as is.
-fn pretty(text: String, type_name: &str) -> String {
+pub(super) fn pretty(text: String, type_name: &str) -> String {
     let looks = matches!(text.trim_start().chars().next(), Some('{' | '['));
     if !(looks || type_name.to_lowercase().contains("json")) {
         return text;
@@ -84,12 +86,12 @@ impl ResultsView {
     }
 
     /// The panel's width when it's laid out.
-    fn inspect_width(&self) -> Option<usize> {
+    pub(super) fn inspect_width(&self) -> Option<usize> {
         (self.inspect && self.inspect_size.0 > 0).then_some(self.inspect_size.0)
     }
 
     /// Name column width and value width for a panel `w` wide.
-    fn inspect_cols(&self, w: usize) -> (usize, usize) {
+    pub(super) fn inspect_cols(&self, w: usize) -> (usize, usize) {
         let longest = self
             .set
             .result
@@ -107,8 +109,18 @@ impl ResultsView {
     pub(super) fn inspect_lines(&self, w: usize) -> Vec<Line> {
         let (_, vw) = self.inspect_cols(w);
         let row = self.cursor.0;
+        let editing = self.field.as_ref().filter(|f| f.inspector);
         let mut out = Vec::new();
         for (c, meta) in self.set.result.columns.iter().enumerate() {
+            // Being edited: room for the field drawn over it, as tall as it is.
+            if let Some(f) = editing.filter(|f| f.col == c) {
+                out.extend((0..f.lines).map(|i| Line {
+                    col: c,
+                    first: i == 0,
+                    text: String::new(),
+                }));
+                continue;
+            }
             let text = match self.shown(row, c) {
                 Some(Shown::Clean(v) | Shown::Changed(v)) => pretty(display(v), &meta.type_name),
                 Some(Shown::Default) => "DEFAULT".into(),
@@ -168,6 +180,33 @@ impl ResultsView {
             .len()
             .saturating_sub(self.inspect_size.1);
         self.inspect_top = (self.inspect_top as isize + n).clamp(0, max as isize) as usize;
+    }
+
+    /// The next edit (`i`, `<CR>`…) comes from the inspector: open it there.
+    pub fn set_edit_from_inspector(&mut self, on: bool) {
+        self.edit_from_inspector = on && self.inspect_width().is_some();
+    }
+
+    /// The open field is over a value here, not a grid cell.
+    pub fn field_in_inspector(&self) -> bool {
+        self.field.as_ref().is_some_and(|f| f.inspector)
+    }
+
+    /// A field open over a value in the inspector: where, in the panel's
+    /// cells (row, col, width, the lines it may take), if it's in view.
+    pub fn inspector_field_at(&self) -> Option<(usize, usize, usize, usize)> {
+        let f = self.field.as_ref().filter(|f| f.inspector)?;
+        let w = self.inspect_width()?;
+        let h = self.inspect_size.1;
+        let lines = self.inspect_lines(w);
+        let top = self.inspect_top_for(&lines, h);
+        let start = lines.iter().position(|l| l.col == f.col)?;
+        if start < top || start >= top + h {
+            return None;
+        }
+        let (nw, vw) = self.inspect_cols(w);
+        let y = start - top;
+        Some((y, 1 + nw + 2, vw, h - y))
     }
 
     /// A click on the inspector's `row`: go to that field.
@@ -235,8 +274,9 @@ impl ResultsView {
 
         let lines = self.inspect_lines(w);
         let top = self.inspect_top_for(&lines, h);
-        let (nw, _) = self.inspect_cols(w);
+        let (nw, vw) = self.inspect_cols(w);
         let vx = 1 + nw + 2;
+        let editing = self.field.as_ref().filter(|f| f.inspector).map(|f| f.col);
         for (y, l) in lines.iter().skip(top).take(h).enumerate() {
             let here = l.col == self.cursor.1;
             let shown = self.shown(row, l.col);
@@ -301,6 +341,29 @@ impl ResultsView {
                 };
             }
             p.text(window, cx, y, vx, &l.text, st);
+        }
+        // Under an open field: Normal bg over its lines, outlined (the view
+        // draws nvim's window on top), as in the grid.
+        if editing.is_some() {
+            if let Some((y, x, _, room)) = self.inspector_field_at() {
+                let n = lines
+                    .iter()
+                    .filter(|l| Some(l.col) == editing)
+                    .count()
+                    .min(room);
+                let (x0, span) = (x - 1, (vw + 2).min(w.saturating_sub(x - 1)));
+                for i in 0..n {
+                    p.fill(window, y + i, x0, span, t.bg);
+                }
+                let (cw, ch) = (p.m.cell_w, p.m.cell_h);
+                let outline =
+                    gpui::Bounds::new(p.at(y, x0), gpui::size(cw * span as f32, ch * n as f32));
+                window.paint_quad(gpui::outline(
+                    outline,
+                    crate::render::hsla(t.title),
+                    gpui::BorderStyle::Solid,
+                ));
+            }
         }
     }
 }

@@ -474,7 +474,9 @@ mod tests {
 
     #[test]
     fn forget_drops_only_that_connections_secrets() {
-        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         rt.block_on(forget_drops());
     }
 
@@ -494,6 +496,9 @@ mod tests {
         forget(&conn, &cache).await;
         let s = cache.secrets.lock().await;
         assert!(!s.contains_key("op://v/a/password"));
-        assert_eq!(s.get("op://v/other/password").map(String::as_str), Some("keep"));
+        assert_eq!(
+            s.get("op://v/other/password").map(String::as_str),
+            Some("keep")
+        );
     }
 }

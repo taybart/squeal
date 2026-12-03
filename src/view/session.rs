@@ -36,7 +36,10 @@ impl Sessions {
 
     /// A slot for a new window, holding what it restores until it says otherwise.
     fn add(cx: &mut App, s: Session) -> Option<u64> {
-        let all = cx.try_global::<Sessions>().is_some().then(|| cx.global_mut::<Sessions>())?;
+        let all = cx
+            .try_global::<Sessions>()
+            .is_some()
+            .then(|| cx.global_mut::<Sessions>())?;
         let id = all.next_id;
         all.next_id += 1;
         all.slots.push((id, s));
@@ -128,8 +131,7 @@ impl NvimView {
     /// Not before the last one is restored (the first settings load), so a
     /// quick quit doesn't forget it.
     pub(super) fn save_session_soon(&mut self, cx: &mut Context<Self>) {
-        if self.session_id.is_none() || !self.app.settings_loaded() || self.app.session.is_some()
-        {
+        if self.session_id.is_none() || !self.app.settings_loaded() || self.app.session.is_some() {
             return;
         }
         let text = self.session_now().to_json();

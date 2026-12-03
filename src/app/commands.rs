@@ -94,8 +94,7 @@ impl App {
             // Internal: a field closed (see nvim/lua/squeal/field.lua).
             "field" => {
                 if let [id, action, ..] = cmd.args.as_slice() {
-                    let text = (action != "cancel")
-                        .then(|| cmd.lines.first().cloned().unwrap_or_default());
+                    let text = (action != "cancel").then(|| cmd.lines.join("\n"));
                     self.field_events.push((id.clone(), action.clone(), text));
                 }
             }
@@ -123,7 +122,9 @@ impl App {
                 self.launcher_request = true
             }
             "connect" => self.connect(&cmd.args.join(" ")),
-            "reconnect" => self.reconnect(Some(cmd.args.join(" ")).filter(|n| !n.trim().is_empty())),
+            "reconnect" => {
+                self.reconnect(Some(cmd.args.join(" ")).filter(|n| !n.trim().is_empty()))
+            }
             // Internal: the 1Password picker's answers (app/onepassword.rs).
             "op_item" | "op_field" => {
                 let i = cmd.args.first().and_then(|a| a.parse().ok());

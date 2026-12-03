@@ -142,15 +142,16 @@ impl NvimView {
 
         // A grid cell open in an nvim field: nvim's window, drawn over the cell.
         let field = match (self.frame.clone(), self.ws.field_rect()) {
-            (Some(f), Some((col, row, w))) if self.field_grid().is_some() => {
+            (Some(f), Some((col, row, w, h))) if self.field_grid().is_some() => {
                 let font = font.clone();
+                let lines = h.min(self.field_lines());
                 Some(
                     div()
                         .absolute()
                         .left(px(PAD) + metrics.cell_w * col as f32)
                         .top(px(PAD) + metrics.cell_h * row as f32)
                         .w(metrics.cell_w * w as f32)
-                        .h(metrics.cell_h)
+                        .h(metrics.cell_h * lines as f32)
                         .overflow_hidden()
                         .child(
                             canvas(

@@ -184,6 +184,8 @@ pub struct ContextMenu {
     pub items: Vec<Item>,
     /// The highlighted item (hover or j/k).
     pub sel: Option<usize>,
+    /// The row inspector's: an edit it starts opens in the inspector.
+    pub inspector: bool,
     /// Where it sits, in window cells: (col, row, cols, rows).
     pub rect: (usize, usize, usize, usize),
 }
@@ -228,6 +230,7 @@ impl ContextMenu {
             window: None,
             items,
             sel: None,
+            inspector: false,
             rect: (x, y, w, h),
         }
     }

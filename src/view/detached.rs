@@ -6,8 +6,8 @@
 //! Focus follows the window in front: bringing a pane's window forward
 //! focuses that pane, and bringing the main one forward takes focus back
 //! from a pane that isn't in it. When a key or pick does something that
-//! shows in another window (`i` in the inspector opens a field over the
-//! grid), that window comes forward. nvim's cmdline and messages show in
+//! shows in another window (the launcher, a dialog), that window comes
+//! forward; an edit started in the inspector's window opens there. nvim's cmdline and messages show in
 //! the window you're typing in (`prompt_pane`).
 
 use super::{NvimView, PAD};
@@ -102,6 +102,13 @@ impl NvimView {
         }
     }
 
+    /// A click in the main window gave the grid focus (on the docked
+    /// inspector, which works the grid): the main window stays in front,
+    /// rather than the grid's own window coming forward.
+    pub(super) fn stay_in_main(&mut self) {
+        self.last_focus = self.ws.focus;
+    }
+
     /// The pane window you're typing in, if its pane has focus: nvim's
     /// cmdline and messages show there instead of in the main window.
     pub(super) fn prompt_pane(&self) -> Option<Pane> {
@@ -184,7 +191,8 @@ impl NvimView {
         match self.ws.focus {
             Focus::Editor => None,
             Focus::Explorer => out(Pane::Explorer),
-            // An open field is drawn over the grid.
+            // An open field is drawn over the grid, or the inspector.
+            Focus::Results if self.ws.field_in_inspector() => out(Pane::Inspector),
             Focus::Results if self.ws.field_open() => out(Pane::Results),
             Focus::Results if from == Some(Pane::Inspector) => Some(Pane::Inspector),
             Focus::Results => out(Pane::Results),
@@ -209,11 +217,15 @@ impl NvimView {
     fn pane_window_key(&mut self, p: Pane, ks: &gpui::Keystroke, cx: &mut Context<Self>) {
         self.key_window = Some(p);
         // A grid field open over the inspector's grid keeps its keys.
-        let field_elsewhere = p == Pane::Inspector && self.ws.field_open();
+        let field_elsewhere =
+            p == Pane::Inspector && self.ws.field_open() && !self.ws.field_in_inspector();
         if !self.main_modal() && !field_elsewhere && self.ws.menu.is_none() {
             self.pane_activated(p, cx);
         }
+        // An edit started here (`i`, `<CR>`…) opens over the value here.
+        self.ws.edit_from_inspector(p == Pane::Inspector);
         self.key(ks, cx);
+        self.ws.edit_from_inspector(false);
         cx.notify();
     }
 
@@ -237,14 +249,15 @@ impl NvimView {
                 None => Content::Empty,
                 Some(v) => {
                     let badge = self.ws.badge(&v.set.conn, &t);
+                    let field = self
+                        .ws
+                        .detached_field_rect(p)
+                        .filter(|_| self.field_grid().is_some())
+                        .map(|r| (r, frame.clone()));
                     if p == Pane::Inspector {
-                        Content::Inspector(v, badge)
+                        Content::Inspector(v, badge, field)
                     } else {
-                        let field = self
-                            .ws
-                            .detached_field_rect()
-                            .filter(|_| self.field_grid().is_some());
-                        Content::Results(v, badge, field.map(|r| (r, frame.clone())))
+                        Content::Results(v, badge, field)
                     }
                 }
             },
@@ -268,16 +281,43 @@ enum Content {
         crate::panes::explorer::ExplorerView,
         Option<crate::panes::Badge>,
     ),
+    /// The inspector, and a field open over one of its values.
     Inspector(
         crate::panes::results::ResultsView,
         Option<crate::panes::Badge>,
+        Option<PaneField>,
     ),
-    /// The grid, and an open cell field: (col, row, width) and nvim's frame.
+    /// The grid, and an open cell field.
     Results(
         crate::panes::results::ResultsView,
         Option<crate::panes::Badge>,
-        Option<((usize, usize, usize), std::sync::Arc<crate::grid::Frame>)>,
+        Option<PaneField>,
     ),
+}
+
+/// An open nvim field in a pane's window: (col, row, width, the lines it
+/// may take) and nvim's frame.
+type PaneField = (
+    (usize, usize, usize, usize),
+    std::sync::Arc<crate::grid::Frame>,
+);
+
+/// Paint an open field: nvim's window, over the cell or value it edits.
+fn paint_field(
+    field: &PaneField,
+    p: &PanePaint,
+    origin: gpui::Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let ((fc, fr, w, h), f) = field;
+    let Some(g) = &f.field else { return };
+    let lines = (*h).min(g.rows.len().max(1));
+    let at = origin + point(p.m.cell_w * *fc as f32, p.m.cell_h * *fr as f32);
+    let clip = Bounds::new(at, size(p.m.cell_w * *w as f32, p.m.cell_h * lines as f32));
+    window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+        crate::render::paint_rows(f, &g.rows, g.cursor, &p.font, &p.m, at, window, cx);
+    });
 }
 
 struct PanePaint {
@@ -463,10 +503,16 @@ impl PaneWindow {
                 return;
             }
             match pane {
-                Pane::Inspector => v.ws.inspector_click(row),
+                Pane::Inspector => {
+                    if v.detached_field_click(pane, col, row) {
+                        return;
+                    }
+                    let action = v.ws.inspector_click(row, count, &mut v.app);
+                    v.run_action(action, cx);
+                }
                 Pane::Explorer => v.ws.click(Focus::Explorer, col, row, count, &mut v.app),
                 Pane::Results => {
-                    if v.detached_field_click(col, row) {
+                    if v.detached_field_click(pane, col, row) {
                         return;
                     }
                     v.ws.click(Focus::Results, col, row, count, &mut v.app);
@@ -541,11 +587,8 @@ impl PaneWindow {
         let Some(m) = main.read(cx).metrics else {
             return;
         };
+        // Nothing while the menu is open (see `NvimView::on_scroll`).
         if main.read(cx).ws.menu.is_some() {
-            main.update(cx, |v, cx| {
-                v.ws.menu = None;
-                cx.notify();
-            });
             return;
         }
         // Positive is wheel up / left: earlier rows / columns.
@@ -580,18 +623,22 @@ impl PaneWindow {
 }
 
 impl NvimView {
-    /// With a field open over the detached grid: a click on it goes to
-    /// nvim's field window (true); anywhere else keeps its value (false).
-    fn detached_field_click(&mut self, col: usize, row: usize) -> bool {
+    /// With a field open over `pane`'s window (a grid cell, or a value in
+    /// the inspector): a click on it goes to nvim's field window (true);
+    /// anywhere else keeps its value (false).
+    fn detached_field_click(&mut self, pane: Pane, col: usize, row: usize) -> bool {
         if !self.ws.field_open() {
             return false;
         }
         let grid = self.field_grid().map(|g| g.grid);
-        match (self.ws.detached_field_rect(), grid) {
-            (Some((fc, fr, w)), Some(grid)) if row == fr && (fc..fc + w).contains(&col) => {
-                let c = (col - fc) as u64;
-                self.nvim.input_mouse_on(grid, "left", "press", "", 0, c);
-                self.nvim.input_mouse_on(grid, "left", "release", "", 0, c);
+        let lines = self.field_lines();
+        match (self.ws.detached_field_rect(pane), grid) {
+            (Some((fc, fr, w, h)), Some(grid))
+                if (fr..fr + h.min(lines)).contains(&row) && (fc..fc + w).contains(&col) =>
+            {
+                let (r, c) = ((row - fr) as u64, (col - fc) as u64);
+                self.nvim.input_mouse_on(grid, "left", "press", "", r, c);
+                self.nvim.input_mouse_on(grid, "left", "release", "", r, c);
                 true
             }
             _ => {
@@ -700,16 +747,21 @@ impl Render for PaneWindow {
                             &p.t,
                             badge.as_ref(),
                         ),
-                        Content::Inspector(v, badge) => v.paint_inspector(
-                            &painter,
-                            window,
-                            cx,
-                            cols,
-                            rows,
-                            focused,
-                            &p.t,
-                            badge.as_ref(),
-                        ),
+                        Content::Inspector(v, badge, field) => {
+                            v.paint_inspector(
+                                &painter,
+                                window,
+                                cx,
+                                cols,
+                                rows,
+                                focused,
+                                &p.t,
+                                badge.as_ref(),
+                            );
+                            if let Some(field) = field {
+                                paint_field(field, &p, origin, window, cx);
+                            }
+                        }
                         Content::Results(v, badge, field) => {
                             v.paint(
                                 &painter,
@@ -721,22 +773,8 @@ impl Render for PaneWindow {
                                 &p.t,
                                 badge.as_ref(),
                             );
-                            // An open cell field: nvim's window, over the cell.
-                            if let Some(((fc, fr, w), f)) = field {
-                                if let Some(g) = &f.field {
-                                    let at = origin
-                                        + point(p.m.cell_w * *fc as f32, p.m.cell_h * *fr as f32);
-                                    let clip =
-                                        Bounds::new(at, size(p.m.cell_w * *w as f32, p.m.cell_h));
-                                    window.with_content_mask(
-                                        Some(gpui::ContentMask { bounds: clip }),
-                                        |window| {
-                                            crate::render::paint_rows(
-                                                f, &g.rows, g.cursor, &p.font, &p.m, at, window, cx,
-                                            );
-                                        },
-                                    );
-                                }
+                            if let Some(field) = field {
+                                paint_field(field, &p, origin, window, cx);
                             }
                         }
                     }

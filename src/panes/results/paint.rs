@@ -149,7 +149,7 @@ impl ResultsView {
                     p.fill(window, y, x, span, t.diff_text);
                 }
                 if is_cursor {
-                    if let Some(f) = &self.field {
+                    if let Some(f) = self.field.as_ref().filter(|f| !f.inspector) {
                         // The view draws nvim's field window on top.
                         self.paint_field_box(p, window, y, x, f.width, t);
                         continue;
