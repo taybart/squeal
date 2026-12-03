@@ -138,8 +138,6 @@ pub struct TabBar {
     /// More tabs off the left / right edge.
     pub more_left: bool,
     pub more_right: bool,
-    /// The width it was last placed across.
-    cols: usize,
 }
 
 impl TabBar {
@@ -175,7 +173,6 @@ impl TabBar {
     /// When they don't fit, the bar scrolls just far enough to show the
     /// current tab whole.
     pub fn place(&mut self, cols: usize) {
-        self.cols = cols;
         let widths: Vec<usize> = self.items.iter().map(Item::width).collect();
         let cur = self
             .items
@@ -216,49 +213,6 @@ impl TabBar {
             .iter()
             .find(|i| i.w > 0 && (i.x..i.x + i.w).contains(&col))
             .map(|i| i.buf)
-    }
-
-    /// Drag tab `buf` to bar column `col`: it goes in front of the first
-    /// other tab whose middle is right of `col`. Where that is depends only
-    /// on the other tabs, so a wide tab dragged past a narrow one doesn't
-    /// flip back and forth. True if it moved.
-    pub fn drag_to(&mut self, buf: i64, col: usize) -> bool {
-        let Some(from) = self.items.iter().position(|i| i.buf == buf) else {
-            return false;
-        };
-        // Its room, closed up: the tabs after it shift left by that much.
-        let room = match self.items[from].w {
-            0 => 0,
-            w => w + 1,
-        };
-        let to = self
-            .items
-            .iter()
-            .enumerate()
-            .filter(|&(i, it)| {
-                if i == from {
-                    false
-                } else if it.w == 0 {
-                    // Scrolled out of view: left of the bar if it's before it.
-                    i < from
-                } else {
-                    let x = if i > from { it.x - room } else { it.x };
-                    2 * x + it.w < 2 * col
-                }
-            })
-            .count();
-        if to == from {
-            return false;
-        }
-        let item = self.items.remove(from);
-        self.items.insert(to, item);
-        self.place(self.cols);
-        true
-    }
-
-    /// The tabs' buffers, in the bar's order.
-    pub fn order(&self) -> Vec<i64> {
-        self.items.iter().map(|i| i.buf).collect()
     }
 
     /// Paint across `cols` cells on row 0 of `p`.
@@ -427,29 +381,6 @@ mod tests {
         assert_eq!(bar.hit(10), Some(2));
         assert_eq!(bar.hit(60), None);
         assert!(!bar.more_left && !bar.more_right);
-    }
-
-    #[test]
-    fn dragging_reorders() {
-        // " a " " bbbbbbbbbbbb " " c ": x 0, 4, 19; widths 3, 14, 3.
-        let mut bar = TabBar::new(&tabs(&["a", "bbbbbbbbbbbb", "c"], 1), |_| None, |_| false);
-        bar.place(80);
-        assert!(!bar.drag_to(1, 2), "still over its own place");
-        assert!(!bar.drag_to(1, 6), "not yet past b's middle (7 once a closes up)");
-        assert!(bar.drag_to(1, 12));
-        assert_eq!(bar.order(), vec![2, 1, 3]);
-        assert_eq!((bar.items[1].x, bar.items[1].w), (15, 3), "laid out again");
-        // Steady: the same column doesn't move it back.
-        assert!(!bar.drag_to(1, 12));
-        assert!(bar.drag_to(1, 79));
-        assert_eq!(bar.order(), vec![2, 3, 1]);
-        assert!(bar.drag_to(1, 0));
-        assert_eq!(bar.order(), vec![1, 2, 3]);
-        // The wide one over the narrow one needs only to pass its middle.
-        assert!(!bar.drag_to(2, 2));
-        assert!(bar.drag_to(2, 1));
-        assert_eq!(bar.order(), vec![2, 1, 3]);
-        assert!(!bar.drag_to(9, 0), "no such tab");
     }
 
     #[test]

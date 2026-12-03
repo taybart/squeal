@@ -75,7 +75,6 @@ pub struct NvimView {
     /// A pane border being dragged.
     border_drag: Option<crate::layout::Border>,
     /// A tab being dragged along the bar.
-    tab_drag: Option<mouse::TabDrag>,
     /// What the menu bar was last built from: (settings_seq, active connection, panes).
     menu_for: (u64, Option<String>, menu::PaneStates, bool),
     /// Follows macOS light/dark for config.lua's `background = 'system'`.
@@ -206,7 +205,6 @@ impl NvimView {
             ws: Workspace::new(),
             editor_press: None,
             border_drag: None,
-            tab_drag: None,
             menu_for: (0, None, Vec::new(), false),
             _appearance: None,
             launcher_open: false,
@@ -839,6 +837,7 @@ impl Render for NvimView {
         let layout = self.ws.compute(total_cols, total_rows - bar);
         // Scrolled or moved near the end of the rows loaded: read more.
         self.ws.page_in(&self.app);
+        self.ws.send_edits(&self.app);
         self.report_focus();
         // The inspector makes room for its open field as it grows.
         if let (Some(n), Some(r)) = (

@@ -283,7 +283,8 @@ impl Grids {
     }
 
     /// Rebuild `screen` from the grids. Rows that didn't change keep their Arc.
-    pub fn compose(&mut self) {
+    /// A float's cells that are `see_through` leave what's under them.
+    pub fn compose(&mut self, see_through: impl Fn(&Cell) -> bool) {
         if !self.dirty {
             return;
         }
@@ -313,13 +314,19 @@ impl Grids {
                 }
                 let row = &grid.rows[r - p.row];
                 let w = w.min(width - p.col);
-                if p.col == 0 && w == width && row.cells.len() == width {
+                let float = p.compindex.is_some();
+                let mut covers = true;
+                for (i, cell) in row.cells[..w].iter().enumerate() {
+                    if float && see_through(cell) {
+                        covers = false;
+                    } else {
+                        src[p.col + i] = cell;
+                    }
+                }
+                if covers && p.col == 0 && w == width && row.cells.len() == width {
                     whole = Some(row);
                 } else {
                     whole = None;
-                }
-                for (i, cell) in row.cells[..w].iter().enumerate() {
-                    src[p.col + i] = cell;
                 }
             }
             let dst = &mut self.screen[r];

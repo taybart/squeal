@@ -61,6 +61,8 @@ pub struct Workspace {
     stash: HashMap<i64, ResultsView>,
     /// The tab `results` belongs to (None until nvim names one).
     shown_tab: Option<i64>,
+    /// Unsaved grid edits per buffer, as last sent to nvim (`send_edits`).
+    edits_sent: Vec<(i64, usize)>,
     /// The tab bar (laid out in `compute`).
     pub tabbar: TabBar,
     tabs_visible: bool,
@@ -125,6 +127,7 @@ impl Workspace {
             results_open: false,
             stash: HashMap::new(),
             shown_tab: None,
+            edits_sent: Vec::new(),
             tabbar: TabBar::default(),
             tabs_visible: false,
             focus_table: None,
@@ -555,11 +558,46 @@ impl Workspace {
         }
     }
 
+    /// Tell nvim which buffers have unsaved grid edits, when that changed
+    /// (buffer pickers show them: squeal/buffers.lua).
+    pub fn send_edits(&mut self, app: &App) {
+        let mut now: Vec<(i64, usize)> = self
+            .stash
+            .iter()
+            .map(|(&b, v)| (b, v.dirty()))
+            .chain(self.shown_tab.zip(self.results.as_ref().map(ResultsView::dirty)))
+            .filter(|&(_, n)| n > 0)
+            .collect();
+        now.sort_unstable();
+        if now == self.edits_sent {
+            return;
+        }
+        let map = now
+            .iter()
+            .map(|&(b, n)| (rmpv::Value::from(b), rmpv::Value::from(n as u64)))
+            .collect();
+        app.nvim.exec_lua(
+            "require('squeal.buffers').set_edits(...)",
+            vec![rmpv::Value::Map(map)],
+        );
+        self.edits_sent = now;
+    }
+
+    /// Unsaved grid edits in buffers other than the one showing:
+    /// (edits, buffers with any).
+    pub fn other_dirty(&self) -> (usize, usize) {
+        self.stash
+            .values()
+            .map(ResultsView::dirty)
+            .filter(|&n| n > 0)
+            .fold((0, 0), |(n, b), d| (n + d, b + 1))
+    }
+
     /// Follow nvim's buffers: rebuild the bar, show the current tab's grid,
     /// and drop the grids of tabs that closed.
     fn sync_tabs(&mut self, app: &mut App) {
         let tabs = &app.tabs;
-        self.tabs_visible = tabs.visible();
+        self.tabs_visible = tabs.visible() && !app.settings.hide_tabs;
         let badges = &self.badges;
         self.tabbar = TabBar::new(tabs, |c| badges.get(c).cloned(), |c| app.is_production(c));
         if let Some(r) = self.layout.tabs {
@@ -627,14 +665,6 @@ impl Workspace {
     pub fn tab_at(&self, col: usize, row: usize) -> Option<Option<i64>> {
         let r = self.layout.tabs.filter(|r| r.contains(col, row))?;
         Some(self.tabbar.hit(col - r.col))
-    }
-
-    /// Drag tab `buf` to grid column `col` on the bar. True if it moved.
-    pub fn drag_tab(&mut self, buf: i64, col: usize) -> bool {
-        let Some(r) = self.layout.tabs else {
-            return false;
-        };
-        self.tabbar.drag_to(buf, col.saturating_sub(r.col))
     }
 
     /// Clipboard text a command produced (`:Squeal copy`).

@@ -37,6 +37,8 @@ pub struct HlAttr {
     pub underline: bool,
     pub undercurl: bool,
     pub strikethrough: bool,
+    /// `winblend` / `pumblend` (0–100): how see-through a float's cells are.
+    pub blend: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -247,7 +249,11 @@ impl UiState {
     }
 
     fn snapshot(&mut self) -> Frame {
-        self.grids.compose();
+        // A blended float's empty cells (snacks' backdrop: blank, black,
+        // winblend 60) show what's under them instead of painting over it.
+        let hl = &self.hl;
+        self.grids
+            .compose(|c| c.text == " " && hl.get(&c.hl).is_some_and(|a| a.blend > 0));
         let (g, r, c) = self.cursor;
         let cursor = self.grids.to_screen(g, r, c).unwrap_or((r, c));
         let field = self.grids.external().map(|id| FieldGrid {
@@ -342,6 +348,7 @@ pub fn parse_hl_map(m: &[(Value, Value)]) -> HlAttr {
                 a.undercurl = v.as_bool().unwrap_or(false)
             }
             "strikethrough" => a.strikethrough = v.as_bool().unwrap_or(false),
+            "blend" => a.blend = v.as_u64().unwrap_or(0).min(100) as u8,
             _ => {}
         }
     }

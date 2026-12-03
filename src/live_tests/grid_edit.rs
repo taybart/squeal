@@ -126,6 +126,21 @@ fn grid_edit_save_and_nvim_cell_round_trip() {
     assert!(!ws.field_open());
     nv.wait("field window gone", |f| f.field.is_none());
     assert_eq!(ws.results.as_ref().unwrap().dirty(), 1);
+    // nvim hears about it, for buffer pickers (squeal/buffers.lua).
+    ws.send_edits(&app);
+    nv.nvim.exec_lua(
+        "local d, n = require('squeal.buffers').dirty, 0
+         for _, c in pairs(d) do n = n + c end
+         require('squeal').notify({ sub = 'probe', args = { vim.tbl_count(d) .. ' ' .. n } })",
+        vec![],
+    );
+    let probe = loop {
+        let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("probe");
+        if c.sub == "probe" {
+            break c;
+        }
+    };
+    assert_eq!(probe.args, ["1 1"], "one buffer, one edit");
     // Delete row 2, add a row and fill it (<CR> keeps the value), save.
     press(&mut ws, &mut app, &["j", "d", "d", "o", "l", "i"]);
     nv.wait("second field", |f| f.field.is_some());

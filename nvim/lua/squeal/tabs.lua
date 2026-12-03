@@ -16,27 +16,11 @@ local function is_tab(b)
   return b and vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted and not skip[vim.bo[b].buftype]
 end
 
--- Buffers in the order they were dragged into on the bar (`reorder`).
-local order = {}
-
---- The listed buffers, in the bar's order: as dragged, then the rest (new
---- ones) in buffer number order.
+--- The listed buffers, in buffer number order: the order :bnext and
+--- :bprevious walk them, so the bar always agrees with them (tabs can't be
+--- dragged into another order: nvim can't renumber buffers).
 function M.list()
-  local tabs = vim.tbl_filter(is_tab, vim.api.nvim_list_bufs())
-  local rank = {}
-  for i, b in ipairs(order) do rank[b] = i end
-  table.sort(tabs, function(a, b)
-    local ra, rb = rank[a] or math.huge, rank[b] or math.huge
-    if ra ~= rb then return ra < rb end
-    return a < b
-  end)
-  return tabs
-end
-
---- Put the tabs in the order `bufs` lists them (a drag on the bar).
-function M.reorder(bufs)
-  order = vim.tbl_filter(is_tab, bufs)
-  M.send()
+  return vim.tbl_filter(is_tab, vim.api.nvim_list_bufs())
 end
 
 --- The tab buffer: the last tab entered in a normal (not floating) window.

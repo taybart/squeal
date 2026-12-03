@@ -8,6 +8,7 @@ local M = {}
 local uv = vim.uv or vim.loop
 
 function M.watch(dir)
+  M.dir = dir
   if M.handle and not M.handle:is_closing() then M.handle:close() end
   M.handle = nil
   M.timer = M.timer or uv.new_timer()

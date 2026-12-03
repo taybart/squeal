@@ -35,6 +35,8 @@ pub struct StatusBar {
     pub last: Option<String>,
     /// Unsaved edits in the grid.
     pub dirty: usize,
+    /// Unsaved grid edits in other buffers: (edits, buffers).
+    pub other_dirty: (usize, usize),
 }
 
 impl StatusBar {
@@ -78,18 +80,28 @@ impl StatusBar {
             running: app.running_since().map(|t| t.elapsed()),
             last,
             dirty: ws.results.as_ref().map_or(0, |r| r.dirty()),
+            other_dirty: ws.other_dirty(),
+        }
+    }
+
+    /// "3 unsaved edits (+5 in 2 other buffers)", or None without any.
+    fn edits(&self) -> Option<String> {
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        let (n, bufs) = self.other_dirty;
+        let others = format!("{n} in {bufs} other buffer{}", s(bufs));
+        match (self.dirty, n) {
+            (0, 0) => None,
+            (d, 0) => Some(format!("{d} unsaved edit{}", s(d))),
+            (0, _) => Some(format!("{n} unsaved edit{} in {bufs} other buffer{}", s(n), s(bufs))),
+            (d, _) => Some(format!("{d} unsaved edit{} (+{others})", s(d))),
         }
     }
 
     /// The right side, as text.
     pub fn right(&self) -> String {
         let mut parts = Vec::new();
-        if self.dirty > 0 {
-            parts.push(format!(
-                "{} unsaved edit{}",
-                self.dirty,
-                if self.dirty == 1 { "" } else { "s" }
-            ));
+        if let Some(e) = self.edits() {
+            parts.push(e);
         }
         match (self.running, &self.last) {
             (Some(d), _) => parts.push(format!("running {}", duration(d))),
@@ -124,12 +136,7 @@ impl StatusBar {
         let right_x = cols.saturating_sub(rw + 1);
         if rw > 0 && rw + 20 < cols {
             let x = right_x;
-            if self.dirty > 0 {
-                let d = format!(
-                    "{} unsaved edit{}",
-                    self.dirty,
-                    if self.dirty == 1 { "" } else { "s" }
-                );
+            if let Some(d) = self.edits() {
                 p.text(
                     window,
                     cx,
@@ -290,6 +297,7 @@ mod tests {
             running: None,
             last: None,
             dirty: 0,
+            other_dirty: (0, 0),
         }
     }
 
@@ -308,6 +316,13 @@ mod tests {
             ..b
         };
         assert_eq!(b.right(), "1 unsaved edit   running 2.3 s");
+        // Other buffers' edits count too.
+        let b = StatusBar { other_dirty: (5, 2), ..b };
+        assert_eq!(b.right(), "1 unsaved edit (+5 in 2 other buffers)   running 2.3 s");
+        let b = StatusBar { dirty: 0, other_dirty: (1, 1), ..b };
+        assert_eq!(b.right(), "1 unsaved edit in 1 other buffer   running 2.3 s");
+        let b = StatusBar { dirty: 3, other_dirty: (0, 0), ..b };
+        assert_eq!(b.right(), "3 unsaved edits   running 2.3 s");
     }
 
     #[test]

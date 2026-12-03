@@ -11,14 +11,6 @@ use gpui::{
 };
 use std::time::Instant;
 
-/// A tab held down on the bar: dragging moves it along.
-pub(super) struct TabDrag {
-    buf: i64,
-    /// Grid column it was last dragged to.
-    col: usize,
-    moved: bool,
-}
-
 impl NvimView {
     /// Grid cell under a window position (below the titlebar).
     fn cell_at(&self, pos: Point<Pixels>) -> Option<(usize, usize)> {
@@ -116,6 +108,11 @@ impl NvimView {
         if self.field_click(col, row) {
             return;
         }
+        // Outside the editor, the cell editor's float closes (in it, nvim
+        // sees the click and the float closes on leaving its window).
+        if !self.ws.layout.editor.contains(col, row) {
+            self.app.close_cell_editor();
+        }
         // The status bar, under the panes: retry a connection that failed,
         // else the launcher.
         if row >= self.ws.layout.rows {
@@ -127,14 +124,9 @@ impl NvimView {
             cx.notify();
             return;
         }
-        // A tab: show it (nvim switches; the bar follows), and drag it along.
+        // A tab: show it (nvim switches; the bar follows).
         if let Some(tab) = self.ws.tab_at(col, row) {
             if let Some(buf) = tab {
-                self.tab_drag = Some(TabDrag {
-                    buf,
-                    col,
-                    moved: false,
-                });
                 self.app.show_tab(buf);
                 self.ws.set_focus(Focus::Editor);
                 self.report_focus();
@@ -271,14 +263,6 @@ impl NvimView {
             cx.notify();
             return;
         }
-        if let Some(d) = self.tab_drag.as_mut() {
-            d.col = col;
-            if self.ws.drag_tab(d.buf, col) {
-                d.moved = true;
-                cx.notify();
-            }
-            return;
-        }
         if let Some(last) = self.editor_press {
             // A drag that began in the editor stays in it (visual selection in nvim).
             let e = self.ws.layout.editor;
@@ -303,11 +287,6 @@ impl NvimView {
     ) {
         if self.border_drag.take().is_some() {
             self.ws.save_splits();
-        }
-        if let Some(d) = self.tab_drag.take().filter(|d| d.moved) {
-            // Again, in case nvim's list came in mid-drag and reset the bar.
-            self.ws.drag_tab(d.buf, d.col);
-            self.app.reorder_tabs(&self.ws.tabbar.order());
         }
         self.ws.end_drag();
         if let Some((r, c)) = self.editor_press.take() {

@@ -71,6 +71,17 @@ end
 
 local DIALECT = { postgres = 'PostgreSQL', sqlite = 'SQLite' }
 
+-- squeal's run-time variables (src/vars.rs), so answers keep the ones in
+-- a query and write new ones the same way.
+local VARIABLES = table.concat({
+  'Values filled in when the query runs are squeal variables, written {name:type} where the value goes,',
+  'e.g. WHERE id = {id:int} AND created_at > {since:date}. Types: text, int, number, date, timestamp, bool, uuid.',
+  '{name} alone is text; {name:type=default} gives a default; a later {name} reuses the first one.',
+  'A variable is one whole value and goes in already quoted, so never put quotes around it (name = {user}, not \'{user}\').',
+  'Keep variables already in the query exactly as written. When asked for parameters, placeholders or',
+  'values to fill in, use this form, never $1, ? or :name.',
+}, ' ')
+
 --- The chat messages for `request`, given the schema and an optional query
 --- to change.
 function M.messages(request, schema, selection)
@@ -80,6 +91,7 @@ function M.messages(request, schema, selection)
     ('You write %s queries.'):format(dialect),
     'Reply with only the SQL: no explanation, no markdown code fences.',
     'Use only the tables and columns in the schema. Quote identifiers only when they need it.',
+    VARIABLES,
   }
   local stext = M.schema_text(schema, request .. '\n' .. (selection or ''), opt('max_schema'))
   if stext then
@@ -189,6 +201,7 @@ local function start_spinner(t)
   local above = t.first < n
   local anchor = above and t.first or n - 1
   local label = ' asking ' .. (M.config.model or 'default')
+  local buf = t.buf
   local t0, i = vim.uv.now(), 0
   local function opts()
     i = i % #FRAMES + 1
@@ -201,6 +214,19 @@ local function start_spinner(t)
     }
   end
   local mark = vim.api.nvim_buf_set_extmark(t.buf, NS, anchor, 0, opts())
+  -- nvim draws virtual lines above line 1 only when scrolled to them (what
+  -- <C-y> does): a selection from the top of the file would hide it.
+  if above and anchor == 0 then
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+      vim.api.nvim_win_call(win, function()
+        local v = vim.fn.winsaveview()
+        if v.topline == 1 then
+          v.topfill = 1
+          vim.fn.winrestview(v)
+        end
+      end)
+    end
+  end
   local timer = vim.uv.new_timer()
   spinner = { buf = t.buf, mark = mark, timer = timer, anchor = anchor }
   local this = spinner

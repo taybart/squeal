@@ -12,6 +12,8 @@ use rmpv::Value;
 use std::sync::mpsc;
 use std::time::Duration;
 
+mod ask;
+mod cell;
 mod colors;
 mod complete;
 mod context_menu;

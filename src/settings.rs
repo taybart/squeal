@@ -400,6 +400,9 @@ pub struct Settings {
     /// `ui = { titlebar = 'solid' }`: the whole titlebar in the accent,
     /// rather than tinted with it (`'tint'`, the default).
     pub titlebar_solid: bool,
+    /// `ui = { tabs = false }`: no tab bar over the editor (for buffer
+    /// pickers instead).
+    pub hide_tabs: bool,
 }
 
 impl Settings {
@@ -773,6 +776,14 @@ pub fn parse(params: &[Value]) -> Loaded {
             }
         };
         s.accent = get_str(as_map(ui), "accent").filter(|a| !a.trim().is_empty());
+        s.hide_tabs = match get(as_map(ui), "tabs") {
+            None | Some(Value::Nil) => false,
+            Some(Value::Boolean(b)) => !b,
+            Some(other) => {
+                s.warnings.push(format!("ui.tabs: expected true or false, got {other}"));
+                false
+            }
+        };
         s.titlebar_solid = match get_str(as_map(ui), "titlebar").as_deref() {
             Some("solid") => true,
             Some("tint") | None => false,

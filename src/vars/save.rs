@@ -18,8 +18,8 @@ const FIELD_X: usize = LABEL_W + 2;
 const NAME_W: usize = 30;
 const VAR_NAME_W: usize = 20;
 const STMT_Y: usize = 6;
-const STMT_MAX: usize = 12;
-pub const MAX_WIDTH: usize = 90;
+const STMT_MAX: usize = 24;
+pub const MAX_WIDTH: usize = 120;
 
 /// A value in the statement that can become a variable.
 #[derive(Clone, Debug, PartialEq)]
@@ -216,6 +216,56 @@ struct Piece {
     lit: Option<usize>,
 }
 
+/// Wrap a statement line to `width` cells, between words where it can;
+/// later rows are indented past the line's own indent. A value cut in two
+/// keeps its literal on both halves (either half picks it).
+fn wrap(line: &[Piece], width: usize) -> Vec<Vec<Piece>> {
+    let chars: Vec<(char, Option<usize>)> = line
+        .iter()
+        .flat_map(|p| p.text.chars().map(move |c| (c, p.lit)))
+        .collect();
+    if chars.len() <= width {
+        return vec![line.to_vec()];
+    }
+    let indent = chars.iter().take_while(|(c, _)| *c == ' ').count();
+    let hang = (indent + 2).min(width / 2);
+    let mut rows: Vec<Vec<(char, Option<usize>)>> = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        let pad = if rows.is_empty() { 0 } else { hang };
+        let room = width - pad;
+        let mut row: Vec<(char, Option<usize>)> = vec![(' ', None); pad];
+        if chars.len() - start <= room {
+            row.extend_from_slice(&chars[start..]);
+            rows.push(row);
+            break;
+        }
+        // The last space that fits (not one inside a value), else a hard cut.
+        let end = (start + 1..=start + room)
+            .rev()
+            .find(|&i| chars[i].0 == ' ' && chars[i].1.is_none())
+            .unwrap_or(start + room);
+        row.extend_from_slice(&chars[start..end]);
+        rows.push(row);
+        start = end;
+        while start < chars.len() && chars[start].0 == ' ' && chars[start].1.is_none() {
+            start += 1;
+        }
+    }
+    rows.into_iter()
+        .map(|row| {
+            let mut pieces: Vec<Piece> = Vec::new();
+            for (c, lit) in row {
+                match pieces.last_mut() {
+                    Some(p) if p.lit == lit => p.text.push(c),
+                    _ => pieces.push(Piece { text: c.to_string(), lit }),
+                }
+            }
+            pieces
+        })
+        .collect()
+}
+
 fn plain_name(s: &str) -> bool {
     let s = s.trim();
     !s.is_empty() && !s.starts_with('.') && !s.contains(['/', '\\'])
@@ -270,8 +320,14 @@ impl SaveForm {
             last = l.at.end;
         }
         push(&self.stmt[last..], None);
-        lines.truncate(STMT_MAX);
-        lines
+        let width = self.rect.2.saturating_sub(6).max(20);
+        let mut out: Vec<Vec<Piece>> = lines.iter().flat_map(|l| wrap(l, width)).collect();
+        if out.len() > STMT_MAX {
+            let more = out.len() - (STMT_MAX - 1);
+            out.truncate(STMT_MAX - 1);
+            out.push(vec![Piece { text: format!("… {more} more lines"), lit: None }]);
+        }
+        out
     }
 
     fn on_vars(&self) -> Vec<usize> {
@@ -713,6 +769,26 @@ mod tests {
         let mut g = SaveForm::new("select 1".into(), vec![]);
         assert!(matches!(g.key("<D-CR>"), SaveOutcome::OpenField { .. }));
         assert!(g.bad_name);
+    }
+
+    #[test]
+    fn long_lines_wrap_so_every_value_shows() {
+        let stmt = "update t\n  set v = json_set(v, '$.gold', coalesce(json_extract(v, '$.gold'), 0) + 500)\n where id = 7";
+        let mut f = SaveForm::new(stmt.into(), vec![]);
+        f.rect = (0, 0, 46, 0);
+        let rows: Vec<String> = f.pieces().iter().map(|r| r.iter().map(|p| p.text.as_str()).collect()).collect();
+        assert!(rows.iter().all(|r| r.chars().count() <= 40), "{rows:#?}");
+        assert_eq!(rows.join(" ").split_whitespace().collect::<Vec<_>>(), stmt.split_whitespace().collect::<Vec<_>>());
+        assert!(rows[2].starts_with("    "), "hangs past its indent: {rows:#?}");
+        // Every value is on screen, and a click on the last one picks it.
+        let (y, x) = rows
+            .iter()
+            .enumerate()
+            .find_map(|(y, r)| r.find("500").map(|x| (y, x)))
+            .expect("500 shows");
+        f.rect.3 = f.height();
+        f.click(3 + x, STMT_Y + y);
+        assert!(f.lits.iter().find(|l| l.text == "500").unwrap().on);
     }
 
     #[test]

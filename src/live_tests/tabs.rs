@@ -242,13 +242,13 @@ fn cmd_w_with_no_tabs_closes_the_window() {
 }
 
 #[test]
-fn reorder_moves_tabs_and_new_ones_go_last() {
+fn tabs_are_in_bnext_order() {
     let Some(nv) = Live::start() else {
         eprintln!("nvim not found, skipping");
         return;
     };
     nv.bootstrap();
-    let dir = std::env::temp_dir().join(format!("squeal-reorder-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("squeal-tab-order-{}", std::process::id()));
     for n in ["a.sql", "b.sql", "c.sql"] {
         nv.nvim.exec_lua(
             "vim.cmd.edit(...)",
@@ -256,22 +256,12 @@ fn reorder_moves_tabs_and_new_ones_go_last() {
         );
     }
     let names = |t: &Tabs| t.list.iter().map(|x| x.name.clone()).collect::<Vec<_>>();
-    let t = tabs_until(&nv, "three tabs", |t| t.list.len() == 3);
-    let (a, b, c) = (t.list[0].buf, t.list[1].buf, t.list[2].buf);
-    // What a drag of c to the front sends.
-    nv.nvim.exec_lua(
-        "require('squeal.tabs').reorder(...)",
-        vec![rmpv::Value::Array(vec![c.into(), a.into(), b.into()])],
-    );
-    tabs_until(&nv, "c first", |t| names(t) == ["c.sql", "a.sql", "b.sql"]);
-    // ⌘2 follows the bar's order; a new tab goes on the end.
-    nv.nvim.exec_lua("require('squeal.tabs').go(2)", vec![]);
+    tabs_until(&nv, "three tabs", |t| names(t) == ["a.sql", "b.sql", "c.sql"]);
+    // :bnext from the last wraps to the first, the next tab on the bar.
+    nv.nvim.input("<Cmd>bnext<CR>");
     tabs_until(&nv, "on a", |t| current_name(t) == Some("a.sql"));
-    nv.nvim.exec_lua(
-        "vim.cmd.edit(...)",
-        vec![dir.join("d.sql").to_string_lossy().as_ref().into()],
-    );
-    tabs_until(&nv, "d last", |t| {
-        names(t) == ["c.sql", "a.sql", "b.sql", "d.sql"]
-    });
+    nv.nvim.input("<Cmd>bnext<CR>");
+    tabs_until(&nv, "on b", |t| current_name(t) == Some("b.sql"));
+    nv.nvim.input("<Cmd>bprevious<CR>");
+    tabs_until(&nv, "back on a", |t| current_name(t) == Some("a.sql"));
 }

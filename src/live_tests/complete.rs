@@ -1,5 +1,6 @@
 //! squeal's Lua modules in a headless nvim: nvim/tests/complete_spec.lua
-//! (sql completion) and ask_spec.lua (⌘I prompt building) hold the cases.
+//! (sql completion), ask_spec.lua (⌘I prompt building) and buffers_spec.lua
+//! (a buffer's connection, snacks' buffer picker) hold the cases.
 
 use std::process::Command;
 
@@ -26,4 +27,9 @@ fn completion_contexts() {
 #[test]
 fn ask_prompt() {
     spec("nvim/tests/ask_spec.lua");
+}
+
+#[test]
+fn buffer_connections() {
+    spec("nvim/tests/buffers_spec.lua");
 }

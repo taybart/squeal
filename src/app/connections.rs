@@ -275,6 +275,23 @@ impl App {
             .map(|f| f.join(":"))
             .collect();
         set_completion(&self.nvim, "folders", &folders);
+        // Production and badges, for buffer pickers (squeal/buffers.lua).
+        let conns: Vec<(Value, Value)> = self
+            .settings
+            .connections
+            .iter()
+            .map(|c| {
+                let mut info = vec![(Value::from("production"), Value::from(c.production))];
+                if let Some(l) = &c.label {
+                    info.push((Value::from("badge"), Value::from(l.as_str())));
+                }
+                (Value::from(c.name.as_str()), Value::Map(info))
+            })
+            .collect();
+        self.nvim.exec_lua(
+            "require('squeal.buffers').set_connections(...)",
+            vec![Value::Map(conns)],
+        );
     }
 
     /// Whether this window shows `c`: it's in the window's folder (or

@@ -693,15 +693,6 @@ impl App {
             .exec_lua("require('squeal.tabs').switch(...)", vec![Value::from(buf)]);
     }
 
-    /// Put the tabs in this order (a drag on the tab bar).
-    pub fn reorder_tabs(&self, bufs: &[i64]) {
-        let bufs = bufs.iter().map(|&b| Value::from(b)).collect();
-        self.nvim.exec_lua(
-            "require('squeal.tabs').reorder(...)",
-            vec![Value::Array(bufs)],
-        );
-    }
-
     /// Close a tab like ⌘W does (asks first if it's modified). Scheduled, so
     /// its confirm() doesn't run inside the RPC call.
     pub fn close_tab(&self, buf: i64) {
@@ -723,6 +714,12 @@ impl App {
                 Value::from(title),
             ],
         );
+    }
+
+    /// Close the cell editor float, if it's open, keeping a changed value
+    /// (a click outside the editor: squeal/cell.lua).
+    pub fn close_cell_editor(&self) {
+        self.nvim.exec_lua("require('squeal.cell').close()", vec![]);
     }
 
     /// Edit a value in a one-line nvim field that squeal draws over the cell

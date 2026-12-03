@@ -32,11 +32,14 @@ impl Workspace {
 
     pub(super) fn place_save_form(&mut self) {
         let Some(f) = self.save_form.as_mut() else { return };
-        let e = self.layout.editor;
-        let w = e.cols.saturating_sub(4).clamp(56, crate::vars::save::MAX_WIDTH);
+        // Over the whole window: long statements get its width (then wrap).
+        let (cols, rows) = (self.layout.cols, self.layout.rows);
+        let w = cols.saturating_sub(4).clamp(56, crate::vars::save::MAX_WIDTH);
+        // The statement wraps at this width, so the height follows it.
+        f.rect.2 = w;
         let h = f.height();
-        let x = e.col + e.cols.saturating_sub(w) / 2;
-        let y = e.row + e.rows.saturating_sub(h).min(4) / 2;
+        let x = cols.saturating_sub(w) / 2;
+        let y = rows.saturating_sub(h).min(4) / 2;
         f.rect = (x, y, w, h);
     }
 

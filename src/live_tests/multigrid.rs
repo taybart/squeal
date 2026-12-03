@@ -161,3 +161,35 @@ fn inspector_field_wraps_and_grows() {
         vec![format!("{}{}", "x".repeat(25), "y".repeat(30)), "z".into()]
     );
 }
+
+/// A blank float with `winblend` (snacks' backdrop) shows the text under
+/// it instead of painting the screen black; a float's text still covers.
+#[test]
+fn blended_backdrop_shows_through() {
+    let Some(nv) = Live::start_with(true) else {
+        eprintln!("nvim not found, skipping");
+        return;
+    };
+    nv.bootstrap();
+    nv.set_lines(0, -1, &["under the backdrop"], 1);
+    nv.nvim.exec_lua(
+        "vim.api.nvim_set_hl(0, 'Backdrop', { bg = '#000000' })
+         local b = vim.api.nvim_create_buf(false, true)
+         local w = vim.api.nvim_open_win(b, false, { relative = 'editor', row = 0, col = 0,
+           width = vim.o.columns, height = vim.o.lines - 2, style = 'minimal', focusable = false, zindex = 40 })
+         vim.wo[w].winhighlight = 'Normal:Backdrop'
+         vim.wo[w].winblend = 60
+         local p = vim.api.nvim_create_buf(false, true)
+         vim.api.nvim_buf_set_lines(p, 0, -1, false, { 'picker' })
+         vim.api.nvim_open_win(p, false, { relative = 'editor', row = 0, col = 30, width = 10, height = 1,
+           style = 'minimal', zindex = 50 })",
+        vec![],
+    );
+    let f = nv.wait("the editor through the backdrop", |f| {
+        let text = screen(f);
+        let row = text.lines().next().unwrap_or_default();
+        row.contains("under the backdrop") && row.contains("picker")
+    });
+    let blended = f.hl.values().any(|a| a.blend == 60);
+    assert!(blended, "nvim sends the float's blend");
+}
