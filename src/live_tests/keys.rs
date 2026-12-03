@@ -255,3 +255,72 @@ fn keys_setting_remaps_in_nvim_and_panes() {
     let c = nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!((c.sub.as_str(), c.args[0].as_str()), ("__map", ""));
 }
+
+#[test]
+fn bd_from_a_pane_hides_it() {
+    use crate::workspace::Action;
+    let Some(nv) = Live::start() else {
+        eprintln!("nvim not found, skipping");
+        return;
+    };
+    let (dtx, _drx) = std::sync::mpsc::channel();
+    let worker = crate::db::worker::Worker::spawn(move |r| {
+        let _ = dtx.send(r);
+    });
+    let mut app = app::App::new(nv.nvim.clone(), worker);
+    nv.nvim.exec_lua(
+        "vim.g.mapleader = ' '; vim.keymap.set('n', '<leader>d', ':bp <BAR> bd #<cr>')",
+        vec![],
+    );
+    nv.bootstrap();
+    app.on_settings(Loaded::Ok(Settings::default()));
+    // bootstrap's sync drained init.lua's `leader` message.
+    app.leader = " ".into();
+    let mut ws = Workspace::new();
+    ws.sync(&mut app);
+    let buf = || {
+        nv.nvim
+            .exec_lua("vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', { sub = '__buf', args = { tostring(vim.api.nvim_get_current_buf()) } })", vec![]);
+        nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap().args[0].clone()
+    };
+    let before = buf();
+    let hidden = |app: &mut app::App, ws: &mut Workspace| {
+        let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("hide");
+        assert_eq!((c.sub.as_str(), c.args[0].as_str()), ("explorer", "hide"));
+        app.handle(&c);
+        ws.sync(app);
+        assert!(!ws.explorer_open);
+        assert_eq!(ws.focus, Focus::Editor);
+    };
+
+    // `:bd` typed in the explorer hides it; the editor's buffer stays.
+    ws.explorer_open = true;
+    ws.set_focus(Focus::Explorer);
+    let Action::Feed(keys) = ws.pane_key(":", &mut app) else {
+        panic!(": should go to nvim")
+    };
+    nv.nvim.input(&keys);
+    nv.nvim.input("bd<CR>");
+    hidden(&mut app, &mut ws);
+    assert_eq!(buf(), before);
+
+    // `<leader>d` there runs into the user's `:bp | bd #` map: hides it too.
+    ws.explorer_open = true;
+    ws.set_focus(Focus::Explorer);
+    assert!(matches!(ws.pane_key(" ", &mut app), Action::None));
+    let Action::Feed(keys) = ws.pane_key("d", &mut app) else {
+        panic!("<leader>d should go to nvim")
+    };
+    nv.nvim.input(&keys);
+    hidden(&mut app, &mut ws);
+    assert_eq!(buf(), before);
+
+    // `:bd` from the editor still deletes the buffer, not a pane.
+    ws.explorer_open = true;
+    nv.nvim.exec_lua("vim.cmd.edit('squeal-bd-test')", vec![]);
+    // Typed after it, so it runs after it (exec_lua could jump the queue).
+    nv.nvim.input(":bd<CR>:lua vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', { sub = '__listed', args = { tostring(vim.fn.buflisted('squeal-bd-test')) } })<CR>");
+    let c = nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!((c.sub.as_str(), c.args[0].as_str()), ("__listed", "0"));
+    assert!(ws.explorer_open);
+}

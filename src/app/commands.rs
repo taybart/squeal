@@ -49,6 +49,18 @@ impl App {
             "explorer" if cmd.args.first().is_some_and(|a| a == "toggle") => {
                 self.toggle_request = Some(Focus::Explorer)
             }
+            "explorer" if cmd.args.first().is_some_and(|a| a == "hide") => {
+                self.hide_request = Some(crate::panes::Pane::Explorer)
+            }
+            "results" if cmd.args.first().is_some_and(|a| a == "hide") => {
+                self.hide_request = Some(crate::panes::Pane::Results)
+            }
+            // Internal: nvim's mapleader (init.lua), for pane leader maps.
+            "leader" => {
+                if let Some(l) = cmd.args.first().filter(|l| !l.is_empty()) {
+                    self.leader = l.clone();
+                }
+            }
             "explorer" if cmd.args.first().is_some_and(|a| a == "window") => {
                 self.window_request = Some(crate::panes::Pane::Explorer)
             }

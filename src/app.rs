@@ -52,6 +52,11 @@ pub struct App {
     pub inspector_toggle: bool,
     /// `:Squeal <pane> window`: move a pane into its own window, or back.
     pub window_request: Option<crate::panes::Pane>,
+    /// `:Squeal <pane> hide` (and `:bd` from a pane): hide it.
+    pub hide_request: Option<crate::panes::Pane>,
+    /// nvim's `mapleader` (init.lua sends it): typed in a pane, it hands the
+    /// next key to nvim's map of `<leader>x` (squeal.pane_map).
+    pub leader: String,
     /// `:Squeal save` from the editor; the grid builds the edits.
     pub save_request: Option<SaveRequest>,
     /// `:Squeal copy <format>`; the grid builds the text.
@@ -154,6 +159,8 @@ impl App {
             toggle_request: None,
             inspector_toggle: false,
             window_request: None,
+            hide_request: None,
+            leader: "\\".into(),
             save_request: None,
             copy_request: None,
             save_failed: Vec::new(),
@@ -207,7 +214,7 @@ impl App {
         set_completion(
             &self.nvim,
             "pane_subs",
-            &["toggle".to_string(), "window".to_string()],
+            &["toggle".to_string(), "window".to_string(), "hide".to_string()],
         );
         set_completion(&self.nvim, "inspector_subs", &["window".to_string()]);
         settings::load_from(&self.nvim, &self.settings_path);

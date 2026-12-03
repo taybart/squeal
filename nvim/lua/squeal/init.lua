@@ -148,18 +148,49 @@ function M.pick()
   end)
 end
 
--- `:w` typed from the results grid (its `:` sets g:squeal_cmdline_from)
--- saves the grid's edits, after a confirm dialog, instead of the buffer.
+-- A pane's `:` sets g:squeal_cmdline_from ('results' / 'explorer'). From
+-- the grid `:w` saves its edits, after a confirm dialog, instead of the
+-- buffer; from either pane `:bd` (`:bw`, `:bun`, `:bp | bd #`...) hides the
+-- pane instead of deleting the editor's buffer.
 local write_cmds = { w = true, ['w!'] = true, write = true, ['write!'] = true, up = true, update = true }
+local delete_cmds = { bdelete = true, bwipeout = true, bunload = true }
 
-local function grid_write(ev)
+--- Does cmdline `line` delete a buffer (any of its `|`-separated commands)?
+function M.deletes_buffer(line)
+  for part in (line:gsub('<[Bb][Aa][Rr]>', '|')):gmatch('[^|]+') do
+    local ok, cmd = pcall(vim.api.nvim_parse_cmd, part, {})
+    if ok and delete_cmds[cmd.cmd] then return true end
+  end
+  return false
+end
+
+local function pane_cmdline(ev)
   local from = vim.g.squeal_cmdline_from
   vim.g.squeal_cmdline_from = nil
-  if from ~= 'results' or vim.v.event.cmdtype ~= ':' or vim.v.event.abort then return end
-  if not write_cmds[(vim.fn.getcmdline():gsub('%s', ''))] then return end
+  if (from ~= 'results' and from ~= 'explorer') or vim.v.event.cmdtype ~= ':' or vim.v.event.abort then return end
+  local line = vim.fn.getcmdline()
+  local action
+  if from == 'results' and write_cmds[(line:gsub('%s', ''))] then
+    action = { sub = 'save', args = { 'confirm' } }
+  elseif M.deletes_buffer(line) then
+    action = { sub = from, args = { 'hide' } }
+  else
+    return
+  end
   -- vim.v.event is a copy in Lua; only :let reaches the real one.
   vim.cmd('let v:event.abort = v:true')
-  vim.schedule(function() M.notify({ sub = 'save', args = { 'confirm' } }) end)
+  vim.schedule(function() M.notify(action) end)
+end
+
+--- The leader typed in pane `from`, then a key: `lhs` is `<leader>key`.
+--- When your normal-mode map of it deletes a buffer (`:bp | bd #<CR>`,
+--- `<Cmd>bd<CR>`), the pane hides, like `:bd` from it. Other maps act on
+--- the editor, so they're left alone.
+function M.pane_map(from, lhs)
+  local m = vim.fn.maparg(lhs, 'n', false, true)
+  if m.rhs and M.deletes_buffer((m.rhs:gsub('^<[Cc][Mm][Dd]>', ''):gsub('^:', ''):gsub('<[Cc][Rr]>$', ''))) then
+    M.notify({ sub = from, args = { 'hide' } })
+  end
 end
 
 --- Called by the app once nvim is up. `subs`: the `:Squeal` subcommands
@@ -210,8 +241,10 @@ function M.setup(subs)
   end
   vim.api.nvim_create_autocmd('CmdlineLeave', {
     group = vim.api.nvim_create_augroup('squeal_grid_write', { clear = true }),
-    callback = grid_write,
+    callback = pane_cmdline,
   })
+  -- The leader, so a pane can hand `<leader>d` to M.pane_map.
+  M.notify({ sub = 'leader', args = { vim.g.mapleader or '\\' } })
   require('squeal.scratch').watch()
   require('squeal.tabs').watch()
   require('squeal.cmdline').setup()

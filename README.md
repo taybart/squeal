@@ -103,7 +103,7 @@ Explorer on the left (the active connection's tables), nvim on the right, result
 | `<CR>` `o` / `K` | explorer | select from the table / describe it in the grid (on a column row too) |
 | `l` `h` / `<Tab>` `za` `zo` `zc` `zM` | explorer | expand a table into its columns (type, `PK`) and indexes / collapse |
 | `/` | explorer | filter (`<CR>` keeps it, `<Esc>` clears) |
-| `q` | panes | hide the pane |
+| `q`, `:bd` | panes | hide the pane (`:bd`, `:bw`, `:bun`, `:bp \| bd #` typed from a pane hide it instead of deleting the editor's buffer; so does a `<leader>` map of yours that runs one, like `<leader>d` → `:bp <Bar> bd #<CR>`. Other leader maps aren't run from a pane) |
 
 ### Editing the grid
 

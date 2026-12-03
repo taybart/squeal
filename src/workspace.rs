@@ -85,6 +85,9 @@ pub struct Workspace {
     /// `:` from a pane went to nvim, and its cmdline hasn't shown yet: the
     /// keys typed meanwhile are nvim's too (the view clears it once it shows).
     pub cmdline_pending: Option<std::time::Instant>,
+    /// The leader was typed in a pane: the next key goes to nvim's map of
+    /// `<leader>key` (`squeal.pane_map`), which may hide the pane.
+    leader_pending: bool,
 }
 
 impl Workspace {
@@ -116,6 +119,7 @@ impl Workspace {
             detached: HashMap::new(),
             pop_out_when_shown: Vec::new(),
             cmdline_pending: None,
+            leader_pending: false,
         }
     }
 
@@ -281,6 +285,9 @@ impl Workspace {
         }
         if let Some(p) = app.window_request.take() {
             self.toggle_window(p, app);
+        }
+        if let Some(p) = app.hide_request.take() {
+            self.hide(p);
         }
     }
 
@@ -761,6 +768,19 @@ impl Workspace {
     pub fn pane_key(&mut self, key: &str, app: &mut App) -> Action {
         let key = app.settings.pane_key(key).to_string();
         let key = key.as_str();
+        if std::mem::take(&mut self.leader_pending) && self.focus != Focus::Editor {
+            if key == "<Esc>" {
+                return Action::None;
+            }
+            let lhs = format!("{}{key}", app.leader)
+                .replace('\\', "\\\\")
+                .replace('\'', "\\'")
+                .replace('<', "<lt>");
+            return Action::Feed(format!(
+                "<Cmd>lua squeal.pane_map('{}', '{lhs}')<CR>",
+                self.cmdline_from()
+            ));
+        }
         let out = match self.focus {
             Focus::Editor => return Action::Feed(key.into()),
             Focus::Explorer => self.explorer.key(key),
@@ -780,20 +800,29 @@ impl Workspace {
         self.apply(out, key, app)
     }
 
+    /// Which pane nvim's cmdline (or a leader map) came from, for init.lua.
+    fn cmdline_from(&self) -> &'static str {
+        match self.focus {
+            Focus::Results => "results",
+            Focus::Explorer => "explorer",
+            Focus::Editor => "",
+        }
+    }
+
     fn apply(&mut self, out: Outcome, key: &str, app: &mut App) -> Action {
         match out {
             Outcome::Handled => {}
             Outcome::Ignored if key == ":" => {
-                // From the grid, `:w` saves its edits (init.lua's CmdlineLeave).
-                let from = if self.focus == Focus::Results {
-                    "results"
-                } else {
-                    ""
-                };
+                // From the grid, `:w` saves its edits, and from a pane `:bd`
+                // hides it (init.lua's CmdlineLeave).
+                let from = self.cmdline_from();
                 // Focus stays: like vim's cmdline, it hands back to where you
                 // were (the grid, after `:w`). Keys go to nvim while it's up.
                 self.cmdline_pending = Some(std::time::Instant::now());
                 return Action::Feed(format!("<Cmd>let g:squeal_cmdline_from = '{from}'<CR>:"));
+            }
+            Outcome::Ignored if key == app.leader && self.focus != Focus::Editor => {
+                self.leader_pending = true;
             }
             Outcome::Ignored => {}
             Outcome::Focus(f) => self.set_focus(f),
