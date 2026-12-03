@@ -324,3 +324,107 @@ fn bd_from_a_pane_hides_it() {
     assert_eq!((c.sub.as_str(), c.args[0].as_str()), ("__listed", "0"));
     assert!(ws.explorer_open);
 }
+
+/// <C-w><Space> sends nvim's windows; the picker labels them after the
+/// explorer, and a label makes that window nvim's current one.
+#[test]
+fn ctrl_w_space_picks_a_window() {
+    let Some(nv) = Live::start() else {
+        eprintln!("nvim not found, skipping");
+        return;
+    };
+    let (dtx, _drx) = std::sync::mpsc::channel();
+    let worker = crate::db::worker::Worker::spawn(move |r| {
+        let _ = dtx.send(r);
+    });
+    let mut app = app::App::new(nv.nvim.clone(), worker);
+    nv.bootstrap();
+    app.on_settings(Loaded::Ok(Settings {
+        window_picker: crate::settings::WindowPicker::Labels,
+        ..Default::default()
+    }));
+    let mut ws = Workspace::new();
+    ws.sync(&mut app);
+    // No connection: the launcher is up, and the labels don't go over it.
+    ws.launcher = None;
+    ws.compute(120, 40);
+    ws.set_focus(Focus::Editor);
+    nv.nvim.exec_lua("vim.cmd('vsplit')", vec![]);
+    nv.sync();
+
+    nv.nvim.input("<C-w><Space>");
+    let c = nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(c.sub, "pick_window");
+    app.handle(&c);
+    ws.sync(&mut app);
+    let labels: Vec<char> = ws
+        .picker
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .map(|i| i.0)
+        .collect();
+    assert_eq!(labels, vec!['a', 's', 'd'], "explorer + two nvim windows");
+
+    // `d`: the right-hand window (vsplit left the cursor in the left one).
+    ws.picker_key("d", &mut app);
+    assert_eq!((ws.picker.is_none(), ws.focus), (true, Focus::Editor));
+    nv.sync();
+    nv.nvim.exec_lua("vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', { sub = '__win', args = { tostring(vim.fn.winnr()) } })", vec![]);
+    let c = nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!((c.sub.as_str(), c.args[0].as_str()), ("__win", "2"));
+}
+
+/// `ui.window_picker = 'fuzzy'` (the default): <C-w><Space> lists windows
+/// and panes in vim.ui.select (stubbed here to pick the first), focus goes
+/// to nvim while it's up and to the pick after.
+#[test]
+fn ctrl_w_space_fuzzy_lists_in_ui_select() {
+    let Some(nv) = Live::start() else {
+        eprintln!("nvim not found, skipping");
+        return;
+    };
+    let (dtx, _drx) = std::sync::mpsc::channel();
+    let worker = crate::db::worker::Worker::spawn(move |r| {
+        let _ = dtx.send(r);
+    });
+    let mut app = app::App::new(nv.nvim.clone(), worker);
+    nv.bootstrap();
+    app.on_settings(Loaded::Ok(Settings::default()));
+    let mut ws = Workspace::new();
+    ws.sync(&mut app);
+    ws.launcher = None;
+    ws.compute(120, 40);
+    nv.nvim.exec_lua(
+        "vim.ui.select = function(items, opts, cb) \
+           vim.g.listed = vim.tbl_map(opts.format_item, items) cb(items[1]) end",
+        vec![],
+    );
+    nv.nvim.exec_lua("vim.cmd('vsplit')", vec![]);
+    nv.sync();
+    ws.set_focus(Focus::Results); // no results: stays in the editor
+    nv.nvim.input("<C-w><Space>");
+    let next = |sub: &str| loop {
+        let c = nv.cmds.recv_timeout(Duration::from_secs(5)).unwrap();
+        if c.sub == sub {
+            return c;
+        }
+    };
+    let c = next("pick_window");
+    app.handle(&c);
+    ws.sync(&mut app);
+    assert_eq!(ws.picker, None, "no letters");
+    let c = next("window_picked");
+    assert_eq!(c.args, vec!["pane:explorer".to_string()]);
+    app.handle(&c);
+    ws.sync(&mut app);
+    assert_eq!(ws.focus, Focus::Explorer);
+    nv.nvim.exec_lua(
+        "vim.rpcnotify(_G.squeal.chan(), 'squeal_cmd', { sub = '__listed', args = vim.g.listed })",
+        vec![],
+    );
+    let c = next("__listed");
+    assert_eq!(c.args.len(), 3, "explorer and two windows: {:?}", c.args);
+    assert_eq!(c.args[0], "[explorer]");
+}

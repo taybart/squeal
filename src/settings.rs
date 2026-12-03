@@ -9,6 +9,8 @@
 //! return {
 //!   default_connection = 'acme local',
 //!   ui = { cmdline = 'bottom' },          -- or 'center'
+//!                                         -- window_picker = 'fuzzy': <C-w><Space> lists windows and
+//!                                         -- panes in vim.ui.select; 'labels': a letter over each
 //!   colorscheme = 'gruvbox',              -- :colorscheme in squeal (your nvim config's otherwise)
 //!                                         -- or { dark = 'gruvbox', light = 'catppuccin-latte' }
 //!   background = 'system',                -- or 'dark'/'light'; see settings/look.rs
@@ -57,6 +59,7 @@ pub const TEMPLATE: &str = r#"-- squeal settings: evaluated by neovim, saved = r
 return {
   -- default_connection = 'local',
   -- ui = { cmdline = 'bottom' }, -- or 'center' (a floating palette)
+  -- ui = { window_picker = 'fuzzy' }, -- <C-w><Space>: or 'labels' (a letter over each window)
   -- colorscheme = 'gruvbox', -- squeal's colorscheme (else your nvim config's)
   -- colorscheme = { dark = 'gruvbox', light = 'catppuccin-latte' }, -- follows macOS light/dark
   -- background = 'system', -- or 'dark' / 'light' (default: 'system' with a dark/light colorscheme)
@@ -356,11 +359,22 @@ pub fn redact_url(u: &str) -> String {
     u.to_string()
 }
 
+/// How `<C-w><Space>` picks a window or pane (`ui.window_picker`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum WindowPicker {
+    /// A list in `vim.ui.select` (your picker, if it replaces it).
+    #[default]
+    Fuzzy,
+    /// A letter over each one.
+    Labels,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     pub connections: Vec<Connection>,
     pub default_connection: Option<String>,
     pub cmdline: Option<CmdlinePos>,
+    pub window_picker: WindowPicker,
     /// Overrides 'guifont' (SQUEAL_FONT still wins).
     pub font: Option<FontSetting>,
     /// Most rows a result loads (a page at a time); `Some(0)` means no cap. See `row_cap`.
@@ -741,6 +755,16 @@ pub fn parse(params: &[Value]) -> Loaded {
                 None
             }
             None => None,
+        };
+        s.window_picker = match get_str(as_map(ui), "window_picker").as_deref() {
+            Some("fuzzy") | None => WindowPicker::Fuzzy,
+            Some("labels") => WindowPicker::Labels,
+            Some(other) => {
+                s.warnings.push(format!(
+                    "ui.window_picker: expected 'fuzzy' or 'labels', got '{other}'"
+                ));
+                WindowPicker::Fuzzy
+            }
         };
     }
     if let Some(f) = get(root, "font") {

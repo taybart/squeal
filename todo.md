@@ -55,8 +55,8 @@
 - [x] allow temp hiding of panels that aren't useful all the time like schema panel (⌘B explorer, ⌘J results)
 - [x] middleclick close tab
 - [x] remember previous session conenctions scratch pads etc
-- [ ] <c-w><space> to fuzzy find pane/window you want to nav to
-- [ ] :bd to close pane/window you are on (if not main window)
+- [x] <c-w><space> to fuzzy find pane/window you want to nav to
+- [x] :bd to close pane/window you are on (if not main window)
 
 # bugs
 - [x] when the results table is saved, it scrolls to the bottom right instead of staying where it is

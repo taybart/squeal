@@ -67,7 +67,13 @@ fn parses_users_shape_and_extras() {
             "settings",
             map(vec![
                 ("default_connection", "acme local".into()),
-                ("ui", map(vec![("cmdline", "bottom".into())])),
+                (
+                    "ui",
+                    map(vec![
+                        ("cmdline", "bottom".into()),
+                        ("window_picker", "labels".into()),
+                    ]),
+                ),
                 ("max_rows", 0.into()),
                 (
                     "scratch",
@@ -111,6 +117,8 @@ fn parses_users_shape_and_extras() {
         panic!()
     };
     assert_eq!(s.cmdline, Some(CmdlinePos::Bottom));
+    assert_eq!(s.window_picker, WindowPicker::Labels);
+    assert_eq!(Settings::default().window_picker, WindowPicker::Fuzzy);
     assert_eq!(s.row_cap(), None, "max_rows = 0 turns the cap off");
     assert_eq!(Settings::default().row_cap(), Some(DEFAULT_MAX_ROWS));
     assert_eq!(s.connections.len(), 3);

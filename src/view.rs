@@ -87,6 +87,9 @@ pub struct NvimView {
     /// The window the last key was typed in (None: the main one): nvim's
     /// cmdline and messages show there while its pane has focus.
     key_window: Option<panes::Pane>,
+    /// The last key brought a window forward itself (the window picker):
+    /// the pane window it was typed in doesn't follow focus after it.
+    raised: bool,
     _activation: Option<gpui::Subscription>,
     /// This window's slot in `Sessions` (`view/session.rs`); None until attached.
     session_id: Option<u64>,
@@ -207,6 +210,7 @@ impl NvimView {
             windows: HashMap::new(),
             last_focus: Focus::Editor,
             key_window: None,
+            raised: false,
             _activation: None,
             session_id: None,
             restore,
@@ -257,6 +261,13 @@ impl NvimView {
             return;
         };
         cx.stop_propagation();
+        self.raised = false;
+        // <C-w><Space>'s labels are up: this key picks one (or cancels).
+        if self.ws.picker.is_some() {
+            let action = self.ws.picker_key(&input, &mut self.app);
+            self.run_action(action, cx);
+            return;
+        }
         // The connection form is modal; its open field is nvim's, and so is
         // everything while its 1Password picker is up.
         if self.ws.form.as_ref().is_some_and(|f| f.picking) {
@@ -547,6 +558,7 @@ impl NvimView {
                     self.ws.paste(&text);
                 }
             }
+            Action::Raise(p) => self.raise(p, cx),
         }
         // A menu's "copy as" comes back through sync.
         self.ws.sync(&mut self.app);
@@ -810,6 +822,10 @@ impl Render for NvimView {
         ) {
             r.set_field_lines(n);
         }
+        // A pick from <C-w><Space>'s list brings its window forward.
+        if let Some(p) = self.ws.raise.take() {
+            self.raise(p, cx);
+        }
         self.sync_windows(window, cx);
         self.sync_menu_bar(cx);
         self.save_session_soon(cx);
@@ -904,6 +920,12 @@ impl Render for NvimView {
         });
 
         let overlays = self.overlays(&font, metrics, vp, cx);
+        let labels = match &self.frame {
+            Some(f) => self
+                .ws
+                .picker_elements(&font, metrics, PAD, theme::Theme::from_frame(f)),
+            None => Vec::new(),
+        };
         let show_cursor = self.ws.focus == Focus::Editor
             && self.ws.form.is_none()
             && self.ws.launcher.is_none()
@@ -1008,6 +1030,7 @@ impl Render for NvimView {
                     .h(vp.height)
                     .children(overlays),
             )
+            .children(labels)
     }
 }
 

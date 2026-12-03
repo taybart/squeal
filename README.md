@@ -90,6 +90,7 @@ Explorer on the left (the active connection's tables), nvim on the right, result
 | `⇧⌘B` / `⇧⌘J` | anywhere | pop the explorer / results grid out into its own window, or dock it back |
 | `<C-w>h/j/k/l/w` | panes | window motions between panes |
 | `<C-w>T` | panes | pop the pane out into its own window, or dock it back (in the inspector's window: the inspector) |
+| `<C-w><Space>` | editor, panes | jump to any nvim window or pane (popped-out ones too): a list in `vim.ui.select`, so your picker if it replaces that, the window you're on last; with `ui = { window_picker = 'labels' }`, a letter over each instead (type it to jump, any other key cancels) |
 | `:` | panes | jump to nvim's cmdline |
 | `j k gg G <C-d> <C-u>`, counts | both | move |
 | `h l w b 0 $`, `<C-f> <C-b> H M L` | results | columns, pages, screen rows |

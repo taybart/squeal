@@ -54,6 +54,10 @@ pub struct App {
     pub window_request: Option<crate::panes::Pane>,
     /// `:Squeal <pane> hide` (and `:bd` from a pane): hide it.
     pub hide_request: Option<crate::panes::Pane>,
+    /// `<C-w><Space>`: label nvim's windows (these) and the panes to jump to one.
+    pub pick_request: Option<Vec<crate::workspace::NvimWin>>,
+    /// What was picked from `<C-w><Space>`'s list in nvim (empty: nothing).
+    pub window_picked: Option<String>,
     /// nvim's `mapleader` (init.lua sends it): typed in a pane, it hands the
     /// next key to nvim's map of `<leader>x` (squeal.pane_map).
     pub leader: String,
@@ -160,6 +164,8 @@ impl App {
             inspector_toggle: false,
             window_request: None,
             hide_request: None,
+            pick_request: None,
+            window_picked: None,
             leader: "\\".into(),
             save_request: None,
             copy_request: None,

@@ -199,8 +199,25 @@ impl NvimView {
         }
     }
 
+    /// Bring `p`'s window forward (None: the main one) for what focus
+    /// moved to, and keep it there.
+    pub(super) fn raise(&mut self, p: Option<Pane>, cx: &mut Context<Self>) {
+        self.last_focus = self.ws.focus;
+        self.raised = true;
+        let target = match p {
+            Some(p) => self.pane_win(p),
+            None => self.main_win,
+        };
+        if let Some(h) = target.filter(|h| cx.active_window() != Some(*h)) {
+            activate(h, cx);
+        }
+    }
+
     /// After input in `from`'s window: bring forward the window it shows in.
     fn follow(&self, from: Pane, main_win: AnyWindowHandle, cx: &mut App) {
+        if self.raised {
+            return;
+        }
         match self.home(Some(from)) {
             Some(p) if p == from => {}
             Some(p) => {
@@ -269,6 +286,7 @@ impl NvimView {
             t,
             bg: frame.default_bg,
             content,
+            label: self.ws.picker.as_ref().and_then(|k| k.window_label(p)),
             menu,
             focused,
         })
@@ -326,6 +344,8 @@ struct PanePaint {
     t: Theme,
     bg: u32,
     content: Content,
+    /// `<C-w><Space>`'s label for this window, while they're up.
+    label: Option<char>,
     /// Its right-click menu, when open.
     menu: Option<crate::context_menu::ContextMenu>,
     focused: bool,
@@ -488,6 +508,7 @@ impl PaneWindow {
         let (pane, count) = (self.pane, ev.click_count);
         let mut pressed = false;
         self.with_main(cx, |v, cx| {
+            v.ws.picker = None;
             // A menu is open: pick an item, or close it.
             if v.ws.menu.is_some() {
                 let here = v.ws.menu.as_ref().is_some_and(|m| m.window == Some(pane));
@@ -778,6 +799,9 @@ impl Render for PaneWindow {
                                 paint_field(field, &p, origin, window, cx);
                             }
                         }
+                    }
+                    if let Some(c) = p.label {
+                        crate::workspace::paint_label(&painter, window, cx, cols, rows, c, &p.t);
                     }
                     if let Some(menu) = &p.menu {
                         let (x, y, _, _) = menu.rect;

@@ -102,6 +102,48 @@ local function wincmd_or_pane(dir)
   end
 end
 
+--- <C-w><Space> (in nvim or a pane): pick a window or pane to jump to.
+--- The app adds its panes and either draws a letter over each (it needs
+--- where nvim's windows are) or hands the list back to `select_window`.
+function M.pick_window()
+  local wins = {}
+  local cur = vim.api.nvim_get_current_win()
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.api.nvim_win_get_config(w).relative == '' then
+      local pos = vim.api.nvim_win_get_position(w)
+      local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w))
+      table.insert(wins, {
+        id = w,
+        row = pos[1],
+        col = pos[2],
+        width = vim.api.nvim_win_get_width(w),
+        height = vim.api.nvim_win_get_height(w),
+        name = name == '' and '[No Name]' or vim.fn.fnamemodify(name, ':~:.'),
+        current = w == cur,
+      })
+    end
+  end
+  M.notify({ sub = 'pick_window', args = { vim.json.encode(wins) } })
+end
+
+--- `ui.window_picker = 'fuzzy'`: the app's list of windows and panes
+--- (`[{ key, text }, …]`, the one you're on last) in vim.ui.select, so
+--- your picker takes it if it replaces that. The choice goes back as
+--- `window_picked` (an empty key: none).
+function M.select_window(json)
+  local items = vim.json.decode(json)
+  vim.ui.select(items, {
+    prompt = 'Window',
+    format_item = function(i) return i.text end,
+  }, function(item)
+    vim.schedule(function()
+      local id = item and item.key:match('^win:(%d+)$')
+      if id then pcall(vim.api.nvim_set_current_win, tonumber(id)) end
+      M.notify({ sub = 'window_picked', args = { item and item.key or '' } })
+    end)
+  end)
+end
+
 local function feed(keys)
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), 'n', false)
 end
@@ -238,6 +280,9 @@ function M.setup(subs)
     local desc = 'squeal: window or pane ' .. d
     map({ 'n' }, '<C-w>' .. d, wincmd_or_pane(d), desc)
     map({ 'n' }, '<C-w><C-' .. d .. '>', wincmd_or_pane(d), desc)
+  end
+  for _, k in ipairs({ '<C-w><Space>', '<C-w><C-Space>' }) do
+    map({ 'n' }, k, M.pick_window, 'squeal: pick a window or pane')
   end
   vim.api.nvim_create_autocmd('CmdlineLeave', {
     group = vim.api.nvim_create_augroup('squeal_grid_write', { clear = true }),

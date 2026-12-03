@@ -181,6 +181,22 @@ impl App {
                 Some("j") => self.focus_request = Some(Focus::Results),
                 _ => {}
             },
+            // Internal: <C-w><Space> (squeal/init.lua), with nvim's windows.
+            "pick_window" => {
+                let wins = cmd
+                    .args
+                    .first()
+                    .map(|a| crate::workspace::NvimWin::parse(a));
+                match wins {
+                    Some(Ok(w)) => self.pick_request = Some(w),
+                    Some(Err(e)) => eprintln!("squeal: bad window list from nvim: {e}"),
+                    None => {}
+                }
+            }
+            // Internal: the pick from that list (squeal.select_window).
+            "window_picked" => {
+                self.window_picked = Some(cmd.args.first().cloned().unwrap_or_default())
+            }
             "scratch" => {
                 let name = Some(cmd.args.join(" "))
                     .filter(|n| !n.is_empty())

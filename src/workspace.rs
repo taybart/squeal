@@ -9,6 +9,8 @@
 mod form;
 mod launcher;
 mod menu;
+mod picker;
+pub use picker::{paint_label, NvimWin, Picker};
 
 use crate::app::{App, SaveRequest};
 use crate::db::TableRef;
@@ -35,6 +37,9 @@ pub enum Action {
     /// Pop the focused pane out, or dock it (the view knows which window
     /// the key came from, so the inspector's window docks the inspector).
     ToggleWindow,
+    /// Bring a pane's window forward (None: the main one), whatever window
+    /// the key came from: the window picker jumped there.
+    Raise(Option<Pane>),
 }
 
 pub struct Workspace {
@@ -88,6 +93,12 @@ pub struct Workspace {
     /// The leader was typed in a pane: the next key goes to nvim's map of
     /// `<leader>key` (`squeal.pane_map`), which may hide the pane.
     leader_pending: bool,
+    /// `<C-w><Space>`'s labels, while they're up (modal: the next key picks).
+    pub picker: Option<Picker>,
+    /// `<C-w><Space>`'s list is up in nvim (`ui.window_picker = 'fuzzy'`).
+    fuzzy: Option<picker::Fuzzy>,
+    /// Bring this window forward (None: the main one): the view takes it.
+    pub raise: Option<Option<Pane>>,
 }
 
 impl Workspace {
@@ -120,6 +131,9 @@ impl Workspace {
             pop_out_when_shown: Vec::new(),
             cmdline_pending: None,
             leader_pending: false,
+            picker: None,
+            fuzzy: None,
+            raise: None,
         }
     }
 
@@ -288,6 +302,15 @@ impl Workspace {
         }
         if let Some(p) = app.hide_request.take() {
             self.hide(p);
+        }
+        if let Some(wins) = app.pick_request.take() {
+            if let Some(list) = self.open_picker(&wins, app.settings.window_picker) {
+                app.nvim
+                    .exec_lua("squeal.select_window(...)", vec![list.into()]);
+            }
+        }
+        if let Some(key) = app.window_picked.take() {
+            self.window_picked(&key);
         }
     }
 
@@ -869,6 +892,8 @@ impl Workspace {
                 }
             }
             Outcome::ToggleWindow => return Action::ToggleWindow,
+            // nvim knows where its windows are; it hands them back (`pick_window`).
+            Outcome::PickWindow => return Action::Feed("<Cmd>lua squeal.pick_window()<CR>".into()),
             Outcome::Close => {
                 match self.focus {
                     Focus::Explorer => self.explorer_open = false,
