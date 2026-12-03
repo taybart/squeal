@@ -145,10 +145,28 @@ pub enum JobResult {
 /// opened from, plus 1Password values read this session (by reference).
 type Drivers = HashMap<String, (Connection, Arc<dyn Driver>)>;
 
-#[derive(Clone, Default)]
+/// Secrets read this session, by reference: one cache for every window's
+/// worker, so a second window doesn't ask 1Password again.
+fn shared_secrets() -> Arc<Mutex<HashMap<String, String>>> {
+    static SECRETS: std::sync::OnceLock<Arc<Mutex<HashMap<String, String>>>> =
+        std::sync::OnceLock::new();
+    SECRETS.get_or_init(Default::default).clone()
+}
+
+/// A worker's open pools (its window's own) and the shared secrets.
+#[derive(Clone)]
 struct Cache {
     drivers: Arc<Mutex<Drivers>>,
     secrets: Arc<Mutex<HashMap<String, String>>>,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self {
+            drivers: Default::default(),
+            secrets: shared_secrets(),
+        }
+    }
 }
 
 #[derive(Clone)]

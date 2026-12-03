@@ -128,6 +128,26 @@ impl Nvim {
     }
 }
 
+/// Every window's nvim, so quitting can end them all.
+static CHILDREN: std::sync::Mutex<Vec<Child>> = std::sync::Mutex::new(Vec::new());
+
+/// Keep `child` to kill when squeal quits; reaps the ones that already exited.
+pub fn keep(child: Child) {
+    let mut c = CHILDREN.lock().unwrap_or_else(|e| e.into_inner());
+    c.retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
+    c.push(child);
+}
+
+/// Squeal is quitting: end every nvim it started.
+pub fn kill_all() {
+    let mut c = CHILDREN.lock().unwrap_or_else(|e| e.into_inner());
+    for child in c.iter_mut() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    c.clear();
+}
+
 /// Spawn `nvim --embed` with the user's normal config. Extra CLI args (files
 /// to open, `-u`, etc.) are passed straight through.
 pub fn spawn(extra_args: &[String]) -> std::io::Result<(Nvim, Child, ChildStdout)> {

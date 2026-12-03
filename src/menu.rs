@@ -1,10 +1,12 @@
-//! The macOS menu bar: squeal → Settings… (⌘,) and Quit, a Connection
+//! The macOS menu bar: squeal → New Window (⌘N: another set of tabs, with
+//! its own nvim), Settings… (⌘,) and Quit, a Connection
 //! menu with every connection (the active one checked), New/Edit, Reload
 //! Settings and Show Connections (⌘O: the launcher), and a View menu to show
 //! or hide each pane (checked when showing) and pop it out into its own
 //! window or dock it back. Rebuilt when settings reload, the active
 //! connection changes, or a pane is shown, hidden, popped out or docked.
-//! The view handles the actions.
+//! The view in front handles the actions (and builds the bar); the app
+//! handles New Window.
 
 use crate::panes::Pane;
 use crate::settings::{Connection, Settings};
@@ -18,6 +20,7 @@ actions!(
         EditConnection,
         ReloadSettings,
         ShowConnections,
+        NewWindow,
         Quit
     ]
 );
@@ -55,6 +58,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-shift-n", NewConnection, None),
         KeyBinding::new("cmd-o", ShowConnections, Some("workspace")),
+        KeyBinding::new("cmd-n", NewWindow, None),
         KeyBinding::new("cmd-q", Quit, None),
     ]);
 }
@@ -142,6 +146,7 @@ pub fn set(cx: &mut App, settings: &Settings, active: Option<&str>, panes: &Pane
         Menu {
             name: "squeal".into(),
             items: vec![
+                MenuItem::action("New Window", NewWindow),
                 MenuItem::action("Settings…", OpenSettings),
                 MenuItem::separator(),
                 MenuItem::action("Quit squeal", Quit),

@@ -10,9 +10,10 @@ mod detached;
 mod floats;
 mod mouse;
 mod session;
+pub use session::Sessions;
 
 use gpui::{
-    canvas, div, prelude::*, px, rgb, size, ClipboardItem, Context, FocusHandle, KeyDownEvent,
+    canvas, div, prelude::*, px, rgb, size, App, ClipboardItem, Context, FocusHandle, KeyDownEvent,
     MouseButton, Task, Window,
 };
 use keys::KeyOpts;
@@ -87,8 +88,14 @@ pub struct NvimView {
     /// cmdline and messages show there while its pane has focus.
     key_window: Option<panes::Pane>,
     _activation: Option<gpui::Subscription>,
-    /// Where the session is saved (`view/session.rs`); None until attached.
-    session_path: Option<std::path::PathBuf>,
+    /// This window's slot in `Sessions` (`view/session.rs`); None until attached.
+    session_id: Option<u64>,
+    /// The session it opens with, until attached.
+    restore: Option<crate::session::Session>,
+    /// It was opened with files from the command line (they replace the saved tabs).
+    cli_files: bool,
+    /// This (main) window, once attached.
+    main_win: Option<gpui::AnyWindowHandle>,
     /// The main window's place on screen, and each pane window's (kept when docked).
     main_bounds: Option<crate::session::WinRect>,
     pane_bounds: HashMap<panes::Pane, crate::session::WinRect>,
@@ -104,6 +111,8 @@ impl NvimView {
         nvim: Nvim,
         worker: db::worker::Worker,
         rx: async_channel::Receiver<UiMsg>,
+        restore: Option<crate::session::Session>,
+        cli_files: bool,
         cx: &mut Context<Self>,
     ) -> Self {
         let lat = Rc::new(RefCell::new(Latency::default()));
@@ -158,9 +167,9 @@ impl NvimView {
                         break;
                     }
                 }
-                // nvim exited
+                // nvim exited: this window goes (squeal, when it was the last).
                 lat.borrow().report("final");
-                let _ = cx.update(|cx| cx.quit());
+                let _ = this.update(cx, |v, cx| v.nvim_exited(cx));
             }
         });
 
@@ -199,7 +208,10 @@ impl NvimView {
             last_focus: Focus::Editor,
             key_window: None,
             _activation: None,
-            session_path: None,
+            session_id: None,
+            restore,
+            cli_files,
+            main_win: None,
             main_bounds: None,
             pane_bounds: HashMap::new(),
             session_saved: String::new(),
@@ -351,6 +363,10 @@ impl NvimView {
 
     /// Rebuild the menu bar when what it shows changed.
     fn sync_menu_bar(&mut self, cx: &mut Context<Self>) {
+        // The menu bar is the app's: the window in front (or one of its panes') builds it.
+        if !self.in_front(cx) {
+            return;
+        }
         let panes = panes::Pane::ALL
             .iter()
             .map(|&p| (p, self.ws.is_shown(p), self.ws.is_detached(p)))
@@ -365,6 +381,50 @@ impl NvimView {
             );
             self.menu_for = menu_for;
         }
+    }
+
+    /// Whether this window, or one of its pane windows, is the one in front.
+    fn in_front(&self, cx: &App) -> bool {
+        let Some(front) = cx.active_window() else {
+            // None in front (squeal in the background): the only window builds it.
+            return cx.windows().iter().filter(|w| w.downcast::<NvimView>().is_some()).count() <= 1;
+        };
+        Some(front) == self.main_win || self.pane_windows().any(|h| h == front)
+    }
+
+    /// The menu bar shows another window's state: rebuild it from this one's.
+    fn take_menu_bar(&mut self, cx: &mut Context<Self>) {
+        self.menu_for = (u64::MAX, None, Vec::new());
+        cx.notify();
+    }
+
+    /// Ask nvim to quit (the close button): it asks about unsaved buffers,
+    /// and this window closes when it exits (`nvim_exited`).
+    pub fn ask_quit(&self) {
+        self.nvim.exec_lua("vim.cmd('confirm qall')", vec![]);
+    }
+
+    /// This window's nvim exited: close it and its pane windows, or quit if
+    /// it was the last one.
+    fn nvim_exited(&mut self, cx: &mut Context<Self>) {
+        let me = self.main_win;
+        let others = cx
+            .windows()
+            .into_iter()
+            .any(|w| Some(w) != me && w.downcast::<NvimView>().is_some());
+        if !others {
+            // Remembered as it was, for next launch.
+            cx.quit();
+            return;
+        }
+        self.forget_session(cx);
+        let wins: Vec<_> = self.pane_windows().chain(me).collect();
+        self.windows.clear();
+        cx.defer(move |cx| {
+            for w in wins {
+                let _ = w.update(cx, |_, window, _| window.remove_window());
+            }
+        });
     }
 
     /// A menu bar action (or its key), from this window or a pane's.
@@ -737,6 +797,7 @@ impl Render for NvimView {
                     view.main_activated(cx);
                 }
             }));
+            self.main_win = Some(window.window_handle());
             self.app.start();
             self.ws.remember_splits(crate::layout::state_path());
             self.begin_session(window, cx);

@@ -57,11 +57,45 @@ fn main() {
         .skip(1)
         .filter(|a| !a.starts_with("-psn_"))
         .collect();
-    let (nvim, mut child, stdout) = match rpc::spawn(&args) {
-        Ok(v) => v,
+
+    Application::new().run(move |cx: &mut App| {
+        menu::bind_keys(cx);
+        menu::set(cx, &settings::Settings::default(), None, &Vec::new());
+        cx.on_action(|_: &menu::NewWindow, cx| {
+            open_workspace(cx, Vec::new(), None);
+        });
+        // Every window that was open last time, where it was; the first one
+        // gets the files named on the command line.
+        let path = session::path();
+        let mut saved = session::Session::load_all(&path);
+        cx.set_global(view::Sessions::new(path));
+        if saved.is_empty() {
+            saved.push(session::Session::default());
+        }
+        for (i, s) in saved.into_iter().enumerate() {
+            let files = if i == 0 { args.clone() } else { Vec::new() };
+            if !open_workspace(cx, files, Some(s)) && i == 0 {
+                std::process::exit(1);
+            }
+        }
+        cx.activate(true);
+    });
+
+    rpc::kill_all();
+}
+
+/// A main window with its own nvim (its tabs) and db worker; its panes
+/// can pop out into windows of their own. `files` go to nvim (they replace
+/// the restored tabs). False if nvim didn't start.
+pub fn open_workspace(cx: &mut App, files: Vec<String>, restore: Option<session::Session>) -> bool {
+    let (nvim, stdout) = match rpc::spawn(&files) {
+        Ok((nvim, child, stdout)) => {
+            rpc::keep(child);
+            (nvim, stdout)
+        }
         Err(e) => {
             eprintln!("failed to start nvim: {e}");
-            std::process::exit(1);
+            return false;
         }
     };
 
@@ -113,31 +147,49 @@ fn main() {
             .expect("spawn reader");
     }
 
-    Application::new().run(move |cx: &mut App| {
-        menu::bind_keys(cx);
-        menu::set(cx, &settings::Settings::default(), None, &Vec::new());
-        // Where it was last time (`session.rs`), if that's still on a display.
-        let saved = session::Session::load(&session::path())
-            .and_then(|s| s.main)
-            .and_then(|r| r.window_bounds(cx));
-        let bounds = saved.unwrap_or_else(|| {
+    // Where it was last time, if that's still on a display; a new window
+    // steps down and right from the one in front, like other mac apps.
+    let bounds = restore
+        .as_ref()
+        .and_then(|s| s.main)
+        .and_then(|r| r.window_bounds(cx))
+        .or_else(|| {
+            let front = cx.active_window()?;
+            let b = front.update(cx, |_, w, _| w.bounds()).ok()?;
+            let at = b.origin + gpui::point(px(28.), px(28.));
+            Some(WindowBounds::Windowed(Bounds::new(at, b.size)))
+        })
+        .unwrap_or_else(|| {
             WindowBounds::Windowed(Bounds::centered(None, size(px(1100.), px(720.)), cx))
         });
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(bounds),
-                ..Default::default()
-            },
-            |window, cx| {
-                let view = cx.new(|cx| NvimView::new(nvim, worker, rx, cx));
-                let focus = view.read(cx).focus.clone();
-                window.focus(&focus);
-                view
-            },
-        )
-        .expect("open window");
-        cx.activate(true);
-    });
-
-    let _ = child.kill();
+    let cli_files = !files.is_empty();
+    let opened = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(bounds),
+            ..Default::default()
+        },
+        |window, cx| {
+            let view = cx.new(|cx| NvimView::new(nvim, worker, rx, restore, cli_files, cx));
+            // The close button asks nvim to quit (it asks about unsaved
+            // buffers); the window goes when nvim does.
+            let weak = view.downgrade();
+            window.on_window_should_close(cx, move |_, cx| {
+                match weak.upgrade() {
+                    Some(v) => {
+                        v.update(cx, |v, _| v.ask_quit());
+                        false
+                    }
+                    None => true,
+                }
+            });
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus);
+            view
+        },
+    );
+    if let Err(e) = opened {
+        eprintln!("squeal: couldn't open a window: {e}");
+        return false;
+    }
+    true
 }

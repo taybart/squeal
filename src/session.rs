@@ -3,6 +3,8 @@
 //! where their windows were, whether the explorer was showing, the active
 //! connection and the open tabs (files, and tables opened from the explorer).
 //!
+//! Each main window (⌘N opens another) has its own, kept as a list.
+//!
 //! Restoring connects to nothing on its own: the active connection lists its
 //! tables (as picking it would), the other tabs' connections connect when
 //! their tab is entered, and a table tab runs its select then too.
@@ -115,6 +117,14 @@ fn pane_named(name: &str) -> Option<Pane> {
 
 impl Session {
     pub fn to_json(&self) -> String {
+        format!("{:#}\n", self.to_value())
+    }
+
+    pub fn from_json(text: &str) -> Option<Session> {
+        Session::from_value(&serde_json::from_str(text).ok()?)
+    }
+
+    fn to_value(&self) -> Value {
         let windows: serde_json::Map<String, Value> = Pane::ALL
             .iter()
             .filter_map(|p| Some((p.name().to_string(), self.windows.get(p)?.to_json())))
@@ -129,7 +139,7 @@ impl Session {
                 }
             })
             .collect();
-        let v = json!({
+        json!({
             "main": self.main.map(WinRect::to_json),
             "windows": windows,
             "detached": self.detached.iter().map(|p| p.name()).collect::<Vec<_>>(),
@@ -137,12 +147,11 @@ impl Session {
             "active": self.active,
             "tabs": tabs,
             "current": self.current,
-        });
-        format!("{v:#}\n")
+        })
     }
 
-    pub fn from_json(text: &str) -> Option<Session> {
-        let v: Value = serde_json::from_str(text).ok()?;
+    fn from_value(v: &Value) -> Option<Session> {
+        v.as_object()?;
         let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
         let windows = v
             .get("windows")
@@ -182,15 +191,34 @@ impl Session {
                 .get("explorer_open")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
-            active: str_of(&v, "active"),
+            active: str_of(v, "active"),
             tabs,
             current: v.get("current").and_then(Value::as_u64).map(|n| n as usize),
         })
     }
 
-    /// The saved session; a missing or unreadable file is a fresh start.
-    pub fn load(path: &Path) -> Option<Session> {
-        Session::from_json(&std::fs::read_to_string(path).ok()?)
+    /// Each window's session, in the order they opened: `{"workspaces": […]}`,
+    /// or one session on its own (before there could be more windows).
+    pub fn all_to_json(all: &[Session]) -> String {
+        let v = json!({ "workspaces": all.iter().map(Session::to_value).collect::<Vec<_>>() });
+        format!("{v:#}\n")
+    }
+
+    pub fn all_from_json(text: &str) -> Vec<Session> {
+        let Ok(v) = serde_json::from_str::<Value>(text) else {
+            return Vec::new();
+        };
+        match v.get("workspaces").and_then(Value::as_array) {
+            Some(a) => a.iter().filter_map(Session::from_value).collect(),
+            None => Session::from_value(&v).into_iter().collect(),
+        }
+    }
+
+    /// The saved sessions; a missing or unreadable file is a fresh start.
+    pub fn load_all(path: &Path) -> Vec<Session> {
+        std::fs::read_to_string(path)
+            .map(|t| Session::all_from_json(&t))
+            .unwrap_or_default()
     }
 
     pub fn save(text: &str, path: &Path) -> std::io::Result<()> {
@@ -272,6 +300,25 @@ mod tests {
             (s.detached, s.explorer_open, s.tabs.len()),
             (vec![Pane::Results], true, 0)
         );
+    }
+
+    #[test]
+    fn keeps_every_window() {
+        let a = Session {
+            active: Some("a".into()),
+            ..Default::default()
+        };
+        let b = Session {
+            active: Some("b".into()),
+            explorer_open: true,
+            ..Default::default()
+        };
+        let all = vec![a.clone(), b];
+        assert_eq!(Session::all_from_json(&Session::all_to_json(&all)), all);
+        // A file from before there were several windows is one of them.
+        assert_eq!(Session::all_from_json(&a.to_json()), vec![a]);
+        assert!(Session::all_from_json("[]").is_empty());
+        assert!(Session::all_from_json("nope").is_empty());
     }
 
     #[test]

@@ -115,6 +115,14 @@ impl NvimView {
     }
 
     /// `p`'s window, if it's open.
+    /// Every pane window that's open.
+    pub(super) fn pane_windows(&self) -> impl Iterator<Item = AnyWindowHandle> + '_ {
+        self.windows.values().filter_map(|s| match s {
+            WinState::Open(h) => Some((*h).into()),
+            _ => None,
+        })
+    }
+
     fn pane_win(&self, p: Pane) -> Option<AnyWindowHandle> {
         match self.windows.get(&p)? {
             WinState::Open(h) => Some((*h).into()),
@@ -124,6 +132,7 @@ impl NvimView {
 
     /// The main window came forward: a pane in another window can't keep focus.
     pub(super) fn main_activated(&mut self, cx: &mut Context<Self>) {
+        self.take_menu_bar(cx);
         if self.home(None).is_some() {
             self.ws.set_focus(Focus::Editor);
             self.last_focus = Focus::Editor;
@@ -361,7 +370,10 @@ impl PaneWindow {
                                 return;
                             }
                             if let Some(main) = this.main.upgrade() {
-                                main.update(cx, |v, cx| v.pane_activated(pane, cx));
+                                main.update(cx, |v, cx| {
+                                    v.take_menu_bar(cx);
+                                    v.pane_activated(pane, cx)
+                                });
                             }
                         },
                     ),
