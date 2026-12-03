@@ -546,3 +546,64 @@ fn inspector_stays_open_for_the_next_result() {
     next.carry_inspect(&old);
     assert!(next.inspecting());
 }
+
+#[test]
+fn pages_load_near_the_end_and_new_rows_stay_last() {
+    use crate::db::worker::{MoreRows, Rest};
+    let mut s = set(100, 2, true);
+    s.result.truncated = true;
+    s.result.rest = Some(Rest::detached(3));
+    let mut v = view_of(s);
+    assert_eq!(
+        v.wants_more(),
+        None,
+        "the top of 100 rows is far from the end"
+    );
+    keys(&mut v, &["G"]);
+    assert_eq!(v.wants_more(), Some(3));
+    assert_eq!(v.wants_more(), None, "asked once until it comes");
+
+    // A new row with a value, waiting below the result while the page comes.
+    keys(&mut v, &["o"]);
+    assert_eq!(v.cursor.0, 100);
+    v.changes.set(&v.set.result.rows, 100, 1, Cell::Int(-1));
+    let page = |from: i64, n: i64, live| MoreRows {
+        rows: (from..from + n)
+            .map(|i| vec![Cell::Int(i), Cell::Int(0)])
+            .collect(),
+        truncated: true,
+        live,
+    };
+    assert!(!v.append(4, page(0, 1, true)), "another result's page");
+    assert!(v.append(3, page(1000, 50, true)));
+    assert_eq!(
+        (v.set.result.rows.len(), v.rows(), v.cursor.0),
+        (150, 151, 150)
+    );
+    assert_eq!(v.set.result.rows[100][0], Cell::Int(1000));
+    assert_eq!(
+        v.changes.shown(&v.set.result.rows, 150, 1),
+        Some(Shown::Changed(&Cell::Int(-1))),
+        "the new row moved below the page"
+    );
+    keys(&mut v, &["u"]);
+    assert_eq!(
+        v.changes.shown(&v.set.result.rows, 150, 1),
+        Some(Shown::Default),
+        "undo follows it"
+    );
+
+    // Still near the end: the next page, the last one max_rows allows.
+    assert_eq!(v.wants_more(), Some(3));
+    assert!(v.append(3, page(2000, 10, false)));
+    assert!(v.set.result.truncated && v.rest_id().is_none());
+    assert_eq!(v.wants_more(), None);
+
+    // A failed page keeps the rows and stops asking.
+    let mut s = set(5, 1, false);
+    s.result.rest = Some(Rest::detached(9));
+    let mut v = view_of(s);
+    assert_eq!(v.wants_more(), Some(9));
+    assert!(v.page_failed(9));
+    assert_eq!((v.set.result.rows.len(), v.wants_more()), (5, None));
+}

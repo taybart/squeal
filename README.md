@@ -28,7 +28,7 @@ SQUEAL_HUD=1 cargo run --release -- file.sql # latency overlay
 | command | does |
 | --- | --- |
 | `:Squeal run` / `:'<,'>Squeal run` / `:%Squeal run` | run the statement under the cursor (string-, comment- and `$$`-aware), or each statement in the selection / buffer in order (stopping at the first error), on the active connection; results open in the grid under the editor. `⌘↵` runs the statement or selection, `⇧⌘↵` the whole buffer, from any pane (unless your config maps those keys) |
-| `:Squeal select <table>` | open the table in its own tab: `select * from <table> limit <max_rows>`, run at once (table names completed from the live schema); an open one is just switched to |
+| `:Squeal select <table>` | open the table in its own tab: `select * from <table>`, run at once (rows load as you scroll) (table names completed from the live schema); an open one is just switched to |
 | `:Squeal describe <table>` | the table's columns in the grid: type, nullability, default, key, and the indexes each is in |
 | `:Squeal explorer` / `:Squeal explorer toggle`, `⌘B` | focus the table explorer (opens it if hidden) / show or hide it without moving focus |
 | `:Squeal results` / `:Squeal results toggle`, `⌘J` | focus the results grid / show or hide it without moving focus |
@@ -162,7 +162,7 @@ Connections can carry a badge, drawn next to their name in the pane statuslines:
 
 Credentials can stay in 1Password or the macOS Keychain: `password = squeal.op('op://Private/db/password')` or `password = squeal.keychain('squeal: pg prod')` (a generic password, looked up by service name; any of url, host, port, user, password, database, path). With several 1Password accounts signed in, a second argument picks one: `squeal.op('op://Work/db/password', 'work.1password.com')` (anything `op --account` takes: sign-in address, email or account id); the form keeps it when you edit that connection. Loading settings only records the reference; squeal reads it (`op read`, or Security.framework for the Keychain) the first time the connection is opened and keeps the value in memory for the session. It's never written to disk or the log. Keychain items squeal stored itself read without a prompt; others ask once (Always Allow keeps it quiet).
 
-Results keep the first `max_rows` rows (default 1000; `0` turns the cap off). Rows are streamed, so a huge result never sits in memory; a capped result shows `1000+` in the statusline. On postgres the server still sends the rest, which is read and discarded, so add a `limit` for really big tables.
+Results load a page at a time: the first 1000 rows show at once, and scrolling (or moving the cursor) near the end reads the next 1000, up to `max_rows` (default 100000; `0` turns the cap off). The statusline shows `1000+` while there are more. Until it's read to the end, the query keeps running on its own connection (at most two per connection; a third lets the oldest go), and it's stopped when its tab closes or its result is replaced, after 5 minutes without a page, or before anything that may change data runs on that connection (including a grid save). Stopping it closes the postgres connection, so the server doesn't keep sending rows. Only reads page: statements that may change data (`insert … returning`) and the statements of a script show their first 1000 rows.
 
 In the centered palette, app commands and their arguments show descriptions in the menu column.
 

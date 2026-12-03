@@ -571,7 +571,7 @@ fn run_and_select_end_to_end() {
     nv.set_lines(0, -1, &["select id, name from things order by id;"], 1);
     run(&mut app, ":Squeal run<CR>");
     app.on_db(drx.recv_timeout(Duration::from_secs(10)).unwrap());
-    let set = app.results.clone().expect("results");
+    let set = app.last_result().expect("results");
     assert_eq!(set.sql, "select id, name from things order by id;");
     assert_eq!(set.result.rows.len(), 2);
     ws.sync(&mut app);
@@ -608,10 +608,10 @@ fn run_and_select_end_to_end() {
     assert_ne!(table_tab, script);
     app.handle(&cmd);
     app.on_db(drx.recv_timeout(Duration::from_secs(10)).unwrap());
-    let set = app.results.clone().unwrap();
+    let set = app.last_result().unwrap();
     assert_eq!(
         (set.sql.as_str(), set.tab),
-        ("select * from \"things\" limit 1000", Some(table_tab))
+        ("select * from \"things\"", Some(table_tab))
     );
     assert!(
         set.edit.is_ok(),
@@ -633,7 +633,7 @@ fn run_and_select_end_to_end() {
             .map(|r| r.set.sql.clone())
             .unwrap_or_default()
     };
-    assert_eq!(shown(&ws), "select * from \"things\" limit 1000");
+    assert_eq!(shown(&ws), "select * from \"things\"");
 
     // Back on the script, its own grid comes back.
     nv.nvim.exec_lua("require('squeal.tabs').go(1)", vec![]);
@@ -648,7 +648,7 @@ fn run_and_select_end_to_end() {
         t.current == Some(table_tab)
     });
     ws.sync(&mut app);
-    assert_eq!(shown(&ws), "select * from \"things\" limit 1000");
+    assert_eq!(shown(&ws), "select * from \"things\"");
     assert!(nv.cmds.try_recv().is_err(), "not run again");
     assert_eq!(app.tabs.list.len(), 2);
 
@@ -675,7 +675,7 @@ fn run_and_select_end_to_end() {
     // :Squeal describe shows the table's columns in the grid.
     run(&mut app, ":Squeal describe things<CR>");
     app.on_db(drx.recv_timeout(Duration::from_secs(10)).unwrap());
-    let set = app.results.clone().expect("describe result");
+    let set = app.last_result().expect("describe result");
     assert_eq!(set.sql, "describe things");
     let id = set
         .result

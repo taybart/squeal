@@ -46,7 +46,7 @@ pub const SUBS: &[Sub] = &[
     Sub { name: "run", desc: "run statement under cursor / selection", arg: None, buffer: true },
     Sub { name: "open", desc: "open a saved script", arg: Some("scripts"), buffer: false },
     Sub { name: "new", desc: "create a script and open it", arg: None, buffer: false },
-    Sub { name: "select", desc: "select * from a table (limit max_rows)", arg: Some("tables"), buffer: false },
+    Sub { name: "select", desc: "select * from a table", arg: Some("tables"), buffer: false },
     Sub { name: "describe", desc: "columns and indexes of a table", arg: Some("tables"), buffer: false },
     Sub { name: "explorer", desc: "focus the table explorer (q hides it); toggle: show/hide it (⌘B); window: pop it out into its own window, or dock it back", arg: Some("pane_subs"), buffer: false },
     Sub { name: "results", desc: "focus the results grid; toggle: show/hide it (⌘J); window: pop it out into its own window, or dock it back", arg: Some("pane_subs"), buffer: false },

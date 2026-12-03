@@ -105,12 +105,22 @@ fn fetch<'c, 'q: 'c>(
     c.fetch(q)
 }
 
-/// One statement on one connection (a script holds it across statements).
-fn query_on<'a>(
-    c: &'a mut SqliteConnection,
-    sql: &'a str,
-    max_rows: Option<usize>,
-) -> BoxFuture<'a, DbResult<QueryResult>> {
+/// A prepared statement that returns rows (and its column count), or the
+/// result of one that didn't.
+enum Start<'q> {
+    Done(QueryResult),
+    Rows {
+        stmt: sqlx::sqlite::SqliteStatement<'q>,
+        columns: Vec<ColumnMeta>,
+        start: Instant,
+    },
+}
+
+/// Prepare `sql` and run it if it returns no rows.
+fn start_on<'c, 'q: 'c>(
+    c: &'c mut SqliteConnection,
+    sql: &'q str,
+) -> BoxFuture<'c, DbResult<Start<'q>>> {
     Box::pin(async move {
         let start = Instant::now();
         let stmt = prepare(c, sql).await.map_err(err)?;
@@ -124,25 +134,93 @@ fn query_on<'a>(
             .collect();
         if columns.is_empty() {
             let done = execute(c, stmt.query()).await.map_err(err)?;
-            return Ok(QueryResult {
+            return Ok(Start::Done(QueryResult {
                 rows_affected: Some(done.rows_affected()),
                 elapsed: start.elapsed(),
                 ..Default::default()
-            });
+            }));
         }
-        let n = columns.len();
-        let stream = fetch(c, stmt.query());
-        let (rows, truncated) = super::collect_rows(stream, max_rows, |r: &SqliteRow| {
-            (0..n).map(|i| cell(r, i)).collect()
+        Ok(Start::Rows {
+            stmt,
+            columns,
+            start,
         })
-        .await?;
+    })
+}
+
+fn decode_n(n: usize) -> impl FnMut(&SqliteRow) -> Vec<Cell> + Send {
+    move |r: &SqliteRow| (0..n).map(|i| cell(r, i)).collect()
+}
+
+/// One statement on one connection (a script holds it across statements).
+fn query_on<'a>(
+    c: &'a mut SqliteConnection,
+    sql: &'a str,
+    max_rows: Option<usize>,
+) -> BoxFuture<'a, DbResult<QueryResult>> {
+    Box::pin(async move {
+        let (stmt, columns, start) = match start_on(c, sql).await? {
+            Start::Done(r) => return Ok(r),
+            Start::Rows {
+                stmt,
+                columns,
+                start,
+            } => (stmt, columns, start),
+        };
+        let stream = fetch(c, stmt.query());
+        let (rows, truncated) =
+            super::collect_rows(stream, max_rows, decode_n(columns.len())).await?;
         Ok(QueryResult {
             columns,
             rows,
             rows_affected: None,
             elapsed: start.elapsed(),
             truncated,
+            rest: None,
         })
+    })
+}
+
+/// [`Driver::stream`] on one connection; the answer goes to `head`.
+fn stream_on<'a>(
+    c: &'a mut SqliteConnection,
+    sql: &'a str,
+    first: usize,
+    head: tokio::sync::oneshot::Sender<DbResult<super::Streamed>>,
+) -> BoxFuture<'a, ()> {
+    Box::pin(async move {
+        let (stmt, columns, start) = match start_on(c, sql).await {
+            Ok(Start::Rows {
+                stmt,
+                columns,
+                start,
+            }) => (stmt, columns, start),
+            Ok(Start::Done(result)) => {
+                let _ = head.send(Ok(super::Streamed { result, rest: None }));
+                return;
+            }
+            Err(e) => {
+                let _ = head.send(Err(e));
+                return;
+            }
+        };
+        let stream = fetch(c, stmt.query());
+        // Dropping the stream resets the statement, so stopping early needs
+        // nothing more.
+        super::serve(stream, decode_n(columns.len()), first, move |page, rest| {
+            let _ = head.send(page.map(|(rows, more)| super::Streamed {
+                result: QueryResult {
+                    columns,
+                    rows,
+                    rows_affected: None,
+                    elapsed: start.elapsed(),
+                    truncated: more,
+                    rest: None,
+                },
+                rest,
+            }));
+        })
+        .await;
     })
 }
 
@@ -151,6 +229,14 @@ impl Driver for SqliteDriver {
     async fn query(&self, sql: &str, max_rows: Option<usize>) -> DbResult<QueryResult> {
         let mut c = self.pool.acquire().await.map_err(err)?;
         query_on(&mut c, sql, max_rows).await
+    }
+
+    async fn stream(&self, sql: &str, first: usize) -> DbResult<super::Streamed> {
+        let mut c = self.pool.acquire().await.map_err(err)?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let sql = sql.to_string();
+        tokio::spawn(async move { stream_on(&mut c, &sql, first, tx).await });
+        rx.await.map_err(|_| "the query stopped".to_string())?
     }
 
     async fn script(

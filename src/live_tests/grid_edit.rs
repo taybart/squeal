@@ -70,9 +70,9 @@ fn grid_edit_save_and_nvim_cell_round_trip() {
     app.handle(&cmd);
     app.on_db(db());
     assert!(
-        app.results.as_ref().unwrap().edit.is_ok(),
+        app.last_result().unwrap().edit.is_ok(),
         "{:?}",
-        app.results.as_ref().unwrap().edit
+        app.last_result().unwrap().edit
     );
     ws.sync(&mut app);
     ws.compute(120, 40);
@@ -135,7 +135,7 @@ fn grid_edit_save_and_nvim_cell_round_trip() {
     app.on_db(db()); // applied
     app.on_db(db()); // refreshed
     ws.sync(&mut app);
-    let rows = &app.results.as_ref().unwrap().result.rows;
+    let rows = &app.last_result().unwrap().result.rows;
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0][1], Cell::Text("z".into()));
     assert_eq!(rows[1][1], Cell::Text("new".into()));
@@ -163,7 +163,7 @@ fn grid_edit_save_and_nvim_cell_round_trip() {
     app.on_db(db());
     app.on_db(db());
     assert_eq!(
-        app.results.as_ref().unwrap().result.rows[0][2],
+        app.last_result().unwrap().result.rows[0][2],
         Cell::Text("from nvim".into())
     );
     ws.sync(&mut app);
@@ -232,7 +232,7 @@ fn grid_edit_save_and_nvim_cell_round_trip() {
     app.on_db(db());
     app.on_db(db());
     assert_eq!(
-        app.results.as_ref().unwrap().result.rows[0][2],
+        app.last_result().unwrap().result.rows[0][2],
         Cell::Text("via :w".into())
     );
 

@@ -800,6 +800,8 @@ impl Render for NvimView {
         // The bottom row is the status bar (`statusbar.rs`).
         let bar = usize::from(total_rows > 4);
         let layout = self.ws.compute(total_cols, total_rows - bar);
+        // Scrolled or moved near the end of the rows loaded: read more.
+        self.ws.page_in(&self.app);
         self.report_focus();
         // The inspector makes room for its open field as it grows.
         if let (Some(n), Some(r)) = (

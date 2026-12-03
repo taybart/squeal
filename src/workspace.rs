@@ -171,6 +171,10 @@ impl Workspace {
                 self.stash.insert(t, next);
             }
         }
+        for (id, page) in std::mem::take(&mut app.pages) {
+            self.take_page(id, page, app);
+        }
+        self.page_in(app);
         for tab in std::mem::take(&mut app.save_failed) {
             if let Some(r) = self.view_for(tab) {
                 r.save_failed();
@@ -445,6 +449,45 @@ impl Workspace {
             }
         }
         next
+    }
+
+    /// A page of rows for the grid whose result has `Rest` `id` (showing or
+    /// not; none if its tab closed or it was replaced).
+    fn take_page(&mut self, id: u64, page: Result<crate::db::worker::MoreRows, String>, app: &App) {
+        let Some(v) = self
+            .results
+            .iter_mut()
+            .chain(self.stash.values_mut())
+            .find(|v| v.rest_id() == Some(id))
+        else {
+            return;
+        };
+        match page {
+            Ok(more) => {
+                let capped = more.truncated && !more.live;
+                v.append(id, more);
+                if capped {
+                    let n = v.set.result.rows.len();
+                    app.nvim.echo(
+                        &format!("squeal: showing the first {n} rows (max_rows in config.lua)"),
+                        "WarningMsg",
+                    );
+                }
+            }
+            Err(e) => {
+                v.page_failed(id);
+                app.nvim
+                    .echo(&format!("squeal: no more rows: {e}"), "WarningMsg");
+            }
+        }
+    }
+
+    /// Ask for the showing grid's next page when it's near the end of what
+    /// it has (after a move or a scroll; see `ResultsView::wants_more`).
+    pub fn page_in(&mut self, app: &App) {
+        if let Some(id) = self.results.as_mut().and_then(|r| r.wants_more()) {
+            app.more(id);
+        }
     }
 
     /// A tab's grid, showing or not (None: the showing one).

@@ -15,7 +15,7 @@
 //!   font = { name = 'JetBrainsMono', size = 16 }, -- name may be a list of fallbacks
 //!                                         -- ligatures = true: needs a font whose ligatures keep
 //!                                         -- one glyph per cell (Fira Code, JetBrains Mono, ...)
-//!   max_rows = 1000,                      -- rows kept per result; 0 = no cap
+//!   max_rows = 100000,                    -- most rows a result loads as you scroll; 0 = no cap
 //!   scratch = { autosave = false },       -- write scratch pads on leave/focus loss/quit
 //!                                         -- dir = '~/sql/pads' (default ~/.local/state/squeal/scratch)
 //!   keys = { ['<C-f>'] = '<C-w>' },       -- key remaps, squeal only: in the explorer and grid
@@ -51,7 +51,7 @@ use crate::secrets::{self, SecretRef};
 use rmpv::Value;
 use std::path::PathBuf;
 
-pub const DEFAULT_MAX_ROWS: usize = 1000;
+pub const DEFAULT_MAX_ROWS: usize = 100_000;
 
 pub const TEMPLATE: &str = r#"-- squeal settings: evaluated by neovim, saved = reloaded
 return {
@@ -62,7 +62,7 @@ return {
   -- background = 'system', -- or 'dark' / 'light' (default: 'system' with a dark/light colorscheme)
   -- font = { name = 'JetBrainsMono', size = 16 }, -- name can be a list: { 'Iosevka', 'Menlo' }
   -- font = { ligatures = true }, -- if text drifts out of its cells, use another font or turn it off
-  -- max_rows = 1000, -- rows kept per result (0 = no cap)
+  -- max_rows = 100000, -- most rows a result loads as you scroll (0 = no cap)
   -- scratch = { autosave = false, dir = '~/.local/state/squeal/scratch' },
   -- keys = { ['<C-f>'] = '<C-w>' }, -- remaps in squeal only: its panes and its nvim (normal mode)
   connections = {
@@ -363,7 +363,7 @@ pub struct Settings {
     pub cmdline: Option<CmdlinePos>,
     /// Overrides 'guifont' (SQUEAL_FONT still wins).
     pub font: Option<FontSetting>,
-    /// Rows kept per result; `Some(0)` means no cap. See `row_cap`.
+    /// Most rows a result loads (a page at a time); `Some(0)` means no cap. See `row_cap`.
     pub max_rows: Option<usize>,
     /// Problems with individual entries; the rest still loads.
     pub warnings: Vec<String>,
@@ -383,7 +383,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// The row cap for results (default 1000, `max_rows = 0` turns it off).
+    /// The row cap for results (default 100k, `max_rows = 0` turns it off).
     pub fn row_cap(&self) -> Option<usize> {
         match self.max_rows {
             Some(0) => None,

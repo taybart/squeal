@@ -30,7 +30,7 @@ const MAX_COL: usize = 40;
 /// Rows sampled to size columns.
 const SAMPLE: usize = 2000;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ResultSet {
     pub conn: String,
     pub sql: String,
@@ -78,6 +78,8 @@ pub struct ResultsView {
     inspect_size: (usize, usize),
     /// The next edit started from the inspector: its field opens there.
     edit_from_inspector: bool,
+    /// The next page of rows was asked for and hasn't come.
+    fetching: bool,
 }
 
 fn display(c: &Cell) -> String {
@@ -137,6 +139,7 @@ impl ResultsView {
             inspect_top: 0,
             inspect_size: (0, 0),
             edit_from_inspector: false,
+            fetching: false,
         }
     }
 
@@ -157,6 +160,73 @@ impl ResultsView {
 
     fn rows(&self) -> usize {
         self.changes.rows()
+    }
+
+    /// Its running statement's `Rest` id, while it has one.
+    pub fn rest_id(&self) -> Option<u64> {
+        self.set.result.rest.as_ref().map(|r| r.id)
+    }
+
+    /// The id of this result's running statement, when the view is near
+    /// the end of the rows it has and should ask for the next page (it's
+    /// then marked as asked, until `append` or `page_failed`).
+    pub fn wants_more(&mut self) -> Option<u64> {
+        let id = self.set.result.rest.as_ref()?.id;
+        if self.fetching || self.field.is_some() {
+            return None;
+        }
+        let loaded = self.set.result.rows.len();
+        let ahead = self.body_rows.max(20);
+        let near = self.top + self.body_rows + ahead >= loaded || self.cursor.0 + ahead >= loaded;
+        if !near {
+            return None;
+        }
+        self.fetching = true;
+        Some(id)
+    }
+
+    /// Rows read for `Rest` `id`, appended after the ones the result has
+    /// (new rows follow them). False if this isn't that result.
+    pub fn append(&mut self, id: u64, more: crate::db::worker::MoreRows) -> bool {
+        if self.set.result.rest.as_ref().map(|r| r.id) != Some(id) {
+            return false;
+        }
+        self.fetching = false;
+        let n = more.rows.len();
+        let base = self.set.result.rows.len();
+        // In place when the grid is the only owner (the usual case).
+        let set = Arc::make_mut(&mut self.set);
+        set.result.rows.extend(more.rows);
+        set.result.truncated = more.truncated;
+        if !more.live {
+            set.result.rest = None;
+        }
+        if n > 0 {
+            self.changes.grow(n);
+            let shift = |r: &mut usize| {
+                if *r >= base {
+                    *r += n
+                }
+            };
+            shift(&mut self.cursor.0);
+            if let Some(v) = self.visual.as_mut() {
+                shift(v);
+            }
+            if let Some(p) = self.press_row.as_mut() {
+                shift(p);
+            }
+        }
+        true
+    }
+
+    /// Reading the next page for `id` failed: the result stays as it is.
+    pub fn page_failed(&mut self, id: u64) -> bool {
+        if self.set.result.rest.as_ref().map(|r| r.id) != Some(id) {
+            return false;
+        }
+        self.fetching = false;
+        Arc::make_mut(&mut self.set).result.rest = None;
+        true
     }
 
     fn cols(&self) -> usize {

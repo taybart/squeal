@@ -414,12 +414,23 @@ fn fetch_bool<'a>(
     c.fetch_one(sql)
 }
 
-/// One statement on one connection (a script holds it across statements).
-fn query_on<'a>(
-    c: &'a mut PgConnection,
-    sql: &'a str,
-    max_rows: Option<usize>,
-) -> BoxFuture<'a, DbResult<QueryResult>> {
+/// A prepared statement that returns rows, or the result of one that
+/// didn't.
+enum Start<'q> {
+    Done(QueryResult),
+    Rows {
+        stmt: sqlx::postgres::PgStatement<'q>,
+        columns: Vec<ColumnMeta>,
+        types: Vec<PgTypeInfo>,
+        start: Instant,
+    },
+}
+
+/// Prepare `sql` and run it if it returns no rows.
+fn start_on<'c, 'q: 'c>(
+    c: &'c mut PgConnection,
+    sql: &'q str,
+) -> BoxFuture<'c, DbResult<Start<'q>>> {
     Box::pin(async move {
         let start = Instant::now();
         let stmt = match prepare(c, sql).await {
@@ -428,11 +439,11 @@ fn query_on<'a>(
                 // Some statements can't be prepared (multi-statement, some utility
                 // commands). Run them as simple queries; keep the clearer error.
                 return match execute_raw(c, sql).await {
-                    Ok(done) => Ok(QueryResult {
+                    Ok(done) => Ok(Start::Done(QueryResult {
                         rows_affected: Some(done.rows_affected()),
                         elapsed: start.elapsed(),
                         ..Default::default()
-                    }),
+                    })),
                     Err(_) => Err(prep_err.to_string()),
                 };
             }
@@ -447,33 +458,106 @@ fn query_on<'a>(
             .collect();
         if columns.is_empty() {
             let done = execute(c, stmt.query()).await.map_err(|e| e.to_string())?;
-            return Ok(QueryResult {
+            return Ok(Start::Done(QueryResult {
                 rows_affected: Some(done.rows_affected()),
                 elapsed: start.elapsed(),
                 ..Default::default()
-            });
+            }));
         }
-        let types: Vec<PgTypeInfo> = stmt
+        let types = stmt
             .columns()
             .iter()
             .map(|c| c.type_info().clone())
             .collect();
-        let stream = fetch(c, stmt.query());
-        let (rows, truncated) = super::collect_rows(stream, max_rows, |r: &PgRow| {
-            types
-                .iter()
-                .enumerate()
-                .map(|(i, t)| cell(r, i, t))
-                .collect()
+        Ok(Start::Rows {
+            stmt,
+            columns,
+            types,
+            start,
         })
-        .await?;
+    })
+}
+
+fn decode_with(types: Vec<PgTypeInfo>) -> impl FnMut(&PgRow) -> Vec<Cell> + Send {
+    move |r: &PgRow| {
+        types
+            .iter()
+            .enumerate()
+            .map(|(i, t)| cell(r, i, t))
+            .collect()
+    }
+}
+
+/// One statement on one connection (a script holds it across statements).
+fn query_on<'a>(
+    c: &'a mut PgConnection,
+    sql: &'a str,
+    max_rows: Option<usize>,
+) -> BoxFuture<'a, DbResult<QueryResult>> {
+    Box::pin(async move {
+        let (stmt, columns, types, start) = match start_on(c, sql).await? {
+            Start::Done(r) => return Ok(r),
+            Start::Rows {
+                stmt,
+                columns,
+                types,
+                start,
+            } => (stmt, columns, types, start),
+        };
+        let stream = fetch(c, stmt.query());
+        let (rows, truncated) = super::collect_rows(stream, max_rows, decode_with(types)).await?;
         Ok(QueryResult {
             columns,
             rows,
             rows_affected: None,
             elapsed: start.elapsed(),
             truncated,
+            rest: None,
         })
+    })
+}
+
+/// [`Driver::stream`] on one connection; the answer goes to `head`. Returns
+/// whether the statement ran to its end (if not, the connection must be
+/// closed, or the server would go on sending the rest).
+fn stream_on<'a>(
+    c: &'a mut PgConnection,
+    sql: &'a str,
+    first: usize,
+    head: tokio::sync::oneshot::Sender<DbResult<super::Streamed>>,
+) -> BoxFuture<'a, bool> {
+    Box::pin(async move {
+        let (stmt, columns, types, start) = match start_on(c, sql).await {
+            Ok(Start::Rows {
+                stmt,
+                columns,
+                types,
+                start,
+            }) => (stmt, columns, types, start),
+            Ok(Start::Done(result)) => {
+                let _ = head.send(Ok(super::Streamed { result, rest: None }));
+                return true;
+            }
+            Err(e) => {
+                let _ = head.send(Err(e));
+                return true;
+            }
+        };
+        let stream = fetch(c, stmt.query());
+        super::serve(stream, decode_with(types), first, move |page, rest| {
+            let _ = head.send(page.map(|(rows, more)| super::Streamed {
+                result: QueryResult {
+                    columns,
+                    rows,
+                    rows_affected: None,
+                    elapsed: start.elapsed(),
+                    truncated: more,
+                    rest: None,
+                },
+                rest,
+            }));
+        })
+        .await
     })
 }
 
@@ -489,6 +573,21 @@ impl Driver for PgDriver {
     async fn query(&self, sql: &str, max_rows: Option<usize>) -> DbResult<QueryResult> {
         let mut c = self.pool.acquire().await.map_err(|e| e.to_string())?;
         query_on(&mut c, sql, max_rows).await
+    }
+
+    async fn stream(&self, sql: &str, first: usize) -> DbResult<super::Streamed> {
+        let mut c = self.pool.acquire().await.map_err(|e| e.to_string())?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let sql = sql.to_string();
+        tokio::spawn(async move {
+            if !stream_on(&mut c, &sql, first, tx).await {
+                // Stopped partway: sqlx would read (and drop) every row
+                // still coming before reusing the connection. Closing it
+                // stops the server instead.
+                drop(c.detach());
+            }
+        });
+        rx.await.map_err(|_| "the query stopped".to_string())?
     }
 
     async fn script(

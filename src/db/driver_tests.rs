@@ -538,6 +538,140 @@ pub(crate) async fn check_transactions(d: &dyn Driver, fresh: &dyn Driver, table
     );
 }
 
+/// 2500 rows, 1..=2500, on sqlite and postgres alike.
+pub(crate) const SERIES: &str =
+    "with recursive n(i) as (select 1 union all select i + 1 from n where i < 2500) select i from n";
+
+fn ints(r: std::ops::RangeInclusive<i64>) -> Vec<Vec<Cell>> {
+    r.map(|i| vec![Cell::Int(i)]).collect()
+}
+
+/// `Driver::stream`: pages in order with none lost between them, writes
+/// and empty results come back whole, and a stream let go early (more
+/// times than the pool has connections) leaves the driver usable.
+pub(crate) async fn check_streams(d: &dyn Driver) {
+    let s = d.stream(SERIES, 1000).await.unwrap();
+    assert_eq!((s.result.rows.len(), s.result.truncated), (1000, true));
+    assert_eq!(s.result.rows[999], vec![Cell::Int(1000)]);
+    let rest = s.rest.expect("more rows to read");
+    assert_eq!(rest.next(1000).await.unwrap(), (ints(1001..=2000), true));
+    assert_eq!(rest.next(1000).await.unwrap(), (ints(2001..=2500), false));
+
+    let s = d.stream("select 1 as one", 1000).await.unwrap();
+    assert!(s.rest.is_none() && !s.result.truncated);
+    assert_eq!(s.result.rows, vec![vec![Cell::Int(1)]]);
+
+    for _ in 0..6 {
+        let s = d.stream(SERIES, 10).await.unwrap();
+        assert_eq!(
+            s.rest.unwrap().next(10).await.unwrap(),
+            (ints(11..=20), true)
+        );
+    }
+    let r = d.query("select 42 as n", None).await.unwrap();
+    assert_eq!(r.rows, vec![vec![Cell::Int(42)]]);
+    let e = d
+        .stream("select nope from nowhere", 10)
+        .await
+        .err()
+        .unwrap();
+    assert!(e.contains("nowhere") || e.contains("nope"), "{e}");
+}
+
+#[test]
+fn sqlite_streams() {
+    let c = sqlite_fixture("stream");
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { check_streams(&*open(&c).await.unwrap()).await });
+    let _ = std::fs::remove_file(c.path.unwrap());
+}
+
+#[test]
+fn worker_pages_up_to_max_rows_and_stops_for_writes() {
+    let c = sqlite_fixture("pages");
+    let (tx, rx) = mpsc::channel();
+    let w = Worker::spawn(move |r| {
+        let _ = tx.send(r);
+    });
+    let recv = || rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    let execute = |sql: &str, max_rows| {
+        w.submit(Job::Execute {
+            conn: c.clone(),
+            sql: sql.into(),
+            source: None,
+            max_rows,
+            tab: None,
+        });
+        let JobResult::Executed { result, .. } = recv() else {
+            panic!("expected Executed")
+        };
+        result.unwrap()
+    };
+    let more = |id| {
+        w.submit(Job::More { id });
+        let JobResult::Page { id: got, result } = recv() else {
+            panic!("expected Page")
+        };
+        assert_eq!(got, id);
+        result
+    };
+
+    let r = execute(SERIES, Some(2200));
+    assert_eq!((r.rows.len(), r.truncated), (super::worker::PAGE, true));
+    let id = r.rest.as_ref().expect("pageable").id;
+    let p = more(id).unwrap();
+    assert_eq!(
+        (p.rows, p.truncated, p.live),
+        (ints(1001..=2000), true, true)
+    );
+    let p = more(id).unwrap();
+    assert_eq!(
+        (p.rows, p.truncated, p.live),
+        (ints(2001..=2200), true, false),
+        "max_rows reached"
+    );
+    assert_eq!(more(id).unwrap_err(), super::STREAM_GONE);
+
+    // No cap: to the end.
+    let r = execute(SERIES, None);
+    let id = r.rest.as_ref().unwrap().id;
+    more(id).unwrap();
+    let p = more(id).unwrap();
+    assert_eq!((p.rows.len(), p.truncated, p.live), (500, false, false));
+
+    // A write on the connection stops its open statements first.
+    let r = execute(SERIES, None);
+    let id = r.rest.as_ref().unwrap().id;
+    assert_eq!(
+        execute("update things set note = 'w' where id = 1", None).rows_affected,
+        Some(1)
+    );
+    assert_eq!(more(id).unwrap_err(), super::STREAM_GONE);
+
+    // Dropping the result lets its statement go.
+    let r = execute(SERIES, None);
+    let id = r.rest.as_ref().unwrap().id;
+    drop(r);
+    assert_eq!(more(id).unwrap_err(), super::STREAM_GONE);
+
+    // Writes are never kept running, even with rows to show.
+    let r = execute(
+        "insert into things (id, name) values (50, 'r'), (51, 's') returning id",
+        Some(1),
+    );
+    assert!(r.rest.is_none() && r.truncated);
+    assert_eq!(
+        execute("select count(*) from things where id >= 50", None).rows,
+        vec![vec![Cell::Int(2)]],
+        "committed"
+    );
+    let _ = std::fs::remove_file(c.path.clone().unwrap());
+}
+
 #[test]
 fn sqlite_scripts_are_transactions() {
     let c = sqlite_fixture("tx");
@@ -718,6 +852,15 @@ fn postgres_when_available() {
         assert_eq!((r.rows.len(), r.truncated), (10, true));
         let r = d.execute("select 42 as n").await.unwrap();
         assert_eq!(r.rows, vec![vec![Cell::Int(42)]]);
+        check_streams(&*d).await;
+        // A stream let go partway closes its connection, so the server
+        // stops instead of sending the rest.
+        let s = d.stream("select g from generate_series(1, 50000000) g", 10).await.unwrap();
+        let t = std::time::Instant::now();
+        drop(s);
+        let r = d.execute("select 7 as n").await.unwrap();
+        assert_eq!(r.rows, vec![vec![Cell::Int(7)]]);
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
         assert!(d.tables().await.unwrap().iter().any(|t| t.name == "squeal_t"));
 
         // Describe: types as postgres spells them, defaults, composite keys, indexes.

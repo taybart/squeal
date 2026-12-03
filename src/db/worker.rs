@@ -2,12 +2,63 @@
 //! first use and cached per connection; a changed config (config.lua edit)
 //! reopens it.
 
-use super::{open, ColumnInfo, Driver, Edit, QueryResult, Schema, TableInfo, TableRef};
+use super::{
+    open, Cell, ColumnInfo, Driver, Edit, Pager, QueryResult, Schema, Streamed, TableInfo, TableRef,
+};
 use crate::secrets::picker::{self, OpField, OpItem};
 use crate::settings::Connection;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::{mpsc, Mutex};
+
+/// Rows a result shows at first, and reads at a time after that.
+pub const PAGE: usize = 1000;
+
+/// Statements kept running per connection for paging. Each holds one of
+/// the pool's connections; opening another lets the oldest go.
+const OPEN_PER_CONN: usize = 2;
+
+/// The rest of a running statement, for [`Job::More`]. Held by the result
+/// that shows it; dropping the last copy stops the statement.
+pub struct Rest {
+    pub id: u64,
+    jobs: mpsc::UnboundedSender<Job>,
+}
+
+impl Drop for Rest {
+    fn drop(&mut self) {
+        let _ = self.jobs.send(Job::Close { id: self.id });
+    }
+}
+
+#[cfg(test)]
+impl Rest {
+    /// A handle whose drop goes nowhere.
+    pub fn detached(id: u64) -> Arc<Self> {
+        Arc::new(Self {
+            id,
+            jobs: mpsc::unbounded_channel().0,
+        })
+    }
+}
+
+impl std::fmt::Debug for Rest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Rest({})", self.id)
+    }
+}
+
+/// A page read for [`Job::More`].
+#[derive(Debug)]
+pub struct MoreRows {
+    pub rows: Vec<Vec<Cell>>,
+    /// More rows exist after these.
+    pub truncated: bool,
+    /// They can still be read (false: the statement ended, or `max_rows`
+    /// was reached).
+    pub live: bool,
+}
 
 /// Where a describe goes: the grid (`K`, `:Squeal describe`) or the
 /// explorer tree (expanding a table).
@@ -20,7 +71,8 @@ pub enum DescribeFor {
 pub enum Job {
     /// `source`: the table a simple select reads from; its columns come back
     /// too, so the grid can decide whether the result is editable.
-    /// `max_rows`: keep only the first rows of a big result.
+    /// `max_rows`: the most rows the result may grow to; it shows [`PAGE`]
+    /// first, and `More` reads the rest a page at a time.
     /// `tab`: the nvim buffer it ran from (its results go to that tab), as is.
     Execute {
         conn: Connection,
@@ -73,6 +125,14 @@ pub enum Job {
     OpFields {
         id: String,
         title: String,
+    },
+    /// The next page of a result with [`Rest`]; `Page` answers.
+    More {
+        id: u64,
+    },
+    /// Stop a running statement (its [`Rest`] was dropped).
+    Close {
+        id: u64,
     },
     /// The form's typed password: store it, get back its reference.
     StoreSecret {
@@ -139,6 +199,11 @@ pub enum JobResult {
     },
     /// The reference for a stored password.
     Stored(Result<String, String>),
+    /// Rows for `Job::More`.
+    Page {
+        id: u64,
+        result: Result<MoreRows, String>,
+    },
 }
 
 /// Open drivers by connection name, with the (unresolved) config they were
@@ -153,11 +218,27 @@ fn shared_secrets() -> Arc<Mutex<HashMap<String, String>>> {
     SECRETS.get_or_init(Default::default).clone()
 }
 
-/// A worker's open pools (its window's own) and the shared secrets.
+/// A statement kept running for paging.
+struct Open {
+    conn: String,
+    pager: Pager,
+    /// Rows handed out so far.
+    loaded: usize,
+    /// `max_rows`.
+    cap: Option<usize>,
+}
+
+/// A worker's open pools (its window's own), its running statements, and
+/// the shared secrets.
 #[derive(Clone)]
 struct Cache {
     drivers: Arc<Mutex<Drivers>>,
     secrets: Arc<Mutex<HashMap<String, String>>>,
+    streams: Arc<std::sync::Mutex<BTreeMap<u64, Open>>>,
+    next_id: Arc<AtomicU64>,
+    /// For the [`Rest`]s it hands out. Weak, so the worker still stops when
+    /// its window's `Worker` goes.
+    jobs: Option<mpsc::WeakUnboundedSender<Job>>,
 }
 
 impl Default for Cache {
@@ -165,7 +246,91 @@ impl Default for Cache {
         Self {
             drivers: Default::default(),
             secrets: shared_secrets(),
+            streams: Default::default(),
+            next_id: Default::default(),
+            jobs: None,
         }
+    }
+}
+
+impl Cache {
+    /// Keep `s`'s statement running when it has more rows than it showed
+    /// and `cap` allows them; the result then carries its [`Rest`].
+    fn keep(&self, conn: &str, s: Streamed, cap: Option<usize>) -> QueryResult {
+        let mut result = s.result;
+        let (Some(pager), Some(jobs)) = (s.rest, self.jobs.as_ref().and_then(|j| j.upgrade()))
+        else {
+            return result;
+        };
+        let loaded = result.rows.len();
+        if cap.is_some_and(|c| loaded >= c) {
+            return result;
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut streams = self.streams.lock().unwrap();
+        let mine: Vec<u64> = streams
+            .iter()
+            .filter(|(_, o)| o.conn == conn)
+            .map(|(id, _)| *id)
+            .collect();
+        for old in mine
+            .iter()
+            .take((mine.len() + 1).saturating_sub(OPEN_PER_CONN))
+        {
+            streams.remove(old);
+        }
+        streams.insert(
+            id,
+            Open {
+                conn: conn.to_string(),
+                pager,
+                loaded,
+                cap,
+            },
+        );
+        result.rest = Some(Arc::new(Rest { id, jobs }));
+        result
+    }
+
+    /// Stop `conn`'s running statements: something is about to change data
+    /// there, which one holding a lock (an sqlite read, a postgres snapshot
+    /// under `alter table`) could block.
+    fn close_streams(&self, conn: &str) {
+        self.streams.lock().unwrap().retain(|_, o| o.conn != conn);
+    }
+
+    /// The next page of stream `id`.
+    async fn more(&self, id: u64) -> Result<MoreRows, String> {
+        let (pager, n) = {
+            let streams = self.streams.lock().unwrap();
+            let o = streams.get(&id).ok_or(super::STREAM_GONE)?;
+            let n = o.cap.map_or(PAGE, |c| PAGE.min(c.saturating_sub(o.loaded)));
+            (o.pager.clone(), n)
+        };
+        let page = pager.next(n).await;
+        let mut streams = self.streams.lock().unwrap();
+        let (rows, truncated) = match page {
+            Ok(p) => p,
+            Err(e) => {
+                streams.remove(&id);
+                return Err(e);
+            }
+        };
+        let live = match streams.get_mut(&id) {
+            Some(o) => {
+                o.loaded += rows.len();
+                truncated && o.cap.is_none_or(|c| o.loaded < c)
+            }
+            None => false,
+        };
+        if !live {
+            streams.remove(&id);
+        }
+        Ok(MoreRows {
+            rows,
+            truncated,
+            live,
+        })
     }
 }
 
@@ -177,6 +342,7 @@ pub struct Worker {
 impl Worker {
     pub fn spawn(on_result: impl Fn(JobResult) + Send + Sync + 'static) -> Self {
         let (tx, mut rx) = mpsc::unbounded_channel::<Job>();
+        let jobs = tx.downgrade();
         let on_result = Arc::new(on_result);
         std::thread::Builder::new()
             .name("db-worker".into())
@@ -186,12 +352,24 @@ impl Worker {
                     .enable_all()
                     .build()
                     .expect("tokio runtime");
-                let cache = Cache::default();
+                let cache = Cache {
+                    jobs: Some(jobs),
+                    ..Default::default()
+                };
                 rt.block_on(async move {
                     while let Some(job) = rx.recv().await {
-                        if let Job::Forget { conn } = job {
-                            forget(&conn, &cache).await;
-                            continue;
+                        match job {
+                            Job::Forget { conn } => {
+                                forget(&conn, &cache).await;
+                                continue;
+                            }
+                            Job::Close { id } => {
+                                // Dropped outside the lock: that ends the statement.
+                                let gone = cache.streams.lock().unwrap().remove(&id);
+                                drop(gone);
+                                continue;
+                            }
+                            _ => {}
                         }
                         let (cache, on_result) = (cache.clone(), on_result.clone());
                         tokio::spawn(async move { run(job, &cache, &*on_result).await });
@@ -208,6 +386,7 @@ impl Worker {
 }
 
 async fn forget(conn: &Connection, cache: &Cache) {
+    cache.close_streams(&conn.name);
     cache.drivers.lock().await.remove(&conn.name);
     let mut secrets = cache.secrets.lock().await;
     for s in &conn.secrets {
@@ -316,7 +495,12 @@ async fn script(
             tab,
         })
     };
-    let rolled_back = d.script(&statements, max_rows, &each).await;
+    if statements.iter().any(|s| crate::sql::changes_data(s)) {
+        cache.close_streams(&conn.name);
+    }
+    // A script holds its connection to the end: no paging, the first page each.
+    let first = max_rows.map_or(PAGE, |m| m.min(PAGE));
+    let rolled_back = d.script(&statements, Some(first), &each).await;
     emit(JobResult::ScriptDone {
         conn: conn.name,
         rolled_back,
@@ -326,7 +510,11 @@ async fn script(
 async fn run_one(job: Job, cache: &Cache) -> JobResult {
     match job {
         Job::Script { .. } => unreachable!("handled by run"),
-        Job::Forget { .. } => unreachable!("handled by the receive loop"),
+        Job::Forget { .. } | Job::Close { .. } => unreachable!("handled by the receive loop"),
+        Job::More { id } => JobResult::Page {
+            id,
+            result: cache.more(id).await,
+        },
         Job::Execute {
             conn,
             sql,
@@ -347,13 +535,17 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
                     }
                 }
             };
+            if crate::sql::changes_data(&sql) {
+                cache.close_streams(&conn.name);
+            }
+            let first = max_rows.map_or(PAGE, |m| m.min(PAGE));
             // A lone `begin` would leave a pooled connection inside a
             // transaction for whatever runs next on it: run it as a
             // one-statement script, which rolls back what it leaves open.
             if crate::sql::opens_transaction(&sql) {
                 let got = std::sync::Mutex::new(None);
                 let rolled_back = d
-                    .script(std::slice::from_ref(&sql), max_rows, &|_, r| {
+                    .script(std::slice::from_ref(&sql), Some(first), &|_, r| {
                         *got.lock().unwrap() = Some(r)
                     })
                     .await;
@@ -373,7 +565,16 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
                     },
                 };
             }
-            let result = d.query(&sql, max_rows).await;
+            // Only reads stay running: a write left unread (`insert …
+            // returning`) isn't committed until it's read to the end, and
+            // stopping it rolls it back.
+            let result = if crate::sql::changes_data(&sql) {
+                d.query(&sql, Some(first)).await
+            } else {
+                d.stream(&sql, first)
+                    .await
+                    .map(|s| cache.keep(&conn.name, s, max_rows))
+            };
             let source = match (&result, source) {
                 (Ok(r), Some(t)) if !r.columns.is_empty() => {
                     let cols = d.columns(&t).await;
@@ -455,6 +656,7 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
             .unwrap_or_else(|e| Err(e.to_string())),
         ),
         Job::Apply { conn, table, edits } => {
+            cache.close_streams(&conn.name);
             let result = match driver(&conn, cache).await {
                 Ok(d) => d.apply(&table, &edits).await,
                 Err(e) => Err(e),

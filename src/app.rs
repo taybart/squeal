@@ -33,8 +33,9 @@ pub struct App {
     pub tables_seq: u64,
     /// Bumped on every settings load, so the explorer and menu rebuild.
     pub settings_seq: u64,
-    /// Latest query result, bumped `results_seq` on each.
-    pub results: Option<Arc<ResultSet>>,
+    /// Latest query result, bumped `results_seq` on each. Weak: the grid
+    /// owns it, and appends pages in place when it's the only owner.
+    pub results: Option<std::sync::Weak<ResultSet>>,
     pub results_seq: u64,
     /// Results not yet handed to their tab's grid, oldest first (the workspace takes them).
     pub arrived: Vec<Arc<ResultSet>>,
@@ -57,6 +58,8 @@ pub struct App {
     pub copy_request: Option<Format>,
     /// Saves that failed, by the tab whose grid sent them, so it takes edits again.
     pub save_failed: Vec<Option<i64>>,
+    /// Pages for a result's `Rest` (`Job::More`), for the workspace to append.
+    pub pages: Vec<(u64, Result<crate::db::worker::MoreRows, String>)>,
     /// Columns/indexes loaded for the explorer tree, for the workspace to hand over.
     pub tree_infos: Vec<(TableRef, Result<db::TableInfo, String>)>,
     /// Cell values written from nvim (`:w` in a cell buffer): (id, text).
@@ -142,6 +145,7 @@ impl App {
             results: None,
             results_seq: 0,
             arrived: Vec::new(),
+            pages: Vec::new(),
             tabs: Default::default(),
             tabs_seq: 0,
             focus_request: None,
@@ -433,11 +437,8 @@ impl App {
     /// select, run when the tab is new. An open one is just switched to.
     pub fn select(&self, t: &TableRef) {
         if let Some(conn) = self.active_conn() {
-            let limit = self
-                .settings
-                .row_cap()
-                .unwrap_or(crate::settings::DEFAULT_MAX_ROWS);
-            let sql = format!("select * from {} limit {limit}", t.quoted());
+            // No limit: the grid loads more as you scroll.
+            let sql = format!("select * from {}", t.quoted());
             self.nvim.exec_lua(
                 "require('squeal.tabs').open_table(...)",
                 vec![
@@ -581,6 +582,17 @@ impl App {
             max_rows,
             tab,
         });
+    }
+
+    /// The next page of a result that has more (its `Rest` id).
+    pub fn more(&self, id: u64) {
+        self.worker.submit(Job::More { id });
+    }
+
+    /// The latest result, while a grid still shows it.
+    #[cfg(test)]
+    pub fn last_result(&self) -> Option<Arc<ResultSet>> {
+        self.results.as_ref()?.upgrade()
     }
 
     fn run_on(&self, conn: &Connection, sql: String, source: Option<TableRef>, tab: Option<i64>) {

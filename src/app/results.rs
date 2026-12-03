@@ -12,8 +12,8 @@ impl App {
     /// A result for the grid of its tab (the showing one when `tab` is None).
     fn push_result(&mut self, set: ResultSet) {
         let set = Arc::new(set);
-        self.arrived.push(set.clone());
-        self.results = Some(set);
+        self.results = Some(Arc::downgrade(&set));
+        self.arrived.push(set);
         self.results_seq += 1;
     }
 
@@ -110,16 +110,18 @@ impl App {
             JobResult::OpItems(result) => self.on_op_items(result),
             JobResult::OpFields { title, result } => self.on_op_fields(title, result),
             JobResult::Stored(result) => self.secret_stored = Some(result.map(Some)),
-            JobResult::Executed { conn, sql, result: Ok(result), source, tab, .. } => {
+            JobResult::Page { id, result } => self.pages.push((id, result)),
+            JobResult::Executed { conn, sql, result: Ok(result), source, tab, script } => {
                 let table = source.as_ref().map(|(t, _)| t.clone());
                 let edit = match source {
                     None => Err("not a single-table select of a known table".to_string()),
                     Some((t, Ok(cols))) => EditInfo::build(&t, &cols, &result.columns),
                     Some((_, Err(e))) => Err(format!("couldn't read the table's columns: {e}")),
                 };
-                if result.truncated {
+                if result.truncated && result.rest.is_none() {
                     let n = result.rows.len();
-                    self.nvim.echo(&format!("squeal: showing the first {n} rows (max_rows in config.lua)"), "WarningMsg");
+                    let why = if script { "run it on its own to page through the rest" } else { "max_rows in config.lua" };
+                    self.nvim.echo(&format!("squeal: showing the first {n} rows ({why})"), "WarningMsg");
                 }
                 self.push_result(ResultSet { conn, sql, result, edit, table, tab });
             }

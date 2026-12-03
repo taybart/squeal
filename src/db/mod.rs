@@ -65,8 +65,114 @@ pub struct QueryResult {
     /// For statements that don't return rows.
     pub rows_affected: Option<u64>,
     pub elapsed: Duration,
-    /// More rows existed than the cap; `rows` holds the first ones.
+    /// More rows exist than `rows` holds.
     pub truncated: bool,
+    /// The statement is still running and the rest can be read a page at a
+    /// time (`worker::Job::More`). None once it's over, or when the rest was
+    /// cut off (`max_rows`, a script, a closed stream). Dropping the last
+    /// copy stops the statement.
+    pub rest: Option<Arc<worker::Rest>>,
+}
+
+/// A page of rows from a running statement, and whether more follow.
+pub type Page = DbResult<(Vec<Vec<Cell>>, bool)>;
+
+/// Rows still to come from a running statement; [`serve`] answers. Every
+/// clone dropped stops the statement.
+#[derive(Clone)]
+pub struct Pager(tokio::sync::mpsc::Sender<(usize, tokio::sync::oneshot::Sender<Page>)>);
+
+/// Why [`Pager::next`] failed when the statement isn't running any more.
+pub const STREAM_GONE: &str =
+    "the rest of that result is gone (idle too long, or a change on that connection); run it again";
+
+impl Pager {
+    /// The next `n` rows.
+    pub async fn next(&self, n: usize) -> Page {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.0
+            .send((n, tx))
+            .await
+            .map_err(|_| STREAM_GONE.to_string())?;
+        rx.await.map_err(|_| STREAM_GONE.to_string())?
+    }
+}
+
+/// A statement's first page, and the rest if there's more.
+pub struct Streamed {
+    pub result: QueryResult,
+    pub rest: Option<Pager>,
+}
+
+/// How long an unread stream keeps its statement running (and a connection,
+/// and its locks or snapshot) before it's let go.
+pub const STREAM_IDLE: Duration = Duration::from_secs(5 * 60);
+
+/// Up to `n` rows, reading one past them (kept in `ahead`) to know whether
+/// more follow.
+async fn take<R, E: std::fmt::Display, S>(
+    rows: &mut S,
+    ahead: &mut Option<Vec<Cell>>,
+    n: usize,
+    decode: &mut (impl FnMut(&R) -> Vec<Cell> + Send),
+) -> Page
+where
+    S: futures_util::Stream<Item = Result<R, E>> + Unpin + Send,
+{
+    use futures_util::TryStreamExt;
+    let mut out = Vec::with_capacity(n.min(4096));
+    out.extend(ahead.take());
+    while out.len() < n.max(1) {
+        match rows.try_next().await.map_err(|e| e.to_string())? {
+            Some(r) => out.push(decode(&r)),
+            None => return Ok((out, false)),
+        }
+    }
+    match rows.try_next().await.map_err(|e| e.to_string())? {
+        Some(r) => {
+            *ahead = Some(decode(&r));
+            Ok((out, true))
+        }
+        None => Ok((out, false)),
+    }
+}
+
+/// Hand `head` the first `first` rows of `rows` (and a [`Pager`] when there
+/// are more), then answer the pager's requests until the rows run out, one
+/// fails, every pager is dropped, or none comes for [`STREAM_IDLE`].
+/// Returns whether it read to the end: if not, the statement may still be
+/// running, and the caller stops it.
+pub(crate) async fn serve<R, E: std::fmt::Display, S>(
+    mut rows: S,
+    mut decode: impl FnMut(&R) -> Vec<Cell> + Send,
+    first: usize,
+    head: impl FnOnce(Page, Option<Pager>),
+) -> bool
+where
+    S: futures_util::Stream<Item = Result<R, E>> + Unpin + Send,
+{
+    let mut ahead = None;
+    let page = take(&mut rows, &mut ahead, first, &mut decode).await;
+    let more = matches!(page, Ok((_, true)));
+    if !more {
+        let ok = page.is_ok();
+        head(page, None);
+        return ok;
+    }
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    head(page, Some(Pager(tx)));
+    loop {
+        let Ok(Some((n, reply))) = tokio::time::timeout(STREAM_IDLE, rx.recv()).await else {
+            return false;
+        };
+        let page = take(&mut rows, &mut ahead, n, &mut decode).await;
+        let done = !matches!(page, Ok((_, true)));
+        let ok = page.is_ok();
+        let _ = reply.send(page);
+        if done {
+            return ok;
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -222,6 +328,16 @@ pub trait Driver: Send + Sync {
     /// Run a statement, keeping at most `max_rows` rows (streamed, so a huge
     /// result never sits in memory).
     async fn query(&self, sql: &str, max_rows: Option<usize>) -> DbResult<QueryResult>;
+    /// Run a statement and keep it running: its first `first` rows now, the
+    /// rest a page at a time from the returned [`Pager`]. The statement
+    /// holds a connection (and whatever it locks) until it's read to the
+    /// end or the pager is dropped.
+    async fn stream(&self, sql: &str, first: usize) -> DbResult<Streamed> {
+        Ok(Streamed {
+            result: self.query(sql, Some(first)).await?,
+            rest: None,
+        })
+    }
     /// Run statements in order on one connection, so `begin … commit` is a
     /// single transaction, calling `each` as each one finishes; stops at the
     /// first error. A transaction still open at the end (the script failed
@@ -342,6 +458,58 @@ pub fn describe_result(t: &TableInfo) -> QueryResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serve_pages_without_losing_rows() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let ints = |r: std::ops::RangeInclusive<i64>| -> Vec<Vec<Cell>> {
+                r.map(|i| vec![Cell::Int(i)]).collect()
+            };
+            let rows = futures_util::stream::iter((1..=7).map(Ok::<i64, String>));
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let task = tokio::spawn(serve(
+                rows,
+                |i: &i64| vec![Cell::Int(*i)],
+                3,
+                move |p, rest| {
+                    let _ = tx.send((p, rest));
+                },
+            ));
+            let (first, rest) = rx.await.unwrap();
+            assert_eq!(first.unwrap(), (ints(1..=3), true));
+            let rest = rest.expect("more to come");
+            assert_eq!(
+                rest.next(3).await.unwrap(),
+                (ints(4..=6), true),
+                "the row read ahead isn't lost"
+            );
+            assert_eq!(rest.next(3).await.unwrap(), (ints(7..=7), false));
+            assert!(task.await.unwrap(), "read to the end");
+            assert_eq!(rest.next(3).await.unwrap_err(), STREAM_GONE);
+
+            // Fits in the first page: no pager.
+            let rows = futures_util::stream::iter((1..=3).map(Ok::<i64, String>));
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            serve(
+                rows,
+                |i: &i64| vec![Cell::Int(*i)],
+                3,
+                move |p, rest| {
+                    let _ = tx.send((p, rest.is_some()));
+                },
+            )
+            .await;
+            assert_eq!(rx.await.unwrap(), (Ok((ints(1..=3), false)), false));
+
+            // Every pager dropped: it stops early.
+            let rows = futures_util::stream::iter((1..=10).map(Ok::<i64, String>));
+            assert!(!serve(rows, |i: &i64| vec![Cell::Int(*i)], 2, |_, _| {}).await);
+        });
+    }
 
     #[test]
     fn table_labels_and_quoting() {

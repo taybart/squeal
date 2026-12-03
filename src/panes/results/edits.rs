@@ -117,6 +117,20 @@ impl Changes {
         }
     }
 
+    /// `n` more result rows arrived: new rows (and their undo steps) move
+    /// down past them.
+    pub fn grow(&mut self, n: usize) {
+        let base = self.base;
+        self.base += n;
+        for op in &mut self.undo {
+            match op {
+                Op::Set { row, .. } if *row >= base => *row += n,
+                Op::Reset(before) => before.grow(n),
+                _ => {}
+            }
+        }
+    }
+
     /// Result rows plus new rows.
     pub fn rows(&self) -> usize {
         self.base + self.inserted.len()

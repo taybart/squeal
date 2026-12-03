@@ -46,9 +46,9 @@ impl RemoteSqliteDriver {
         }
     }
 
-    /// Run `script`: its stdout, with sqlite3's error if it stopped on one
-    /// (-bail: the output so far is still there). Err only when ssh failed.
-    async fn run_raw(&self, script: &str) -> DbResult<(String, Option<String>)> {
+    /// sqlite3 on the remote host, `script` written to its stdin (then
+    /// closed); stdout and stderr piped. Killed when dropped.
+    async fn spawn(&self, script: &str) -> DbResult<tokio::process::Child> {
         let p = ssh::shell_quote(&self.path);
         // A missing file would otherwise be created empty on the first write.
         let remote = format!(
@@ -72,20 +72,136 @@ impl RemoteSqliteDriver {
                 .await
                 .map_err(|e| format!("ssh {}: {e}", self.ssh.host))?;
         }
-        let out = child
+        Ok(child)
+    }
+
+    /// The error a finished sqlite3 run reports: Err when ssh itself failed
+    /// (auth, network, host key), Ok(Some) when sqlite3 stopped on one.
+    fn exit_error(
+        &self,
+        status: std::process::ExitStatus,
+        stderr: &[u8],
+    ) -> DbResult<Option<String>> {
+        let stderr = String::from_utf8_lossy(stderr);
+        match status.code() {
+            _ if status.success() => Ok(None),
+            Some(255) => Err(ssh::ssh_error(&stderr, &self.ssh.host)),
+            _ => Ok(Some(sqlite_error(&stderr, &self.ssh.host, &self.path))),
+        }
+    }
+
+    /// Run `script`: its stdout, with sqlite3's error if it stopped on one
+    /// (-bail: the output so far is still there). Err only when ssh failed.
+    async fn run_raw(&self, script: &str) -> DbResult<(String, Option<String>)> {
+        let out = self
+            .spawn(script)
+            .await?
             .wait_with_output()
             .await
             .map_err(|e| format!("ssh {}: {e}", self.ssh.host))?;
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let error = match out.status.code() {
-            _ if out.status.success() => None,
-            // ssh itself failed (auth, network, host key).
-            Some(255) => return Err(ssh::ssh_error(&stderr, &self.ssh.host)),
-            _ => Some(sqlite_error(&stderr, &self.ssh.host, &self.path)),
-        };
+        let error = self.exit_error(out.status, &out.stderr)?;
         let stdout =
             String::from_utf8(out.stdout).map_err(|_| "sqlite3 output isn't utf-8".to_string())?;
         Ok((stdout, error))
+    }
+
+    /// sqlite3's output for `sql` as a stream of rows (the header first),
+    /// parsed as it arrives. Reading stops when the stream isn't polled, and
+    /// sqlite3 with it once the pipe fills; dropping it kills ssh.
+    async fn row_stream(
+        &self,
+        sql: &str,
+    ) -> DbResult<futures_util::stream::BoxStream<'static, DbResult<Vec<Cell>>>> {
+        use tokio::io::AsyncReadExt;
+        let mut child = self.spawn(&format!("{sql}\n;\n")).await?;
+        let stdout = child.stdout.take().ok_or("no stdout from ssh")?;
+        let mut stderr = child.stderr.take().ok_or("no stderr from ssh")?;
+        // Read stderr alongside, so a chatty one can't block sqlite3.
+        let errors = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = stderr.read_to_end(&mut buf).await;
+            buf
+        });
+        let this = Self {
+            ssh: self.ssh.clone(),
+            path: self.path.clone(),
+        };
+        struct State {
+            child: tokio::process::Child,
+            errors: Option<tokio::task::JoinHandle<Vec<u8>>>,
+            buf: Vec<u8>,
+            ready: std::collections::VecDeque<Vec<Cell>>,
+            eof: bool,
+        }
+        let state = State {
+            child,
+            errors: Some(errors),
+            buf: Vec::new(),
+            ready: Default::default(),
+            eof: false,
+        };
+        let stream = futures_util::stream::unfold(
+            (state, stdout, this),
+            |(mut st, mut stdout, this)| async move {
+                loop {
+                    if let Some(row) = st.ready.pop_front() {
+                        return Some((Ok(row), (st, stdout, this)));
+                    }
+                    if st.eof {
+                        // Out of rows: did sqlite3 stop on an error?
+                        let errors = st.errors.take()?;
+                        let stderr = errors.await.unwrap_or_default();
+                        let status = match st.child.wait().await {
+                            Ok(s) => s,
+                            Err(e) => {
+                                return Some((
+                                    Err(format!("ssh {}: {e}", this.ssh.host)),
+                                    (st, stdout, this),
+                                ))
+                            }
+                        };
+                        return match this.exit_error(status, &stderr) {
+                            Ok(None) => None,
+                            Ok(Some(e)) | Err(e) => Some((Err(e), (st, stdout, this))),
+                        };
+                    }
+                    let mut chunk = [0u8; 64 * 1024];
+                    let n = match stdout.read(&mut chunk).await {
+                        Ok(n) => n,
+                        Err(e) => {
+                            st.eof = true;
+                            return Some((
+                                Err(format!("ssh {}: {e}", this.ssh.host)),
+                                (st, stdout, this),
+                            ));
+                        }
+                    };
+                    st.buf.extend_from_slice(&chunk[..n]);
+                    let upto = if n == 0 {
+                        st.eof = true;
+                        st.buf.len()
+                    } else {
+                        quote::complete(&st.buf)
+                    };
+                    if upto == 0 {
+                        continue;
+                    }
+                    let parsed = std::str::from_utf8(&st.buf[..upto])
+                        .map_err(|_| "sqlite3 output isn't utf-8".to_string())
+                        .and_then(quote::parse);
+                    st.buf.drain(..upto);
+                    match parsed {
+                        Ok(rows) => st.ready.extend(rows),
+                        Err(e) => {
+                            st.eof = true;
+                            st.errors = None;
+                            return Some((Err(e), (st, stdout, this)));
+                        }
+                    }
+                }
+            },
+        );
+        Ok(Box::pin(stream))
     }
 
     async fn rows(&self, sql: &str) -> DbResult<Vec<Vec<Cell>>> {
@@ -139,6 +255,7 @@ fn parse_result(
         rows_affected: None,
         elapsed,
         truncated,
+        rest: None,
     })
 }
 
@@ -219,6 +336,63 @@ impl Driver for RemoteSqliteDriver {
             .run(&format!("{sql}\n;\n.print {CHANGES}\nselect changes();\n"))
             .await?;
         parse_result(&out, max_rows, start.elapsed())
+    }
+
+    /// Reads are streamed from a sqlite3 run kept going; anything else runs
+    /// as a query (it needs `changes()` after it).
+    async fn stream(&self, sql: &str, first: usize) -> DbResult<super::Streamed> {
+        use futures_util::StreamExt;
+        if crate::sql::changes_data(sql) {
+            return Ok(super::Streamed {
+                result: self.query(sql, Some(first)).await?,
+                rest: None,
+            });
+        }
+        let start = Instant::now();
+        let mut rows = self.row_stream(sql).await?;
+        // sqlite3 prints the header only when there are rows.
+        let columns: Vec<ColumnMeta> = match rows.next().await.transpose()? {
+            Some(header) => header
+                .iter()
+                .map(|c| ColumnMeta {
+                    name: text(c),
+                    type_name: String::new(),
+                })
+                .collect(),
+            None => {
+                return Ok(super::Streamed {
+                    result: QueryResult {
+                        rows_affected: Some(0),
+                        elapsed: start.elapsed(),
+                        ..Default::default()
+                    },
+                    rest: None,
+                })
+            }
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            super::serve(
+                rows,
+                |r: &Vec<Cell>| r.clone(),
+                first,
+                move |page, rest| {
+                    let _ = tx.send(page.map(|(rows, more)| super::Streamed {
+                        result: QueryResult {
+                            columns,
+                            rows,
+                            rows_affected: None,
+                            elapsed: start.elapsed(),
+                            truncated: more,
+                            rest: None,
+                        },
+                        rest,
+                    }));
+                },
+            )
+            .await
+        });
+        rx.await.map_err(|_| "the query stopped".to_string())?
     }
 
     /// One sqlite3 run (one connection) for the whole script, a marker after

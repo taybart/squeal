@@ -5,6 +5,22 @@
 
 use crate::db::Cell;
 
+/// How much of `out` is whole rows: up to just past its last newline
+/// outside a literal (0: none yet).
+pub fn complete(out: &[u8]) -> usize {
+    let mut quoted = false;
+    let mut end = 0;
+    for (i, b) in out.iter().enumerate() {
+        match b {
+            // `''` inside a literal flips twice: still quoted.
+            b'\'' => quoted = !quoted,
+            b'\n' if !quoted => end = i + 1,
+            _ => {}
+        }
+    }
+    end
+}
+
 /// Rows of cells, split at newlines outside literals. The first row is the
 /// header when `-header` printed one (only when there were rows).
 pub fn parse(out: &str) -> Result<Vec<Vec<Cell>>, String> {
