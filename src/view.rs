@@ -1045,15 +1045,19 @@ impl Render for NvimView {
                                         let Some(frame) = frame else { return };
                                         let start = Instant::now();
                                         let origin = bounds.origin + gpui::point(px(PAD), px(PAD));
-                                        render::paint_grid(
-                                            &frame,
-                                            &font,
-                                            &metrics,
-                                            origin,
-                                            show_cursor,
-                                            window,
-                                            cx,
-                                        );
+                                        // Only in the editor's box: mid-resize nvim's grid is
+                                        // still the old size, and would paint over the panes.
+                                        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                                            render::paint_grid(
+                                                &frame,
+                                                &font,
+                                                &metrics,
+                                                origin,
+                                                show_cursor,
+                                                window,
+                                                cx,
+                                            )
+                                        });
                                         let mut l = lat.borrow_mut();
                                         l.on_paint(start, Instant::now());
                                         if hud {

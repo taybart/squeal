@@ -781,10 +781,10 @@ impl Workspace {
             && !self.is_detached(Pane::Inspector)
             && self.results.as_ref().is_some_and(|r| r.inspecting())
         {
-            l = l.with_inspector();
+            l = l.with_inspector(&self.splits);
         }
         if self.saved_open {
-            l = l.with_saved(self.saved.wanted_rows());
+            l = l.with_saved(self.saved.wanted_rows(), &self.splits);
         }
         if let Some(r) = l.saved {
             self.saved.layout(r.rows);
@@ -1256,6 +1256,21 @@ impl Workspace {
         if let Some(r) = self.layout.results {
             let line = place(r)
                 .top(px(pad) + m.cell_h * (r.row as f32 - 0.35))
+                .h(m.cell_h * 0.7);
+            out.push(line.cursor(CursorStyle::ResizeUpDown).into_any_element());
+        }
+        if let Some(c) = self.layout.inspector.or(self.layout.saved) {
+            let gap = Rect {
+                col: c.col - 1,
+                row: 0,
+                cols: 1,
+                rows: self.layout.rows,
+            };
+            out.push(place(gap).cursor(CursorStyle::ResizeLeftRight).into_any_element());
+        }
+        if let (Some(s), Some(i)) = (self.layout.saved, self.layout.inspector) {
+            let line = place(s)
+                .top(px(pad) + m.cell_h * (i.row as f32 - 0.35))
                 .h(m.cell_h * 0.7);
             out.push(line.cursor(CursorStyle::ResizeUpDown).into_any_element());
         }

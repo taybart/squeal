@@ -134,7 +134,7 @@ A result is editable when it's a plain `select <*|columns> from <one table>` (wh
 
 Pending changes are drawn like vimdiff: changed rows `DiffChange` with the cells `DiffText`, new rows `DiffAdd`, deleted rows `DiffDelete` and struck through, with `~`/`+`/`-` in the gutter. Typed values keep the original's kind when they parse (retyping `42` over `42` isn't a change); the database casts the rest. Running another query in the same tab with unsaved edits discards them, with a warning (other tabs keep theirs).
 
-Clicks focus a pane and move its cursor (a second click opens a table, a click on its `▸` expands it); the wheel scrolls whichever pane is under the pointer, sideways too (columns in the grid). Dragging selects: text in the editor (nvim's visual mode), rows in the grid (then `y`/`d`). Drag the border between the explorer and the editor, or between the editor and the grid, to resize; sizes are remembered across launches (`layout.json` next to config.lua). Double-click a border to go back to the default size.
+Clicks focus a pane and move its cursor (a second click opens a table, a click on its `▸` expands it); the wheel scrolls whichever pane is under the pointer, sideways too (columns in the grid). Dragging selects: text in the editor (nvim's visual mode), rows in the grid (then `y`/`d`). Drag the border between the explorer and the editor, between the editor and the grid, before the right column (saved queries and the row inspector), or between saved queries and the inspector, to resize; sizes are remembered across launches (`layout.json` next to config.lua). Double-click a border to go back to the default size.
 
 ## config.lua
 
