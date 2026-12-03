@@ -41,6 +41,7 @@ fn names(l: &Launcher) -> Vec<String> {
         .map(|i| match i {
             Item::Conn(e, _) => l.entry(*e).name.clone(),
             Item::Clip => "clip".into(),
+            Item::Folder(f, _) => format!("▸{}", l.folder(*f).join(":")),
             Item::New => "new".into(),
         })
         .collect()
@@ -103,7 +104,7 @@ fn keys() {
     l.key("<C-n>");
     assert_eq!(l.key("<CR>"), LauncherOutcome::Connect("home:pi".into()));
     assert_eq!(l.key("<C-e>"), LauncherOutcome::Edit("home:pi".into()));
-    assert_eq!(l.key("<D-n>"), LauncherOutcome::New(vec!["home".into()]));
+    assert_eq!(l.selected_folder(), vec!["home".to_string()]);
     l.key("<Up>");
     l.key("<Up>");
     assert_eq!(l.cursor, 0, "stops at the top");
@@ -186,4 +187,32 @@ fn from(name: &str, source: Source) -> ConnEntry {
         source,
         ..e(name, &[], None, "")
     }
+}
+
+#[test]
+fn folders_open_windows() {
+    let mut l = launcher();
+    l.set_folders(vec![vec!["home".into()], vec!["work".into()]]);
+    // After the connections, with how many are in each.
+    let n = names(&l);
+    assert_eq!(n[n.len() - 3..], ["▸home", "▸work", "new"]);
+    assert_eq!(l.folder_count(1), 2);
+    // Typing its name puts the folder ahead of what's in it.
+    typed(&mut l, "work");
+    assert_eq!(names(&l)[..3], ["▸work", "work:api dev", "work:api prod"]);
+    // ↵: this window shows just it; ⌘N (the view asks): a window for it.
+    assert_eq!(l.key("<CR>"), LauncherOutcome::Folder(vec!["work".into()]));
+    assert_eq!(l.for_new_window(), NewWindow::Folder(vec!["work".into()]));
+    // ⇧⌘N on it: a new connection in that folder.
+    assert_eq!(l.selected_folder(), vec!["work".to_string()]);
+    // On a connection, ⌘N: a window connected to it.
+    l.key("<Down>");
+    assert_eq!(
+        l.for_new_window(),
+        NewWindow::Connect("work:api dev".into())
+    );
+    // On `+ new connection`: just a new window.
+    l.key("<C-u>");
+    typed(&mut l, "zzz");
+    assert_eq!(l.for_new_window(), NewWindow::Empty);
 }

@@ -97,7 +97,7 @@ pub enum SavedTab {
     },
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Session {
     pub main: Option<WinRect>,
     /// Where each pane's window last was, popped out now or not.
@@ -109,6 +109,24 @@ pub struct Session {
     pub tabs: Vec<SavedTab>,
     /// The tab being shown (an index into `tabs`).
     pub current: Option<usize>,
+    /// The connection folder the window shows (`work`, `work:prod`); empty: all.
+    pub folder: Vec<String>,
+}
+
+/// A new window's: the explorer showing, nothing else.
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            main: None,
+            windows: HashMap::new(),
+            detached: Vec::new(),
+            explorer_open: true,
+            active: None,
+            tabs: Vec::new(),
+            current: None,
+            folder: Vec::new(),
+        }
+    }
 }
 
 fn pane_named(name: &str) -> Option<Pane> {
@@ -147,6 +165,7 @@ impl Session {
             "active": self.active,
             "tabs": tabs,
             "current": self.current,
+            "folder": (!self.folder.is_empty()).then(|| self.folder.join(":")),
         })
     }
 
@@ -194,6 +213,9 @@ impl Session {
             active: str_of(v, "active"),
             tabs,
             current: v.get("current").and_then(Value::as_u64).map(|n| n as usize),
+            folder: str_of(v, "folder")
+                .map(|f| crate::settings::folder_path(&f))
+                .unwrap_or_default(),
         })
     }
 
@@ -291,7 +313,9 @@ mod tests {
                 },
             ],
             current: Some(1),
+            folder: vec!["work".into(), "prod".into()],
         };
+        assert!(s.to_json().contains(r#""folder": "work:prod""#));
         assert_eq!(Session::from_json(&s.to_json()), Some(s));
         assert_eq!(Session::from_json("not json"), None);
         // Missing keys are defaults; unknown panes are skipped.

@@ -157,6 +157,48 @@ impl Launcher {
                     );
                     continue;
                 }
+                Item::Folder(i, hits) => {
+                    // ▸ work:prod   3 connections · ↵ here  ⌘N new window
+                    p.text(window, cx, y, 2, "▸", TextStyle::fg(t.directory));
+                    let path = clip(&self.folder(*i).join(":"), name_w.max(8).min(room(4)));
+                    for (k, c) in path.chars().enumerate() {
+                        let hit = hits.contains(&k);
+                        p.text(
+                            window,
+                            cx,
+                            y,
+                            4 + k,
+                            &c.to_string(),
+                            TextStyle {
+                                fg: if hit { t.title } else { t.directory },
+                                bold: hit || on,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    let n = self.folder_count(*i);
+                    let what = format!(
+                        "{n} connection{}{}",
+                        if n == 1 { "" } else { "s" },
+                        if on {
+                            " · ↵ here  ⌘N new window"
+                        } else {
+                            ""
+                        }
+                    );
+                    let x = (4 + name_w + 2).max(4 + path.chars().count() + 2);
+                    if x < w.saturating_sub(4) {
+                        p.text(
+                            window,
+                            cx,
+                            y,
+                            x,
+                            &clip(&what, room(x)),
+                            TextStyle::fg(muted),
+                        );
+                    }
+                    continue;
+                }
                 Item::New => {
                     p.text(
                         window,

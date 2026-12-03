@@ -69,6 +69,8 @@ pub struct App {
     pending_connect: Option<String>,
     /// `:Squeal connect <uri>` connections, kept across settings reloads.
     temp_conns: Vec<Connection>,
+    /// The connection folder this window shows (`:Squeal folder`); empty: all.
+    pub scope: Vec<String>,
     /// The 1Password picker's answer for the form: a reference, None if
     /// cancelled, or an error.
     pub op_picked: Option<Result<Option<String>, String>>,
@@ -157,6 +159,7 @@ impl App {
             field_win: None,
             pending_connect: None,
             temp_conns: Vec::new(),
+            scope: Vec::new(),
             form_request: None,
             op_picked: None,
             op_items: Vec::new(),
@@ -232,11 +235,9 @@ impl App {
                 for w in &s.warnings {
                     self.nvim.echo(&format!("config.lua: {w}"), "WarningMsg");
                 }
-                let names: Vec<String> = s.connections.iter().map(|c| c.name.clone()).collect();
-                set_completion(&self.nvim, "connections", &names);
                 if self.settings_loaded {
                     self.nvim.echo(
-                        &format!("settings reloaded ({} connections)", names.len()),
+                        &format!("settings reloaded ({} connections)", s.connections.len()),
                         "Normal",
                     );
                 }
@@ -254,19 +255,21 @@ impl App {
                 self.settings = s;
                 self.settings_loaded = true;
                 self.settings_seq += 1;
+                self.send_connection_names();
                 self.setup_scratch();
                 self.apply_look();
-                if first && !self.restore_session() {
+                // A window opened for a connection connects to it instead.
+                if first && !self.restore_session() && self.pending_connect.is_none() {
                     self.launcher_request = true;
                 }
                 if !keep && self.active.is_some() {
                     self.active = None;
                     self.set_tables(Vec::new());
                 }
-                if let Some(name) = self
-                    .pending_connect
-                    .take_if(|n| self.settings.connection(n).is_some())
-                {
+                if let Some(name) = self.pending_connect.take_if(|n| {
+                    self.settings.connection(n).is_some()
+                        || crate::settings::uri::from_uri(n).is_some()
+                }) {
                     self.connect(&name);
                 }
             }
@@ -287,6 +290,12 @@ impl App {
             }
             Loaded::Error(e) => self.nvim.echo(&format!("config.lua: {e}"), "ErrorMsg"),
         }
+    }
+
+    /// A window opened for `name` (⌘N on it in the launcher): connect once
+    /// settings load, rather than opening the launcher.
+    pub fn connect_on_start(&mut self, name: String) {
+        self.pending_connect = Some(name);
     }
 
     /// Settings have loaded once (squeal has started up).

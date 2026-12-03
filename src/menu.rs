@@ -32,6 +32,19 @@ pub struct Connect {
     pub name: String,
 }
 
+/// Connection menu item (on each folder): a new window showing just that
+/// folder's connections.
+#[derive(Clone, PartialEq, Debug, gpui::Action)]
+#[action(namespace = squeal, no_json)]
+pub struct FolderWindow {
+    pub folder: Vec<String>,
+}
+
+/// Connection menu item in a window showing one folder: show them all.
+#[derive(Clone, PartialEq, Debug, gpui::Action)]
+#[action(namespace = squeal, no_json)]
+pub struct AllConnections;
+
 /// View menu item: show or hide a pane.
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
 #[action(namespace = squeal, no_json)]
@@ -82,9 +95,19 @@ fn tree_items(conns: &[Connection], at: &[String], active: Option<&str>) -> Vec<
                 .iter()
                 .any(|c| Some(c.name.as_str()) == active && c.folder.starts_with(&path));
             let mark = if holds_active { "✓ " } else { "    " };
+            let mut items = vec![
+                MenuItem::action(
+                    "Open in New Window",
+                    FolderWindow {
+                        folder: path.clone(),
+                    },
+                ),
+                MenuItem::separator(),
+            ];
+            items.extend(tree_items(conns, &path, active));
             MenuItem::submenu(Menu {
                 name: format!("{mark}{s}").into(),
-                items: tree_items(conns, &path, active),
+                items,
             })
         })
         .collect();
@@ -106,8 +129,9 @@ fn tree_items(conns: &[Connection], at: &[String], active: Option<&str>) -> Vec<
 }
 
 /// The Connection menu's items: connections first, folders as submenus.
-fn connection_items(settings: &Settings, active: Option<&str>) -> Vec<MenuItem> {
-    let mut items = tree_items(&settings.connections, &[], active);
+/// `scope`: the folder this window shows (empty: all), which the list starts in.
+fn connection_items(settings: &Settings, scope: &[String], active: Option<&str>) -> Vec<MenuItem> {
+    let mut items = tree_items(&settings.connections, scope, active);
     if !items.is_empty() {
         items.push(MenuItem::separator());
     }
@@ -116,6 +140,12 @@ fn connection_items(settings: &Settings, active: Option<&str>) -> Vec<MenuItem> 
         items.push(MenuItem::action("Edit Current Connection…", EditConnection));
     }
     items.push(MenuItem::action("Show Connections", ShowConnections));
+    if !scope.is_empty() {
+        items.push(MenuItem::action(
+            format!("Show All Connections Here (not just {})", scope.join(":")),
+            AllConnections,
+        ));
+    }
     items.push(MenuItem::separator());
     items.push(MenuItem::action("Reload Settings", ReloadSettings));
     items
@@ -141,7 +171,13 @@ fn view_items(panes: &PaneStates) -> Vec<MenuItem> {
     items
 }
 
-pub fn set(cx: &mut App, settings: &Settings, active: Option<&str>, panes: &PaneStates) {
+pub fn set(
+    cx: &mut App,
+    settings: &Settings,
+    scope: &[String],
+    active: Option<&str>,
+    panes: &PaneStates,
+) {
     cx.set_menus(vec![
         Menu {
             name: "squeal".into(),
@@ -154,7 +190,7 @@ pub fn set(cx: &mut App, settings: &Settings, active: Option<&str>, panes: &Pane
         },
         Menu {
             name: "Connection".into(),
-            items: connection_items(settings, active),
+            items: connection_items(settings, scope, active),
         },
         Menu {
             name: "View".into(),
@@ -211,7 +247,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            names(&connection_items(&s, Some("b"))),
+            names(&connection_items(&s, &[], Some("b"))),
             [
                 "    a",
                 "✓ b",
@@ -224,11 +260,10 @@ mod tests {
             ]
         );
         // Nothing active, nothing to edit; no connections, no list.
-        assert!(
-            !names(&connection_items(&s, None)).contains(&"Edit Current Connection…".to_string())
-        );
+        assert!(!names(&connection_items(&s, &[], None))
+            .contains(&"Edit Current Connection…".to_string()));
         assert_eq!(
-            names(&connection_items(&Settings::default(), None))[0],
+            names(&connection_items(&Settings::default(), &[], None))[0],
             "New Connection…"
         );
         // Folders are submenus, marked when they hold the active one.
@@ -246,8 +281,20 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            names(&connection_items(&s, Some("work:prod:p")))[..2],
-            ["✓ work > ✓ prod > ✓ p,    d", "    t"]
+            names(&connection_items(&s, &[], Some("work:prod:p")))[..2],
+            [
+                "✓ work > Open in New Window,-,✓ prod > Open in New Window,-,✓ p,    d",
+                "    t"
+            ]
         );
+        // A window showing one folder starts there, and can show them all.
+        let work = names(&connection_items(&s, &["work".into()], None));
+        assert_eq!(
+            work[..2],
+            ["    prod > Open in New Window,-,    p", "    d"]
+        );
+        assert!(work
+            .iter()
+            .any(|n| n.starts_with("Show All Connections Here")));
     }
 }

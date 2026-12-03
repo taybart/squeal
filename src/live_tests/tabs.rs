@@ -1,5 +1,6 @@
 //! Tabs (squeal/tabs.lua): the list nvim sends, ⌘1…⌘9 / <C-Tab> to move,
-//! ⌘W to close (windows stay; unsaved text asks first).
+//! ⌘W to close (windows stay; unsaved text asks first; the last tab closes
+//! the window).
 
 use super::Live;
 use crate::tabs::Tabs;
@@ -179,4 +180,63 @@ fn restoring_a_session_reopens_tabs() {
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// nvim has quit (squeal closes the window then): its channel is closed.
+fn quits(nv: &Live) -> bool {
+    use std::sync::mpsc::RecvTimeoutError;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < until {
+        if let Err(RecvTimeoutError::Disconnected) =
+            nv.cmds.recv_timeout(Duration::from_millis(200))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn cmd_w_on_the_last_tab_closes_the_window() {
+    let Some(nv) = Live::start() else {
+        eprintln!("nvim not found, skipping");
+        return;
+    };
+    nv.bootstrap();
+    let dir = std::env::temp_dir().join(format!("squeal-lasttab-{}", std::process::id()));
+    nv.nvim.exec_lua(
+        "vim.cmd.edit(...)",
+        vec![dir.join("only.sql").to_string_lossy().as_ref().into()],
+    );
+    tabs_until(&nv, "one tab", |t| current_name(t) == Some("only.sql"));
+    // Unsaved text asks first: Cancel keeps it all.
+    nv.nvim.exec_lua(
+        "vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'x' })",
+        vec![],
+    );
+    tabs_until(&nv, "it's modified", |t| t.list.iter().any(|x| x.modified));
+    nv.nvim.input("<D-w>");
+    nv.nvim.input("c");
+    assert_eq!(
+        eval(&nv, "return #require('squeal.tabs').list()"),
+        "1",
+        "cancelled"
+    );
+    // Don't save: the tab, then the window.
+    nv.nvim.input("<D-w>");
+    nv.nvim.input("D");
+    assert!(quits(&nv), "nvim quit");
+}
+
+#[test]
+fn cmd_w_with_no_tabs_closes_the_window() {
+    let Some(nv) = Live::start() else {
+        eprintln!("nvim not found, skipping");
+        return;
+    };
+    nv.bootstrap();
+    nv.sync();
+    // Only the empty [No Name] (the bar hides it): nothing to close but the window.
+    nv.nvim.input("<D-w>");
+    assert!(quits(&nv), "nvim quit");
 }

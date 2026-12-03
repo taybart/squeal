@@ -60,10 +60,11 @@ fn main() {
 
     Application::new().run(move |cx: &mut App| {
         menu::bind_keys(cx);
-        menu::set(cx, &settings::Settings::default(), None, &Vec::new());
+        menu::set(cx, &settings::Settings::default(), &[], None, &Vec::new());
         cx.on_action(|_: &menu::NewWindow, cx| {
             open_workspace(cx, Vec::new(), None);
         });
+        cx.on_action(|a: &menu::FolderWindow, cx| open_folder_window(cx, a.folder.clone()));
         // Every window that was open last time, where it was; the first one
         // gets the files named on the command line.
         let path = session::path();
@@ -74,7 +75,7 @@ fn main() {
         }
         for (i, s) in saved.into_iter().enumerate() {
             let files = if i == 0 { args.clone() } else { Vec::new() };
-            if !open_workspace(cx, files, Some(s)) && i == 0 {
+            if open_workspace(cx, files, Some(s)).is_none() && i == 0 {
                 std::process::exit(1);
             }
         }
@@ -84,10 +85,35 @@ fn main() {
     rpc::kill_all();
 }
 
+/// A new window showing just the connections in `folder` (empty: all).
+pub fn open_folder_window(cx: &mut App, folder: Vec<String>) {
+    let s = session::Session {
+        folder,
+        ..Default::default()
+    };
+    open_workspace(cx, Vec::new(), Some(s));
+}
+
+/// A new window connected to `name` (a connection, or a URI), showing the
+/// connections in `folder` like the window it came from.
+pub fn open_connection_window(cx: &mut App, name: String, folder: Vec<String>) {
+    let s = session::Session {
+        folder,
+        ..Default::default()
+    };
+    if let Some(w) = open_workspace(cx, Vec::new(), Some(s)) {
+        let _ = w.update(cx, |v, _, _| v.connect_on_start(name));
+    }
+}
+
 /// A main window with its own nvim (its tabs) and db worker; its panes
 /// can pop out into windows of their own. `files` go to nvim (they replace
-/// the restored tabs). False if nvim didn't start.
-pub fn open_workspace(cx: &mut App, files: Vec<String>, restore: Option<session::Session>) -> bool {
+/// the restored tabs). None if nvim didn't start.
+pub fn open_workspace(
+    cx: &mut App,
+    files: Vec<String>,
+    restore: Option<session::Session>,
+) -> Option<gpui::WindowHandle<NvimView>> {
     let (nvim, stdout) = match rpc::spawn(&files) {
         Ok((nvim, child, stdout)) => {
             rpc::keep(child);
@@ -95,7 +121,7 @@ pub fn open_workspace(cx: &mut App, files: Vec<String>, restore: Option<session:
         }
         Err(e) => {
             eprintln!("failed to start nvim: {e}");
-            return false;
+            return None;
         }
     };
 
@@ -185,9 +211,11 @@ pub fn open_workspace(cx: &mut App, files: Vec<String>, restore: Option<session:
             view
         },
     );
-    if let Err(e) = opened {
-        eprintln!("squeal: couldn't open a window: {e}");
-        return false;
+    match opened {
+        Ok(w) => Some(w),
+        Err(e) => {
+            eprintln!("squeal: couldn't open a window: {e}");
+            None
+        }
     }
-    true
 }

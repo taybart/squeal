@@ -262,12 +262,52 @@ impl App {
     /// The connection list changed outside a settings load.
     fn connections_changed(&mut self) {
         self.settings_seq += 1;
-        let names: Vec<String> = self
-            .settings
+        self.send_connection_names();
+    }
+
+    /// Completion for `:Squeal connect` (this window's connections) and
+    /// `:Squeal folder` (every folder).
+    pub(super) fn send_connection_names(&self) {
+        let names: Vec<String> = self.connections().map(|c| c.name.clone()).collect();
+        set_completion(&self.nvim, "connections", &names);
+        let folders: Vec<String> = settings::folders(&self.settings.connections)
+            .iter()
+            .map(|f| f.join(":"))
+            .collect();
+        set_completion(&self.nvim, "folders", &folders);
+    }
+
+    /// Whether this window shows `c`: it's in the window's folder (or
+    /// under it), or a URI connected to here.
+    pub fn in_scope(&self, c: &Connection) -> bool {
+        c.source == Source::Temp || c.folder.starts_with(&self.scope)
+    }
+
+    /// The connections this window shows (the launcher, the Connection menu).
+    pub fn connections(&self) -> impl Iterator<Item = &Connection> {
+        self.settings
             .connections
             .iter()
-            .map(|c| c.name.clone())
-            .collect();
-        set_completion(&self.nvim, "connections", &names);
+            .filter(|c| self.in_scope(c))
+    }
+
+    /// `:Squeal folder [path]`: show only the connections in `path` here
+    /// (empty: all of them). A connection named outright still connects.
+    pub fn set_scope(&mut self, path: &str) {
+        let folder = settings::folder_path(path);
+        if !folder.is_empty() && !settings::folders(&self.settings.connections).contains(&folder) {
+            return self.nvim.echo(
+                &format!("squeal: no folder '{}'", folder.join(":")),
+                "ErrorMsg",
+            );
+        }
+        let what = if folder.is_empty() {
+            "all connections".to_string()
+        } else {
+            format!("folder {}", folder.join(":"))
+        };
+        self.scope = folder;
+        self.connections_changed();
+        self.nvim.echo(&format!("this window: {what}"), "Normal");
     }
 }

@@ -67,11 +67,26 @@ mod macos {
         }
     }
 
-    /// (read end, write end).
+    /// (read end, write end), both close-on-exec. Without that, a process
+    /// another thread starts meanwhile (nvim for a new window, ssh, a test's
+    /// nvim) inherits the write end of op's stdout, and reading it never
+    /// sees EOF until that process exits. (macOS has no pipe2, so there's a
+    /// moment before fcntl; std's own pipes have the same one.) The child
+    /// still gets its 0–2: dup2 clears the flag on the copy.
     fn pipe() -> std::io::Result<(RawFd, RawFd)> {
         let mut fds = [0; 2];
         if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
             return Err(Error::last_os_error());
+        }
+        for fd in fds {
+            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+                let e = Error::last_os_error();
+                unsafe {
+                    libc::close(fds[0]);
+                    libc::close(fds[1]);
+                }
+                return Err(e);
+            }
         }
         Ok((fds[0], fds[1]))
     }

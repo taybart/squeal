@@ -5,7 +5,11 @@
 //! it into nvim's cmdline (editing a file, the settings), `<Esc>` closes it
 //! into the editor. Painted on the cell grid over the dimmed window, like
 //! the connection form (`paint.rs`). `<C-x>` deletes a connection (from
-//! connections.lua, after a `y`).
+//! connections.lua, after a `y`). Folders are rows too (after the
+//! connections, matched by their path like names): ↵ on one makes this
+//! window show just that folder. ⌘N opens the selected row in a new window
+//! instead, and ⇧⌘N a new connection in its folder (the view asks, through
+//! `for_new_window` / `selected_folder`, since those keys are the app's).
 
 mod fuzzy;
 mod paint;
@@ -51,7 +55,19 @@ pub enum Item {
     Clip,
     /// Index into `entries`, and the matched char positions in its name.
     Conn(usize, Vec<usize>),
+    /// Index into `folders`, and the matched char positions in its path.
+    Folder(usize, Vec<usize>),
     New,
+}
+
+/// What ⌘N in the launcher opens a new window with.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NewWindow {
+    /// Connected to this (a name, or the clipboard's URI).
+    Connect(String),
+    /// Showing just this folder.
+    Folder(Vec<String>),
+    Empty,
 }
 
 #[derive(Debug, PartialEq)]
@@ -67,6 +83,8 @@ pub enum LauncherOutcome {
     Close,
     /// Close, into nvim's cmdline.
     Cmdline,
+    /// Show just this folder's connections in this window.
+    Folder(Vec<String>),
     /// Remove a connection (connections.lua, or an unsaved one); confirmed.
     Delete(String),
     /// Show a message in nvim's message area.
@@ -77,6 +95,8 @@ pub enum LauncherOutcome {
 pub struct Launcher {
     pub query: String,
     entries: Vec<ConnEntry>,
+    /// Folders to offer (the ones under the window's own, if it has one).
+    folders: Vec<Vec<String>>,
     active: Option<String>,
     clip_uri: Option<String>,
     items: Vec<Item>,
@@ -138,6 +158,42 @@ impl Launcher {
 
     pub fn entry(&self, i: usize) -> &ConnEntry {
         &self.entries[i]
+    }
+
+    /// The folders it offers; the cursor stays where it was.
+    pub fn set_folders(&mut self, folders: Vec<Vec<String>>) {
+        let keep = self.selected_name();
+        self.folders = folders;
+        self.refilter(keep);
+    }
+
+    pub fn folder(&self, i: usize) -> &[String] {
+        &self.folders[i]
+    }
+
+    /// How many connections are in folder `i` (and the ones in it).
+    pub fn folder_count(&self, i: usize) -> usize {
+        let f = &self.folders[i];
+        self.entries
+            .iter()
+            .filter(|e| e.folder.starts_with(f))
+            .count()
+    }
+
+    /// How well every word of the query matches folder `f`'s path
+    /// (`work:prod`), and where.
+    fn rank_folder(&self, f: &[String]) -> Option<(i32, Vec<usize>)> {
+        let path = f.join(":");
+        let mut total = 0;
+        let mut hits = Vec::new();
+        for word in self.query.split_whitespace() {
+            let (s, p) = fuzzy::score(word, &path, usize::MAX)?;
+            total += s + 20;
+            hits.extend(p);
+        }
+        hits.sort_unstable();
+        hits.dedup();
+        Some((total, hits))
     }
 
     pub fn active(&self) -> Option<&str> {
@@ -202,15 +258,21 @@ impl Launcher {
         }
         if self.query.trim().is_empty() {
             items.extend((0..self.entries.len()).map(|i| Item::Conn(i, Vec::new())));
+            items.extend((0..self.folders.len()).map(|i| Item::Folder(i, Vec::new())));
         } else {
-            let mut ranked: Vec<(i32, usize, Vec<usize>)> = self
+            // (score, folders first on a tie (a name starts with its folders), index, item)
+            let mut ranked: Vec<(i32, usize, usize, Item)> = self
                 .entries
                 .iter()
                 .enumerate()
-                .filter_map(|(i, e)| self.rank(e).map(|(s, p)| (s, i, p)))
+                .filter_map(|(i, e)| self.rank(e).map(|(s, p)| (s, 1, i, Item::Conn(i, p))))
                 .collect();
-            ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-            items.extend(ranked.into_iter().map(|(_, i, p)| Item::Conn(i, p)));
+            ranked.extend(self.folders.iter().enumerate().filter_map(|(i, f)| {
+                self.rank_folder(f)
+                    .map(|(s, p)| (s, 0, i, Item::Folder(i, p)))
+            }));
+            ranked.sort_by(|a, b| b.0.cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+            items.extend(ranked.into_iter().map(|(.., item)| item));
         }
         items.push(Item::New);
         self.items = items;
@@ -260,6 +322,7 @@ impl Launcher {
         match self.items.get(self.cursor) {
             Some(Item::Clip) => LauncherOutcome::Connect(self.clip_uri.clone().unwrap_or_default()),
             Some(Item::Conn(i, _)) => LauncherOutcome::Connect(self.entries[*i].name.clone()),
+            Some(Item::Folder(i, _)) => LauncherOutcome::Folder(self.folders[*i].clone()),
             Some(Item::New) | None => LauncherOutcome::New(Vec::new()),
         }
     }
@@ -320,13 +383,6 @@ impl Launcher {
                     Source::Squeal => self.confirm_delete = Some(e.name.clone()),
                 }
             }
-            "<D-n>" => {
-                let folder = match self.items.get(self.cursor) {
-                    Some(Item::Conn(i, _)) => self.entries[*i].folder.clone(),
-                    _ => Vec::new(),
-                };
-                return LauncherOutcome::New(folder);
-            }
             "<Space>" => self.type_text(" "),
             "<lt>" => self.type_text("<"),
             "<Bslash>" => self.type_text("\\"),
@@ -354,6 +410,25 @@ impl Launcher {
         }
         self.cursor = self.top + r;
         LauncherOutcome::None
+    }
+
+    /// ⌘N: what a new window should open with, for the selected row.
+    pub fn for_new_window(&self) -> NewWindow {
+        match self.items.get(self.cursor) {
+            Some(Item::Conn(i, _)) => NewWindow::Connect(self.entries[*i].name.clone()),
+            Some(Item::Clip) => NewWindow::Connect(self.clip_uri.clone().unwrap_or_default()),
+            Some(Item::Folder(i, _)) => NewWindow::Folder(self.folders[*i].clone()),
+            Some(Item::New) | None => NewWindow::Empty,
+        }
+    }
+
+    /// ⇧⌘N: the folder a new connection goes in (the selected row's).
+    pub fn selected_folder(&self) -> Vec<String> {
+        match self.items.get(self.cursor) {
+            Some(Item::Conn(i, _)) => self.entries[*i].folder.clone(),
+            Some(Item::Folder(i, _)) => self.folders[*i].clone(),
+            _ => Vec::new(),
+        }
     }
 
     pub fn scroll(&mut self, lines: isize) {

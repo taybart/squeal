@@ -268,6 +268,27 @@ pub struct Connection {
     pub folder: Vec<String>,
 }
 
+/// A folder as typed (`work:prod`, `work/prod`, ` work `): its path.
+pub fn folder_path(text: &str) -> Vec<String> {
+    text.split([':', '/'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Every folder that holds a connection (and the ones above them), as
+/// paths, sorted.
+pub fn folders(conns: &[Connection]) -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = conns
+        .iter()
+        .flat_map(|c| (1..=c.folder.len()).map(|n| c.folder[..n].to_vec()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// A connection's full name: its folders, then its own, joined by `:`
 /// (`acme:local`). That's how it's picked everywhere, so `prod` can be
 /// in more than one folder.

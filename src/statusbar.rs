@@ -252,11 +252,14 @@ impl StatusBar {
     }
 }
 
-/// Window title: the connection, then nvim's title.
-pub fn title(active: Option<&str>, nvim: Option<&str>) -> Option<String> {
+/// Window title: the connection, then nvim's title. A window that shows
+/// one folder (`scope`, `work:prod`) says so while nothing is connected
+/// (a connection's own name starts with its folders).
+pub fn title(scope: &str, active: Option<&str>, nvim: Option<&str>) -> Option<String> {
     match (active, nvim.filter(|t| !t.is_empty())) {
         (Some(a), Some(n)) => Some(format!("{a} — {n}")),
         (Some(a), None) => Some(format!("{a} — squeal")),
+        (None, n) if !scope.is_empty() => Some(format!("{scope} — {}", n.unwrap_or("squeal"))),
         (None, n) => n.map(str::to_string),
     }
 }
@@ -313,11 +316,19 @@ mod tests {
         assert_eq!(duration(Duration::from_millis(1500)), "1.5 s");
         assert_eq!(duration(Duration::from_secs(125)), "2m 05s");
         assert_eq!(
-            title(Some("api"), Some("q.sql")).as_deref(),
+            title("", Some("api"), Some("q.sql")).as_deref(),
             Some("api — q.sql")
         );
-        assert_eq!(title(Some("api"), None).as_deref(), Some("api — squeal"));
-        assert_eq!(title(None, Some("q.sql")).as_deref(), Some("q.sql"));
+        assert_eq!(
+            title("", Some("api"), None).as_deref(),
+            Some("api — squeal")
+        );
+        assert_eq!(title("", None, Some("q.sql")).as_deref(), Some("q.sql"));
+        assert_eq!(title("work", None, None).as_deref(), Some("work — squeal"));
+        assert_eq!(
+            title("work", Some("work:api"), None).as_deref(),
+            Some("work:api — squeal")
+        );
         assert_eq!(first_line("\n  boom\nmore"), "boom");
     }
 }

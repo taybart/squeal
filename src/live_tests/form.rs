@@ -105,9 +105,9 @@ fn form_tests_saves_edits_and_deletes() {
         assert!(!ws.field_open());
     };
 
-    // ⌘N in the launcher (open at startup) opens a new form.
+    // ⇧⌘N with the launcher open (at startup) opens a new form in place of it.
     assert!(ws.launcher.is_some());
-    ws.launcher_key("<D-n>", &mut app);
+    ws.new_connection(&app);
     assert!(ws.launcher.is_none() && ws.form.is_some());
     // The name clashes with config.lua's.
     fill(&mut ws, &mut app, Row::Name, "pg dev");

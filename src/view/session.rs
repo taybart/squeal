@@ -89,6 +89,7 @@ impl NvimView {
                 s.current = None;
             }
             self.pane_bounds = s.windows.clone();
+            self.app.scope = s.folder.clone();
             self.ws.restore(&s.detached, s.explorer_open);
             self.app.session = Some(s);
         }
@@ -124,6 +125,7 @@ impl NvimView {
             active: self.app.active.clone(),
             tabs,
             current,
+            folder: self.app.scope.clone(),
         }
     }
 

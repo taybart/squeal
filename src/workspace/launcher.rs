@@ -9,20 +9,44 @@ use crate::settings::uri;
 
 impl Workspace {
     pub fn open_launcher(&mut self, app: &App) {
-        let entries = app
-            .settings
-            .connections
-            .iter()
-            .map(ConnEntry::from)
-            .collect();
+        let entries = app.connections().map(ConnEntry::from).collect();
+        let folders = Self::launcher_folders(app);
         // `default_connection` may name one by its own name alone (`local` for `acme:local`).
         let default = app
             .settings
             .default_connection
             .as_deref()
             .map(|d| app.settings.connection(d).map_or(d, |c| c.name.as_str()));
-        self.launcher = Some(Launcher::new(entries, app.active.clone(), default));
+        let mut l = Launcher::new(entries, app.active.clone(), default);
+        l.set_folders(folders);
+        self.launcher = Some(l);
         self.place_launcher();
+    }
+
+    /// The folders the launcher offers: those under the window's own.
+    fn launcher_folders(app: &App) -> Vec<Vec<String>> {
+        let conns: Vec<crate::settings::Connection> = app.connections().cloned().collect();
+        crate::settings::folders(&conns)
+            .into_iter()
+            .filter(|f| f.len() > app.scope.len())
+            .collect()
+    }
+
+    /// ⌘N with the launcher open: close it, and say what the new window is for.
+    pub fn launcher_new_window(&mut self) -> Option<crate::launcher::NewWindow> {
+        let w = self.launcher.take()?.for_new_window();
+        self.set_focus(Focus::Editor);
+        Some(w)
+    }
+
+    /// ⇧⌘N: the connection form, in the launcher's selected folder if it's open.
+    pub fn new_connection(&mut self, app: &App) {
+        let folder = self
+            .launcher
+            .take()
+            .map(|l| l.selected_folder())
+            .unwrap_or_default();
+        self.open_new_form(app, &folder);
     }
 
     /// ⌘O / Show Connections: open it, or close it if it's open.
@@ -53,13 +77,8 @@ impl Workspace {
             return;
         };
         if settings_changed {
-            l.set_entries(
-                app.settings
-                    .connections
-                    .iter()
-                    .map(ConnEntry::from)
-                    .collect(),
-            );
+            l.set_entries(app.connections().map(ConnEntry::from).collect());
+            l.set_folders(Self::launcher_folders(app));
         }
         l.set_active(app.active.clone());
         self.place_launcher();
@@ -112,6 +131,12 @@ impl Workspace {
             LauncherOutcome::New(folder) => {
                 self.launcher = None;
                 self.open_new_form(app, &folder);
+            }
+            LauncherOutcome::Folder(folder) => {
+                // This window shows just it: pick one of its connections.
+                app.set_scope(&folder.join(":"));
+                self.open_launcher(app);
+                return Action::None;
             }
             LauncherOutcome::Edit(name) => {
                 self.launcher = None;

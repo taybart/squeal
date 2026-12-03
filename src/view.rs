@@ -381,11 +381,35 @@ impl NvimView {
             menu::set(
                 cx,
                 &self.app.settings,
+                &self.app.scope,
                 self.app.active.as_deref(),
                 &menu_for.2,
             );
             self.menu_for = menu_for;
         }
+    }
+
+    /// ⌘N: with the launcher open, a new window for its selected row (a
+    /// connection, a folder); else the app's plain new window.
+    pub(super) fn new_window(&mut self, cx: &mut Context<Self>) {
+        use crate::launcher::NewWindow;
+        let Some(w) = self.ws.launcher_new_window() else {
+            cx.propagate();
+            return;
+        };
+        let scope = self.app.scope.clone();
+        cx.defer(move |cx| match w {
+            NewWindow::Connect(name) => crate::open_connection_window(cx, name, scope),
+            NewWindow::Folder(folder) => crate::open_folder_window(cx, folder),
+            NewWindow::Empty => crate::open_folder_window(cx, scope),
+        });
+        self.report_focus();
+        cx.notify();
+    }
+
+    /// Connect to `name` once settings have loaded (a window opened for it).
+    pub fn connect_on_start(&mut self, name: String) {
+        self.app.connect_on_start(name);
     }
 
     /// Whether this window, or one of its pane windows, is the one in front.
@@ -443,7 +467,7 @@ impl NvimView {
         if any.is::<menu::OpenSettings>() {
             self.menu_then(cx, |v| v.app.open_settings(), Some(Focus::Editor));
         } else if any.is::<menu::NewConnection>() {
-            self.menu_then(cx, |v| v.ws.open_new_form(&v.app, &[]), None);
+            self.menu_then(cx, |v| v.ws.new_connection(&v.app), None);
         } else if any.is::<menu::EditConnection>() {
             self.menu_then(
                 cx,
@@ -475,6 +499,8 @@ impl NvimView {
         } else if let Some(a) = any.downcast_ref::<menu::TogglePaneWindow>() {
             let pane = a.pane;
             self.menu_then(cx, |v| v.app.window_request = Some(pane), None);
+        } else if any.is::<menu::AllConnections>() {
+            self.menu_then(cx, |v| v.app.set_scope(""), None);
         } else if any.is::<menu::Quit>() {
             self.lat.borrow().report("final");
             cx.quit();
@@ -826,7 +852,11 @@ impl Render for NvimView {
         }
 
         let nvim_title = self.frame.as_ref().and_then(|f| f.title.as_deref());
-        if let Some(t) = crate::statusbar::title(self.app.active.as_deref(), nvim_title) {
+        if let Some(t) = crate::statusbar::title(
+            &self.app.scope.join(":"),
+            self.app.active.as_deref(),
+            nvim_title,
+        ) {
             if self.title.as_ref() != Some(&t) {
                 window.set_window_title(&t);
                 self.title = Some(t);
@@ -913,6 +943,8 @@ impl Render for NvimView {
             .on_action(cx.listener(|v, a: &menu::Connect, _, cx| v.menu_action(a, cx)))
             .on_action(cx.listener(|v, a: &menu::TogglePane, _, cx| v.menu_action(a, cx)))
             .on_action(cx.listener(|v, a: &menu::TogglePaneWindow, _, cx| v.menu_action(a, cx)))
+            .on_action(cx.listener(|v, a: &menu::AllConnections, _, cx| v.menu_action(a, cx)))
+            .on_action(cx.listener(|v, _: &menu::NewWindow, _, cx| v.new_window(cx)))
             .on_action(cx.listener(|v, a: &menu::Quit, _, cx| v.menu_action(a, cx)))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))

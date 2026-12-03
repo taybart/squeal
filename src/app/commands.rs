@@ -122,6 +122,7 @@ impl App {
                 self.launcher_request = true
             }
             "connect" => self.connect(&cmd.args.join(" ")),
+            "folder" => self.set_scope(&cmd.args.join(" ")),
             "reconnect" => {
                 self.reconnect(Some(cmd.args.join(" ")).filter(|n| !n.trim().is_empty()))
             }

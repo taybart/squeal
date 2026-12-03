@@ -672,6 +672,7 @@ impl Render for PaneWindow {
             .on_action(cx.listener(|w, a: &menu::Connect, _, cx| w.menu_action(a, cx)))
             .on_action(cx.listener(|w, a: &menu::TogglePane, _, cx| w.menu_action(a, cx)))
             .on_action(cx.listener(|w, a: &menu::TogglePaneWindow, _, cx| w.menu_action(a, cx)))
+            .on_action(cx.listener(|w, a: &menu::AllConnections, _, cx| w.menu_action(a, cx)))
             .on_action(cx.listener(|w, a: &menu::Quit, _, cx| w.menu_action(a, cx)));
         let Some(main) = self.main.upgrade() else {
             return root;

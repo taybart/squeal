@@ -424,3 +424,17 @@ fn config_file_name() {
         s.warnings
     );
 }
+
+#[test]
+fn folders_and_folder_paths() {
+    assert_eq!(folder_path(" work:prod "), ["work", "prod"]);
+    assert_eq!(folder_path("work/prod/"), ["work", "prod"]);
+    assert!(folder_path("").is_empty());
+    let c = |folder: &[&str]| Connection {
+        folder: folder.iter().map(|s| s.to_string()).collect(),
+        ..crate::db::driver_tests::conn("m", DbKind::Sqlite)
+    };
+    let all = folders(&[c(&["work", "prod"]), c(&["work"]), c(&[]), c(&["home"])]);
+    let all: Vec<String> = all.iter().map(|f| f.join(":")).collect();
+    assert_eq!(all, ["home", "work", "work:prod"]);
+}

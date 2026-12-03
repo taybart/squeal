@@ -132,9 +132,22 @@ end
 
 --- Close tab `b` (the current one by default), asking first about unsaved
 --- changes. The windows showing it stay open, on the next tab.
+-- Nothing left to close: the window goes. Quitting nvim closes squeal's
+-- window (squeal itself, when it's the last); anything unsaved asks first.
+local function close_window()
+  vim.schedule(function() pcall(vim.cmd, 'confirm qall') end)
+end
+
+-- Close tab `b`, asking about unsaved text. ⌘W (no `b`: the current tab)
+-- on the last tab, or with none open, closes the window too; a middle click
+-- on the last tab leaves an empty one.
 function M.close(b)
+  local key = b == nil
   b = b or M.current
-  if not is_tab(b) then return end
+  if not is_tab(b) then
+    if key and #M.list() == 0 then close_window() end
+    return
+  end
   local name = label(b) ~= '' and label(b) or '[No Name]'
   if M.modified(b) then
     local file = vim.bo[b].buftype == '' and vim.api.nvim_buf_get_name(b) ~= ''
@@ -153,6 +166,13 @@ function M.close(b)
   local l = M.list()
   local i = index_of(l, b)
   local next = l[i + 1] or l[i - 1]
+  if key and not next then
+    -- The last tab: it goes (as answered above, so it isn't reopened next
+    -- launch), then the window.
+    pcall(vim.cmd, (vim.bo[b].buftype ~= '' and 'bwipeout! ' or 'bdelete! ') .. b)
+    close_window()
+    return
+  end
   for _, w in ipairs(vim.fn.win_findbuf(b)) do
     if normal_win(w) then
       if next then
