@@ -51,7 +51,7 @@ impl Workspace {
 
     /// ⌘O / Show Connections: open it, or close it if it's open.
     pub fn toggle_launcher(&mut self, app: &App) {
-        if self.launcher.take().is_none() && self.form.is_none() {
+        if self.launcher.take().is_none() && !self.modal() {
             self.open_launcher(app);
         }
     }

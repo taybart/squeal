@@ -1,0 +1,146 @@
+//! Running statements that have `{variables}` (`crate::vars`): ask for
+//! their values in a form first, then fill them in and run. The last
+//! values are remembered per connection and query (a saved query's file,
+//! or the buffer it ran from), in `vars.json` in the state dir.
+
+use super::App;
+use crate::settings::Connection;
+use crate::vars::{self, form::VarsForm, Var};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// A run waiting on its variables' values.
+pub(super) struct PendingVars {
+    conn: Connection,
+    stmts: Vec<String>,
+    tab: Option<i64>,
+    /// What the values are remembered under.
+    key: String,
+    vars: Vec<Var>,
+}
+
+/// Remembered values: "<connection>\u{1f}<query>" → name → value.
+pub(super) type Remembered = HashMap<String, HashMap<String, String>>;
+
+fn remembered_path() -> Option<PathBuf> {
+    // Tests never touch the real state dir.
+    (!cfg!(test)).then(|| crate::commands::state_dir().join("vars.json"))
+}
+
+fn load_remembered() -> Remembered {
+    remembered_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+impl App {
+    /// Run `stmts` on `conn` into `tab`'s grid: production asks first
+    /// about changes. Statements with variables ask for their values
+    /// before that (`key` and `title` name the query for the form).
+    pub(super) fn run_checked(
+        &mut self,
+        conn: Connection,
+        stmts: Vec<String>,
+        tab: Option<i64>,
+        key: String,
+        title: String,
+    ) {
+        let text = stmts.join("\n");
+        let found = match vars::find(&text) {
+            Ok(v) => v,
+            Err(e) => return self.nvim.echo(&format!("squeal: {e}"), "ErrorMsg"),
+        };
+        if found.is_empty() {
+            return self.run_now(conn, stmts, tab);
+        }
+        let mem_key = format!("{}\u{1f}{key}", conn.name);
+        let mem = self
+            .remembered
+            .get_or_insert_with(load_remembered)
+            .get(&mem_key)
+            .cloned()
+            .unwrap_or_default();
+        let values = found
+            .iter()
+            .map(|v| mem.get(&v.name).cloned().unwrap_or_default())
+            .collect();
+        self.vars_request = Some(VarsForm::new(
+            title,
+            conn.name.clone(),
+            conn.production,
+            text,
+            found.clone(),
+            values,
+        ));
+        self.pending_vars = Some(PendingVars {
+            conn,
+            stmts,
+            tab,
+            key: mem_key,
+            vars: found,
+        });
+    }
+
+    /// Run as is: production asks before anything that changes data.
+    pub(super) fn run_now(&mut self, conn: Connection, stmts: Vec<String>, tab: Option<i64>) {
+        if conn.production && stmts.iter().any(|s| crate::sql::changes_data(s)) {
+            return self.confirm_run(conn, stmts, tab);
+        }
+        self.run_statements(&conn, stmts, tab);
+    }
+
+    /// The form's Run: fill the values in, remember them, and run.
+    pub fn vars_submit(&mut self, values: HashMap<String, String>) {
+        let Some(p) = self.pending_vars.take() else {
+            return;
+        };
+        let lits = match vars::literals(&p.vars, &values) {
+            Ok(l) => l,
+            Err(e) => return self.nvim.echo(&format!("squeal: {e}"), "ErrorMsg"),
+        };
+        // Only what was typed: a default stays a default.
+        let typed: HashMap<String, String> = values.into_iter().filter(|(_, v)| !v.is_empty()).collect();
+        self.remembered.get_or_insert_with(load_remembered).insert(p.key, typed);
+        self.save_remembered();
+        let stmts = p.stmts.iter().map(|s| vars::fill(s, &lits)).collect();
+        self.run_now(p.conn, stmts, p.tab);
+    }
+
+    /// A saved query moved: its remembered values go with it.
+    pub(super) fn vars_renamed(&mut self, old: &str, new: &str) {
+        let mem = self.remembered.get_or_insert_with(load_remembered);
+        let moved: Vec<String> = mem.keys().filter(|k| k.ends_with(&format!("\u{1f}{old}"))).cloned().collect();
+        if moved.is_empty() {
+            return;
+        }
+        for k in moved {
+            if let Some(v) = mem.remove(&k) {
+                let conn = k.split('\u{1f}').next().unwrap_or_default();
+                mem.insert(format!("{conn}\u{1f}{new}"), v);
+            }
+        }
+        self.save_remembered();
+    }
+
+    fn save_remembered(&self) {
+        let (Some(path), Some(mem)) = (remembered_path(), self.remembered.as_ref()) else {
+            return;
+        };
+        let text = serde_json::to_string_pretty(mem).unwrap_or_default();
+        if let Err(e) = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| std::fs::write(&path, text))
+        {
+            eprintln!("squeal: couldn't remember values in {}: {e}", path.display());
+        }
+    }
+
+    /// The form's Cancel.
+    pub fn vars_cancel(&mut self) {
+        if self.pending_vars.take().is_some() {
+            self.nvim.echo("squeal: not run", "WarningMsg");
+        }
+    }
+}

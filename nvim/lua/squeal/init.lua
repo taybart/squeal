@@ -190,7 +190,7 @@ function M.pick()
   end)
 end
 
--- A pane's `:` sets g:squeal_cmdline_from ('results' / 'explorer'). From
+-- A pane's `:` sets g:squeal_cmdline_from ('results' / 'explorer' / 'saved'). From
 -- the grid `:w` saves its edits, after a confirm dialog, instead of the
 -- buffer; from either pane `:bd` (`:bw`, `:bun`, `:bp | bd #`...) hides the
 -- pane instead of deleting the editor's buffer.
@@ -209,7 +209,7 @@ end
 local function pane_cmdline(ev)
   local from = vim.g.squeal_cmdline_from
   vim.g.squeal_cmdline_from = nil
-  if (from ~= 'results' and from ~= 'explorer') or vim.v.event.cmdtype ~= ':' or vim.v.event.abort then return end
+  if (from ~= 'results' and from ~= 'explorer' and from ~= 'saved') or vim.v.event.cmdtype ~= ':' or vim.v.event.abort then return end
   local line = vim.fn.getcmdline()
   local action
   if from == 'results' and write_cmds[(line:gsub('%s', ''))] then
@@ -249,6 +249,8 @@ function M.setup(subs)
   map({ 'x' }, '<D-CR>', ':Squeal run<CR>', 'squeal: run selection')
   map({ 'n', 'i', 'x' }, '<D-S-CR>', '<Cmd>%Squeal run<CR>', 'squeal: run buffer')
   map({ 'n', 'i' }, '<D-e>', '<Cmd>Squeal scratch<CR>', 'squeal: scratch pad')
+  map({ 'n', 'i' }, '<D-S-s>', '<Cmd>Squeal savequery<CR>', 'squeal: save statement as a query')
+  map({ 'x' }, '<D-S-s>', ':Squeal savequery<CR>', 'squeal: save selection as a query')
   map({ 'n', 'i', 'x' }, '<D-b>', '<Cmd>Squeal explorer toggle<CR>', 'squeal: show/hide the explorer')
   map({ 'n', 'i', 'x' }, '<D-j>', '<Cmd>Squeal results toggle<CR>', 'squeal: show/hide the results')
   map({ 'n', 'i', 'x' }, '<D-S-b>', '<Cmd>Squeal explorer window<CR>', 'squeal: pop out/dock the explorer')
@@ -287,6 +289,14 @@ function M.setup(subs)
   vim.api.nvim_create_autocmd('CmdlineLeave', {
     group = vim.api.nvim_create_augroup('squeal_grid_write', { clear = true }),
     callback = pane_cmdline,
+  })
+  -- Written .sql files, so a saved query edited here updates the saved pane.
+  vim.api.nvim_create_autocmd('BufWritePost', {
+    group = vim.api.nvim_create_augroup('squeal_wrote', { clear = true }),
+    pattern = '*.sql',
+    callback = function(ev)
+      M.notify({ sub = 'wrote', args = { vim.fn.fnamemodify(ev.file, ':p') } })
+    end,
   })
   -- The leader, so a pane can hand `<leader>d` to M.pane_map.
   M.notify({ sub = 'leader', args = { vim.g.mapleader or '\\' } })

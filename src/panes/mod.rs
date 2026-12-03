@@ -5,6 +5,7 @@
 
 pub mod explorer;
 pub mod results;
+pub mod saved;
 
 use crate::db::{Edit, TableRef};
 use crate::render::{hsla, CellMetrics, ResolvedFont};
@@ -16,6 +17,8 @@ pub enum Focus {
     Editor,
     Results,
     Explorer,
+    /// Saved queries, on the right.
+    Saved,
 }
 
 /// A pane that can be hidden, or live in its own window.
@@ -90,6 +93,13 @@ pub enum Outcome {
     },
     /// Open the connection launcher.
     ShowConnections,
+    /// Saved queries: run one, open it to edit, delete it (asks first), or
+    /// save the editor's statement under a name.
+    RunSaved(std::path::PathBuf),
+    OpenSaved(std::path::PathBuf),
+    DeleteSaved(std::path::PathBuf),
+    RenameSaved(std::path::PathBuf),
+    SaveQuery,
     /// Edit in an nvim field drawn over the cell (or its value in the
     /// inspector); it comes back through `ResultsView::field_done` with the
     /// same `id`. `max_height` > 1: the value wraps, and the field grows
@@ -125,6 +135,8 @@ pub fn window_motion(key: &str, from: Focus) -> Option<Focus> {
         ("j" | "<C-j>" | "<Down>", Explorer) => Results,
         ("w" | "<C-w>" | "p", Results) => Editor,
         ("w" | "<C-w>" | "p", Explorer) => Editor,
+        ("h" | "<C-h>" | "<Left>" | "w" | "<C-w>" | "p", Saved) => Editor,
+        ("j" | "<C-j>" | "<Down>", Saved) => Results,
         _ => return None,
     })
 }

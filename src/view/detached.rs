@@ -172,7 +172,7 @@ impl NvimView {
     /// Something that lives in the main window is up: a dialog, the
     /// launcher, or a right-click menu opened there.
     fn main_modal(&self) -> bool {
-        self.ws.form.is_some()
+        self.ws.modal()
             || self.ws.launcher.is_some()
             || self.ws.menu.as_ref().is_some_and(|m| m.window.is_none())
     }
@@ -189,7 +189,7 @@ impl NvimView {
         }
         let out = |p: Pane| self.ws.is_detached(p).then_some(p);
         match self.ws.focus {
-            Focus::Editor => None,
+            Focus::Editor | Focus::Saved => None,
             Focus::Explorer => out(Pane::Explorer),
             // An open field is drawn over the grid, or the inspector.
             Focus::Results if self.ws.field_in_inspector() => out(Pane::Inspector),
@@ -693,6 +693,7 @@ impl Render for PaneWindow {
             .on_action(cx.listener(|w, a: &menu::Connect, _, cx| w.menu_action(a, cx)))
             .on_action(cx.listener(|w, a: &menu::TogglePane, _, cx| w.menu_action(a, cx)))
             .on_action(cx.listener(|w, a: &menu::TogglePaneWindow, _, cx| w.menu_action(a, cx)))
+            .on_action(cx.listener(|w, a: &menu::ToggleSaved, _, cx| w.menu_action(a, cx)))
             .on_action(cx.listener(|w, a: &menu::AllConnections, _, cx| w.menu_action(a, cx)))
             .on_action(cx.listener(|w, a: &menu::Quit, _, cx| w.menu_action(a, cx)));
         let Some(main) = self.main.upgrade() else {

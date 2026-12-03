@@ -9,6 +9,9 @@ use crate::settings;
 
 impl App {
     pub fn handle(&mut self, cmd: &AppCommand) {
+        if self.handle_saved(cmd) {
+            return;
+        }
         let nvim = &self.nvim;
         match cmd.sub.as_str() {
             "run" => {
@@ -19,11 +22,14 @@ impl App {
                 if stmts.is_empty() {
                     return nvim.echo("squeal: no statement under cursor", "WarningMsg");
                 }
-                // A production connection asks before anything that changes data.
-                if conn.production && stmts.iter().any(|s| crate::sql::changes_data(s)) {
-                    return self.confirm_run(conn, stmts, cmd.buf);
-                }
-                self.run_statements(&conn, stmts, cmd.buf);
+                // Values for {variables} are remembered per buffer.
+                let key = match (cmd.file.is_empty(), cmd.buf) {
+                    (false, _) => cmd.file.clone(),
+                    (true, Some(b)) => format!("buffer {b}"),
+                    (true, None) => String::new(),
+                };
+                let title = if stmts.len() > 1 { "Run script" } else { "Run statement" };
+                self.run_checked(conn, stmts, cmd.buf, key, title.into());
             }
             // Internal: the production dialog's answer.
             "run_confirmed" => {
@@ -179,6 +185,7 @@ impl App {
             "focus" => match cmd.args.first().map(String::as_str) {
                 Some("h") => self.focus_request = Some(Focus::Explorer),
                 Some("j") => self.focus_request = Some(Focus::Results),
+                Some("l") => self.focus_right = true,
                 _ => {}
             },
             // Internal: <C-w><Space> (squeal/init.lua), with nvim's windows.

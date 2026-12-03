@@ -1,0 +1,446 @@
+//! The form that asks for a statement's variables before it runs: one row
+//! per variable (an nvim field, like the connection form's), the SQL with
+//! the values filled in under them, Cancel / Run. It opens on the first
+//! field to fill; `<CR>` on the last one runs, as does `⌘↵`.
+
+use super::{literals, Var};
+use crate::panes::{clip, Painter, TextStyle};
+use crate::render::hsla;
+use crate::theme::Theme;
+use gpui::{point, px, size, App, Bounds, Window};
+use std::collections::HashMap;
+
+/// Where the variable rows start, and the label column's right edge.
+const FIRST_ROW: usize = 4;
+const LABEL_W: usize = 18;
+const FIELD_X: usize = LABEL_W + 2;
+const FIELD_W: usize = 26;
+/// Most lines of SQL shown under the fields.
+const PREVIEW_MAX: usize = 8;
+pub const MAX_WIDTH: usize = 86;
+
+#[derive(Clone, Debug)]
+pub struct VarsForm {
+    /// "Run customer-orders", "Run statement".
+    pub title: String,
+    pub conn: String,
+    pub production: bool,
+    pub vars: Vec<Var>,
+    /// What's typed in each row (empty: its default, if it has one).
+    pub values: Vec<String>,
+    /// The statements as written, for the preview.
+    pub text: String,
+    pub row: usize,
+    /// The row being typed in (nvim's field is over it).
+    pub field: Option<usize>,
+    /// Run was asked for: show what's missing or wrong.
+    tried: bool,
+    /// (col, row, width, height) in window cells; set by the workspace.
+    pub rect: (usize, usize, usize, usize),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum VarsOutcome {
+    None,
+    OpenField {
+        id: String,
+        text: String,
+        width: usize,
+        start: &'static str,
+    },
+    /// Run with these typed values (by name).
+    Run(HashMap<String, String>),
+    Cancel,
+}
+
+impl VarsForm {
+    pub fn new(title: String, conn: String, production: bool, text: String, vars: Vec<Var>, values: Vec<String>) -> Self {
+        Self {
+            title,
+            conn,
+            production,
+            values: (0..vars.len()).map(|i| values.get(i).cloned().unwrap_or_default()).collect(),
+            vars,
+            text,
+            row: 0,
+            field: None,
+            tried: false,
+            rect: (0, 0, 0, 0),
+        }
+    }
+
+    fn preview_lines(&self) -> Vec<String> {
+        let lits = self.lits_so_far();
+        let filled = super::fill(&self.text, &lits);
+        let mut lines: Vec<String> = filled.lines().map(str::to_string).collect();
+        if lines.len() > PREVIEW_MAX {
+            lines.truncate(PREVIEW_MAX - 1);
+            lines.push("…".into());
+        }
+        lines
+    }
+
+    /// Rows it needs: title, connection, the variables, the preview, buttons.
+    pub fn height(&self) -> usize {
+        FIRST_ROW + self.vars.len() + 1 + self.preview_lines().len() + 2 + 2
+    }
+
+    fn preview_y(&self) -> usize {
+        FIRST_ROW + self.vars.len() + 1
+    }
+
+    fn buttons_y(&self) -> usize {
+        self.preview_y() + self.preview_lines().len() + 1
+    }
+
+    fn field_width(&self) -> usize {
+        let (_, _, w, _) = self.rect;
+        FIELD_W.min(w.saturating_sub(FIELD_X + 4)).max(6)
+    }
+
+    fn by_name(&self) -> HashMap<String, String> {
+        self.vars
+            .iter()
+            .zip(&self.values)
+            .map(|(v, x)| (v.name.clone(), x.clone()))
+            .collect()
+    }
+
+    /// The literal for each variable that has a good value (typed or default).
+    fn lits_so_far(&self) -> HashMap<String, String> {
+        let typed = self.by_name();
+        self.vars
+            .iter()
+            .filter_map(|v| {
+                let one = std::slice::from_ref(v);
+                literals(one, &typed).ok().and_then(|mut m| m.remove(&v.name)).map(|l| (v.name.clone(), l))
+            })
+            .collect()
+    }
+
+    /// What's wrong with row `i`'s value, if anything ("needed", a hint).
+    fn problem(&self, i: usize) -> Option<String> {
+        let typed = self.by_name();
+        literals(std::slice::from_ref(&self.vars[i]), &typed)
+            .err()
+            .map(|e| e.strip_prefix(&format!("{} ", self.vars[i].name)).unwrap_or(&e).to_string())
+    }
+
+    fn open_field(&mut self, start: &'static str) -> VarsOutcome {
+        if self.vars.is_empty() {
+            return VarsOutcome::None;
+        }
+        self.field = Some(self.row);
+        VarsOutcome::OpenField {
+            id: format!("vars:{}", self.row),
+            text: self.values[self.row].clone(),
+            width: self.field_width(),
+            start,
+        }
+    }
+
+    /// The first field to fill: the first without a value or default.
+    pub fn start(&mut self) -> VarsOutcome {
+        self.row = (0..self.vars.len())
+            .find(|&i| self.values[i].is_empty() && self.vars[i].default.is_none())
+            .unwrap_or(0);
+        self.open_field("a")
+    }
+
+    fn step(&mut self, by: isize) {
+        let n = self.vars.len() as isize;
+        if n > 0 {
+            self.row = (self.row as isize + by).clamp(0, n - 1) as usize;
+        }
+    }
+
+    /// Run, if every value is good; else go to the first that isn't.
+    pub fn run(&mut self) -> VarsOutcome {
+        self.tried = true;
+        match (0..self.vars.len()).find(|&i| self.problem(i).is_some()) {
+            Some(i) => {
+                self.row = i;
+                VarsOutcome::None
+            }
+            None => VarsOutcome::Run(self.by_name()),
+        }
+    }
+
+    pub fn key(&mut self, key: &str) -> VarsOutcome {
+        if self.field.is_some() {
+            return VarsOutcome::None; // nvim has the keys
+        }
+        match key {
+            "j" | "<Down>" | "<Tab>" | "<C-n>" => self.step(1),
+            "k" | "<Up>" | "<S-Tab>" | "<C-p>" => self.step(-1),
+            "g" => self.row = 0,
+            "G" => self.step(isize::MAX / 2),
+            "i" | "I" => return self.open_field("i"),
+            "a" | "A" | "<CR>" => return self.open_field("a"),
+            "c" | "s" | "S" if !self.vars.is_empty() => {
+                self.values[self.row].clear();
+                return self.open_field("a");
+            }
+            "<D-CR>" => return self.run(),
+            "<Esc>" | "q" => return VarsOutcome::Cancel,
+            _ => {}
+        }
+        VarsOutcome::None
+    }
+
+    /// A field closed in nvim (`id` is `vars:<row>`). `<CR>` on the last
+    /// row runs.
+    pub fn field_done(&mut self, id: &str, action: &str, text: Option<String>) -> VarsOutcome {
+        let Some(i) = id.strip_prefix("vars:").and_then(|n| n.parse::<usize>().ok()) else {
+            return VarsOutcome::None;
+        };
+        if i >= self.vars.len() {
+            return VarsOutcome::None;
+        }
+        if self.field == Some(i) {
+            self.field = None;
+        }
+        self.row = i;
+        if let Some(t) = text {
+            self.values[i] = t;
+        }
+        let last = i + 1 == self.vars.len();
+        match action {
+            "save" => return self.run(),
+            "down" if last => return self.run(),
+            "down" | "right" => {
+                self.step(1);
+                return self.open_field("a");
+            }
+            "up" | "left" => {
+                self.step(-1);
+                return self.open_field("a");
+            }
+            _ => {}
+        }
+        VarsOutcome::None
+    }
+
+    pub fn field_id(&self) -> Option<String> {
+        self.field.map(|r| format!("vars:{r}"))
+    }
+
+    /// Where the open field's text goes, in window cells: (col, row, width).
+    pub fn field_rect(&self) -> Option<(usize, usize, usize)> {
+        let r = self.field?;
+        let (x, y, _, _) = self.rect;
+        Some((x + FIELD_X + 1, y + FIRST_ROW + r, self.field_width()))
+    }
+
+    /// (x, width, which) of each button on its row.
+    fn buttons(&self) -> [(usize, usize, &'static str); 2] {
+        let (_, _, w, _) = self.rect;
+        let (cancel, run) = (" Cancel esc ", " Run ⌘↵ ");
+        let run_x = w.saturating_sub(run.chars().count() + 3);
+        let cancel_x = run_x.saturating_sub(cancel.chars().count() + 2);
+        [
+            (cancel_x, cancel.chars().count(), "cancel"),
+            (run_x, run.chars().count(), "run"),
+        ]
+    }
+
+    /// Is window cell (col, row) on the Run button?
+    pub fn on_run_button(&self, col: usize, row: usize) -> bool {
+        let (x0, y0, _, _) = self.rect;
+        let [_, (bx, bw, _)] = self.buttons();
+        row == y0 + self.buttons_y() && (x0 + bx..x0 + bx + bw).contains(&col)
+    }
+
+    /// A click at window cell (col, row).
+    pub fn click(&mut self, col: usize, row: usize) -> VarsOutcome {
+        let (x0, y0, w, h) = self.rect;
+        if col < x0 || row < y0 || col >= x0 + w || row >= y0 + h {
+            return VarsOutcome::None;
+        }
+        let (x, y) = (col - x0, row - y0);
+        if y == self.buttons_y() {
+            for (bx, bw, which) in self.buttons() {
+                if (bx..bx + bw).contains(&x) {
+                    return if which == "run" { self.run() } else { VarsOutcome::Cancel };
+                }
+            }
+            return VarsOutcome::None;
+        }
+        if (FIRST_ROW..FIRST_ROW + self.vars.len()).contains(&y) {
+            self.row = y - FIRST_ROW;
+            if x >= FIELD_X {
+                return self.open_field("a");
+            }
+        }
+        VarsOutcome::None
+    }
+
+    pub fn paint(&self, p: &Painter, window: &mut Window, cx: &mut App, t: &Theme) {
+        let (_, _, w, h) = self.rect;
+        let (cw, ch) = (p.m.cell_w, p.m.cell_h);
+        let panel = t.float_bg;
+        let muted = t.comment;
+        let edge = crate::theme::blend(t.fg, panel, 0.3);
+        let outline = |window: &mut Window, y: usize, x: usize, bw: usize, color: u32| {
+            let b = Bounds::new(p.at(y, x), size(cw * bw as f32, ch));
+            window.paint_quad(gpui::outline(b, hsla(color), gpui::BorderStyle::Solid));
+        };
+        window.paint_quad(gpui::fill(
+            Bounds::new(p.at(0, 0), size(cw * w as f32, ch * h as f32)),
+            hsla(panel),
+        ));
+        let border = Bounds::new(
+            point(p.origin.x, p.origin.y + ch * 0.5),
+            size(cw * w as f32, ch * (h as f32 - 1.0)),
+        );
+        window.paint_quad(
+            gpui::outline(border, hsla(t.float_border), gpui::BorderStyle::Solid).corner_radii(px(6.0)),
+        );
+        let title = format!(" {} ", clip(&self.title, w.saturating_sub(6)));
+        let tx = w.saturating_sub(title.chars().count()) / 2;
+        p.fill(window, 0, tx, title.chars().count(), panel);
+        let bold = |fg| TextStyle {
+            fg,
+            bold: true,
+            ..Default::default()
+        };
+        p.text(window, cx, 0, tx, &title, bold(t.fg));
+
+        // The connection it runs on, red when it's production.
+        p.text(window, cx, 2, 3, "on", TextStyle::fg(muted));
+        let conn_fg = if self.production { t.error } else { t.title };
+        p.text(window, cx, 2, 6, &self.conn, bold(conn_fg));
+        if self.production {
+            let x = 6 + self.conn.chars().count() + 1;
+            p.text(window, cx, 2, x, "production: changes still ask", TextStyle::fg(muted));
+        }
+
+        let fw = self.field_width();
+        for (i, v) in self.vars.iter().enumerate() {
+            let y = FIRST_ROW + i;
+            let on = i == self.row;
+            let name = clip(&v.name, LABEL_W - 1);
+            let lx = LABEL_W.saturating_sub(name.chars().count());
+            p.text(window, cx, y, lx, &name, TextStyle { fg: if on { t.title } else { t.fg }, bold: on, ..Default::default() });
+            // Its value only arrives when the field closes: no complaints while typing.
+            let problem = self.problem(i).filter(|_| self.field != Some(i));
+            let show = problem.as_ref().filter(|_| self.tried || !self.values[i].is_empty());
+            p.fill(window, y, FIELD_X, fw + 2, t.bg);
+            let color = if show.is_some() {
+                t.error
+            } else if on {
+                t.title
+            } else {
+                edge
+            };
+            outline(window, y, FIELD_X, fw + 2, color);
+            if self.field != Some(i) {
+                if self.values[i].is_empty() {
+                    if let Some(d) = &v.default {
+                        p.text(window, cx, y, FIELD_X + 1, &clip(d, fw), TextStyle::fg(muted));
+                    }
+                } else {
+                    p.text(window, cx, y, FIELD_X + 1, &clip(&self.values[i], fw), TextStyle::fg(t.fg));
+                }
+            }
+            let mut x = FIELD_X + fw + 4;
+            p.text(window, cx, y, x, v.kind.name(), TextStyle::fg(muted));
+            x += 10;
+            let (note, fg) = match (show, &v.default) {
+                (Some(why), _) => (why.clone(), t.error),
+                (None, Some(d)) if self.values[i].is_empty() => (format!("default {d}"), muted),
+                (None, _) => (v.kind.hint().to_string(), muted),
+            };
+            p.text(window, cx, y, x, &clip(&note, w.saturating_sub(x + 2)), TextStyle::fg(fg));
+        }
+
+        // The SQL with what's filled in so far ({name} where nothing is yet).
+        let py = self.preview_y();
+        let lines = self.preview_lines();
+        for (i, line) in lines.iter().enumerate() {
+            p.fill(window, py + i, 2, w.saturating_sub(4), t.bg);
+            p.text(window, cx, py + i, 3, &clip(line, w.saturating_sub(6)), TextStyle::fg(t.fg));
+        }
+
+        let by = self.buttons_y();
+        for (bx, bw, which) in self.buttons() {
+            let label = if which == "run" { " Run ⌘↵ " } else { " Cancel esc " };
+            if which == "run" {
+                p.fill(window, by, bx, bw, t.title);
+                p.text(window, cx, by, bx, label, bold(t.bg));
+            } else {
+                outline(window, by, bx, bw, edge);
+                p.text(window, cx, by, bx, label, TextStyle::fg(t.fg));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vars::find;
+
+    fn form(sql: &str, values: &[&str]) -> VarsForm {
+        let vars = find(sql).unwrap();
+        let mut f = VarsForm::new(
+            "Run statement".into(),
+            "work:local".into(),
+            false,
+            sql.into(),
+            vars,
+            values.iter().map(|s| s.to_string()).collect(),
+        );
+        f.rect = (0, 0, 80, f.height());
+        f
+    }
+
+    #[test]
+    fn opens_on_the_first_value_it_needs() {
+        let mut f = form("select {limit:int=50}, {id:int}, {since:date}", &[]);
+        assert_eq!(
+            f.start(),
+            VarsOutcome::OpenField {
+                id: "vars:1".into(),
+                text: String::new(),
+                width: FIELD_W,
+                start: "a"
+            }
+        );
+        assert_eq!(f.field_rect(), Some((FIELD_X + 1, FIRST_ROW + 1, FIELD_W)));
+    }
+
+    #[test]
+    fn enter_moves_down_then_runs_on_the_last() {
+        let mut f = form("select {id:int}, {since:date}", &[]);
+        f.start();
+        assert!(matches!(f.field_done("vars:0", "down", Some("7".into())), VarsOutcome::OpenField { ref id, .. } if id == "vars:1"));
+        // A bad value doesn't run: it stays on that row.
+        assert_eq!(f.field_done("vars:1", "down", Some("nov 1".into())), VarsOutcome::None);
+        assert_eq!((f.row, f.problem(1).as_deref()), (1, Some("should be YYYY-MM-DD")));
+        assert!(matches!(f.key("a"), VarsOutcome::OpenField { .. }));
+        let VarsOutcome::Run(values) = f.field_done("vars:1", "save", Some("2026-11-01".into())) else {
+            panic!("should run")
+        };
+        assert_eq!(values["id"], "7");
+        assert_eq!(values["since"], "2026-11-01");
+    }
+
+    #[test]
+    fn preview_fills_in_what_it_can() {
+        let f = form("select * from o\nwhere id = {id:int}\nlimit {limit:int=50}", &["", ""]);
+        assert_eq!(f.preview_lines(), ["select * from o", "where id = {id:int}", "limit 50"]);
+        let f = form("select {id:int}", &["9"]);
+        assert_eq!(f.preview_lines(), ["select 9"]);
+    }
+
+    #[test]
+    fn clicks_and_keys() {
+        let mut f = form("select {a}, {b:int}", &["x", ""]);
+        assert!(matches!(f.click(FIELD_X + 2, FIRST_ROW + 1), VarsOutcome::OpenField { ref id, .. } if id == "vars:1"));
+        f.field_done("vars:1", "stay", Some("3".into()));
+        let [_, (rx, _, _)] = f.buttons();
+        assert!(matches!(f.click(rx + 1, f.buttons_y()), VarsOutcome::Run(_)));
+        assert_eq!(f.key("<Esc>"), VarsOutcome::Cancel);
+    }
+}

@@ -53,6 +53,8 @@ pub const SUBS: &[Sub] = &[
     Sub { name: "inspector", desc: "show/hide the row inspector (K); window: pop it out into its own window, or dock it back", arg: Some("inspector_subs"), buffer: false },
     Sub { name: "copy", desc: "copy the selected rows (V) or all as tsv/csv/json/insert/markdown", arg: Some("formats"), buffer: false },
     Sub { name: "save", desc: "save the grid's pending edits", arg: None, buffer: false },
+    Sub { name: "savequery", desc: "savequery [name]: save the statement under the cursor (or the selected lines) for this connection's folder, listed in the saved pane", arg: None, buffer: true },
+    Sub { name: "saved", desc: "focus the saved queries pane (q hides it); toggle: show/hide it; hide: hide it", arg: Some("saved_subs"), buffer: false },
     Sub { name: "log", desc: "open the query log (every statement run)", arg: None, buffer: false },
     Sub { name: "connect", desc: "switch connection (no name: the launcher, ⌘O), or connect to a postgres:// / sqlite: uri (unsaved)", arg: Some("connections"), buffer: false },
     Sub { name: "reconnect", desc: "reconnect (the active connection by default): close its pool and read its 1Password/Keychain secrets again", arg: Some("connections"), buffer: false },
@@ -165,6 +167,21 @@ pub fn statements(cmd: &AppCommand) -> Vec<String> {
         .collect()
 }
 
+/// A saved query: a script in a connection folder's directory under the
+/// scripts dir (`scripts/work/active-users.sql` for folder `work`; the
+/// top-level ones are for every connection).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saved {
+    pub name: String,
+    pub folder: Vec<String>,
+    pub path: PathBuf,
+}
+
+/// A plain file or directory name: nothing that leaves its directory.
+fn plain_name(s: &str) -> bool {
+    !s.is_empty() && !s.starts_with('.') && !s.contains(['/', '\\'])
+}
+
 /// Saved scripts under `$SQUEAL_DIR/scripts` (default ~/.config/squeal/scripts).
 pub struct Scripts {
     dir: PathBuf,
@@ -172,9 +189,11 @@ pub struct Scripts {
 
 impl Scripts {
     pub fn from_env() -> Self {
-        Self {
-            dir: squeal_dir().join("scripts"),
-        }
+        Self::at(squeal_dir().join("scripts"))
+    }
+
+    pub fn at(dir: PathBuf) -> Self {
+        Self { dir }
     }
 
     /// Relative paths of all .sql files, sorted.
@@ -215,6 +234,53 @@ impl Scripts {
             p.set_extension("sql");
         }
         Some(p)
+    }
+
+    /// The saved queries a connection in `folder` sees: its folder's, then
+    /// each folder's above it, then the top-level ones; by name within each.
+    pub fn saved_for(&self, folder: &[String]) -> Vec<Saved> {
+        let mut out = Vec::new();
+        for n in (0..=folder.len()).rev() {
+            let f = &folder[..n];
+            if !f.iter().all(|s| plain_name(s)) {
+                continue;
+            }
+            let dir = f.iter().fold(self.dir.clone(), |d, s| d.join(s));
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut here: Vec<Saved> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "sql"))
+                .filter_map(|p| {
+                    Some(Saved {
+                        name: p.file_stem()?.to_string_lossy().into_owned(),
+                        folder: f.to_vec(),
+                        path: p,
+                    })
+                })
+                .collect();
+            here.sort_by(|a, b| a.name.cmp(&b.name));
+            out.extend(here);
+        }
+        out
+    }
+
+    /// Where query `name` for `folder` is kept; None unless both are plain
+    /// names (no `/`, not hidden).
+    pub fn saved_path(&self, folder: &[String], name: &str) -> Option<PathBuf> {
+        let name = name.trim();
+        let name = name.strip_suffix(".sql").unwrap_or(name);
+        if !plain_name(name) || !folder.iter().all(|s| plain_name(s)) {
+            return None;
+        }
+        let dir = folder.iter().fold(self.dir.clone(), |d, s| d.join(s));
+        Some(dir.join(format!("{name}.sql")))
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     pub fn create(&self, name: &str) -> std::io::Result<PathBuf> {
@@ -299,6 +365,43 @@ mod tests {
         assert_eq!(c.args, vec!["Acme/q.sql"]);
         assert_eq!(c.cursor, (2, 5));
         assert_eq!(c.range, None);
+    }
+
+    #[test]
+    fn saved_queries_for_a_folder_and_the_ones_above() {
+        let dir = std::env::temp_dir().join(format!("squeal-saved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Scripts { dir: dir.clone() };
+        let f = |p: &[&str]| p.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        for (folder, name) in [
+            (f(&["acme", "eu"]), "zeta"),
+            (f(&["acme", "eu"]), "alpha"),
+            (f(&["acme"]), "users"),
+            (f(&[]), "everywhere"),
+            (f(&["other"]), "nope"),
+        ] {
+            let p = s.saved_path(&folder, name).unwrap();
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "select 1;").unwrap();
+        }
+        std::fs::write(dir.join("acme/notes.txt"), "").unwrap();
+        let got: Vec<(String, String)> = s
+            .saved_for(&f(&["acme", "eu"]))
+            .into_iter()
+            .map(|q| (q.folder.join(":"), q.name))
+            .collect();
+        let want = [("acme:eu", "alpha"), ("acme:eu", "zeta"), ("acme", "users"), ("", "everywhere")];
+        assert_eq!(got, want.map(|(a, b)| (a.to_string(), b.to_string())));
+        assert_eq!(s.saved_for(&[]).len(), 1, "no folder: the top-level ones");
+        assert_eq!(
+            s.saved_path(&f(&["acme"]), " users.sql "),
+            Some(dir.join("acme/users.sql"))
+        );
+        for bad in ["", "a/b", "../x", ".hidden"] {
+            assert_eq!(s.saved_path(&[], bad), None, "{bad:?}");
+        }
+        assert_eq!(s.saved_path(&f(&[".."]), "x"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

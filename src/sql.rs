@@ -5,6 +5,61 @@
 
 use std::ops::Range;
 
+/// If a quoted or commented span starts at byte `i` ('string', "ident",
+/// -- comment, /* comment */, $tag$ … $tag$), the byte just past it.
+pub fn skip_quoted(b: &[u8], i: usize) -> Option<usize> {
+    match b[i] {
+        b'\'' | b'"' => {
+            let q = b[i];
+            let mut i = i + 1;
+            while i < b.len() {
+                if b[i] == q {
+                    if b.get(i + 1) == Some(&q) {
+                        i += 2; // escaped quote
+                        continue;
+                    }
+                    break;
+                }
+                i += 1;
+            }
+            Some((i + 1).min(b.len()))
+        }
+        b'-' if b.get(i + 1) == Some(&b'-') => {
+            let mut i = i;
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            Some(i)
+        }
+        b'/' if b.get(i + 1) == Some(&b'*') => {
+            let mut i = i + 2;
+            while i < b.len() && !(b[i] == b'*' && b.get(i + 1) == Some(&b'/')) {
+                i += 1;
+            }
+            Some((i + 2).min(b.len()))
+        }
+        b'$' => {
+            // $tag$ ... $tag$ (tag may be empty). `$1` params are not tags.
+            let tag_end = b[i + 1..]
+                .iter()
+                .position(|c| !(c.is_ascii_alphanumeric() || *c == b'_'))
+                .map(|p| i + 1 + p)?;
+            if b[tag_end] != b'$' || b[i + 1..tag_end].first().is_some_and(u8::is_ascii_digit) {
+                return None;
+            }
+            let tag = &b[i..=tag_end];
+            let body = tag_end + 1;
+            Some(
+                b[body..]
+                    .windows(tag.len())
+                    .position(|w| w == tag)
+                    .map_or(b.len(), |p| body + p + tag.len()),
+            )
+        }
+        _ => None,
+    }
+}
+
 /// Byte ranges of each statement, including its trailing `;` if present.
 pub fn split(text: &str) -> Vec<Range<usize>> {
     let b = text.as_bytes();
@@ -12,61 +67,15 @@ pub fn split(text: &str) -> Vec<Range<usize>> {
     let mut start = 0;
     let mut i = 0;
     while i < b.len() {
-        match b[i] {
-            b'\'' | b'"' => {
-                let q = b[i];
-                i += 1;
-                while i < b.len() {
-                    if b[i] == q {
-                        if b.get(i + 1) == Some(&q) {
-                            i += 2; // escaped quote
-                            continue;
-                        }
-                        break;
-                    }
-                    i += 1;
-                }
-                i += 1;
-            }
-            b'-' if b.get(i + 1) == Some(&b'-') => {
-                while i < b.len() && b[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'/' if b.get(i + 1) == Some(&b'*') => {
-                i += 2;
-                while i < b.len() && !(b[i] == b'*' && b.get(i + 1) == Some(&b'/')) {
-                    i += 1;
-                }
-                i += 2;
-            }
-            b'$' => {
-                // $tag$ ... $tag$ (tag may be empty). `$1` params are not tags.
-                let tag_end = b[i + 1..]
-                    .iter()
-                    .position(|c| !(c.is_ascii_alphanumeric() || *c == b'_'))
-                    .map(|p| i + 1 + p);
-                match tag_end {
-                    Some(e)
-                        if b[e] == b'$' && !b[i + 1..e].first().is_some_and(u8::is_ascii_digit) =>
-                    {
-                        let tag = &b[i..=e];
-                        let body = e + 1;
-                        i = b[body..]
-                            .windows(tag.len())
-                            .position(|w| w == tag)
-                            .map_or(b.len(), |p| body + p + tag.len());
-                    }
-                    _ => i += 1,
-                }
-            }
-            b';' => {
-                out.push(start..i + 1);
-                start = i + 1;
-                i += 1;
-            }
-            _ => i += 1,
+        if let Some(end) = skip_quoted(b, i) {
+            i = end;
+            continue;
         }
+        if b[i] == b';' {
+            out.push(start..i + 1);
+            start = i + 1;
+        }
+        i += 1;
     }
     if start < b.len() {
         out.push(start..b.len());

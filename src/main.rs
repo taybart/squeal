@@ -43,6 +43,7 @@ mod statusbar;
 mod tabs;
 mod theme;
 mod titlebar;
+mod vars;
 mod view;
 mod workspace;
 
@@ -61,7 +62,7 @@ fn main() {
 
     Application::new().run(move |cx: &mut App| {
         menu::bind_keys(cx);
-        menu::set(cx, &settings::Settings::default(), &[], None, &Vec::new());
+        menu::set(cx, &settings::Settings::default(), &[], None, &Vec::new(), false);
         cx.on_action(|_: &menu::NewWindow, cx| {
             open_workspace(cx, Vec::new(), None);
         });

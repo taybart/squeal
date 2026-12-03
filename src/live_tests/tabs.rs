@@ -89,7 +89,7 @@ fn tab_keys_switch_and_close() {
 
     // A table tab with edits asks first: Cancel keeps it, Discard closes it.
     nv.nvim.exec_lua(
-        "require('squeal.tabs').open_table('lite', 'things', 'select 1')",
+        "require('squeal.tabs').restore({ { table = 'things', conn = 'lite', text = '-- squeal: lite\\nselect 1' } }, 1)",
         vec![],
     );
     let t = tabs_until(&nv, "the table tab", |t| current_name(t) == Some("things"));

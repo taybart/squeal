@@ -4,8 +4,9 @@
 -- JSON) and does the switching and closing; the app paints the bar and
 -- keeps a results grid per tab.
 --
--- A table opened from the explorer is a tab too: an unwritten buffer
--- holding its `select` under a `-- squeal: <connection>` header.
+-- A table tab (from an older session; the explorer now runs a table's
+-- select straight into the grid) is an unwritten buffer holding its
+-- `select` under a `-- squeal: <connection>` header.
 
 local M = {}
 
@@ -128,6 +129,13 @@ function M.switch(b)
   vim.api.nvim_set_current_buf(b)
 end
 
+--- Open file `path` as a tab, in a normal window (not a float).
+function M.open_file(path)
+  local w = target_win()
+  if w ~= 0 then vim.api.nvim_set_current_win(w) end
+  vim.cmd.edit(vim.fn.fnameescape(path))
+end
+
 local function index_of(list, b)
   for i, x in ipairs(list) do
     if x == b then return i end
@@ -225,20 +233,6 @@ local function run_table(b)
   if vim.api.nvim_get_current_buf() ~= b then return end
   vim.api.nvim_win_set_cursor(0, { math.min(2, vim.api.nvim_buf_line_count(b)), 0 })
   vim.cmd('Squeal run')
-end
-
---- Open table `label` of connection `conn` in its own tab, or switch to it
---- if it's open. A new one runs `sql` (its select) right away.
-function M.open_table(conn, label, sql)
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_valid(b) and vim.b[b].squeal_table == label and vim.b[b].squeal_table_conn == conn then
-      vim.bo[b].buflisted = true
-      return M.switch(b)
-    end
-  end
-  local b = table_buf(conn, label, { '-- squeal: ' .. conn, sql })
-  M.switch(b)
-  run_table(b)
 end
 
 --- Reopen the last session's tabs (squeal/session.rs): `list` holds

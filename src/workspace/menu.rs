@@ -36,7 +36,7 @@ impl Workspace {
         window: Option<Pane>,
     ) -> bool {
         self.menu = None;
-        if self.form.is_some() || self.launcher.is_some() {
+        if self.modal() || self.launcher.is_some() {
             return false;
         }
         self.end_drag();
@@ -49,6 +49,10 @@ impl Workspace {
                 selecting: visual,
                 ..Default::default()
             },
+            Focus::Saved => {
+                self.saved.point(r);
+                Context::default()
+            }
             Focus::Explorer => {
                 self.explorer.point(r);
                 if self.explorer.selected().is_none() {
@@ -99,7 +103,7 @@ impl Workspace {
         window: Option<Pane>,
     ) -> bool {
         self.menu = None;
-        if self.form.is_some()
+        if self.modal()
             || self.launcher.is_some()
             || self.results.as_ref().is_none_or(|r| r.field_open())
         {

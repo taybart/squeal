@@ -73,6 +73,30 @@ impl NvimView {
             cx.notify();
             return;
         }
+        if let Some(f) = &self.ws.save_form {
+            if let Some((col, row)) = self.cell_at(ev.position) {
+                // Save while typing: the field's value has to arrive first.
+                if f.field.is_some() && f.on_save_button(col, row) {
+                    self.app.commit_field_as("save");
+                } else if !self.field_click(col, row) {
+                    self.ws.save_form_click(col, row, &mut self.app);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(f) = &self.ws.vars_form {
+            if let Some((col, row)) = self.cell_at(ev.position) {
+                // Run while typing: the field's value has to arrive first.
+                if f.field.is_some() && f.on_run_button(col, row) {
+                    self.app.commit_field_as("save");
+                } else if !self.field_click(col, row) {
+                    self.ws.vars_click(col, row, &mut self.app);
+                }
+            }
+            cx.notify();
+            return;
+        }
         if let Some(m) = self.metrics {
             let col = (f32::from(ev.position.x) - PAD) / f32::from(m.cell_w);
             let row = (f32::from(ev.position.y) - PAD - titlebar::HEIGHT) / f32::from(m.cell_h);
@@ -172,7 +196,7 @@ impl NvimView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.ws.form.is_some() || self.ws.launcher.is_some() {
+        if self.ws.modal() || self.ws.launcher.is_some() {
             return;
         }
         let Some((col, row)) = self.cell_at(ev.position) else {
@@ -193,7 +217,7 @@ impl NvimView {
         let Some((col, row)) = self.cell_at(ev.position) else {
             return;
         };
-        if self.ws.form.is_some() || self.ws.launcher.is_some() || row >= self.ws.layout.rows {
+        if self.ws.modal() || self.ws.launcher.is_some() || row >= self.ws.layout.rows {
             return;
         }
         if self.ws.field_open() {
@@ -298,7 +322,7 @@ impl NvimView {
         cx: &mut Context<Self>,
     ) {
         let Some(m) = self.metrics else { return };
-        if self.ws.form.is_some() {
+        if self.ws.modal() {
             return;
         }
         // The wheel does nothing while the menu is open (as with a mac

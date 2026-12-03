@@ -77,7 +77,7 @@ pub struct NvimView {
     /// A tab being dragged along the bar.
     tab_drag: Option<mouse::TabDrag>,
     /// What the menu bar was last built from: (settings_seq, active connection, panes).
-    menu_for: (u64, Option<String>, menu::PaneStates),
+    menu_for: (u64, Option<String>, menu::PaneStates, bool),
     /// Follows macOS light/dark for config.lua's `background = 'system'`.
     _appearance: Option<gpui::Subscription>,
     /// The launcher was open last render (to read the clipboard once it opens).
@@ -207,7 +207,7 @@ impl NvimView {
             editor_press: None,
             border_drag: None,
             tab_drag: None,
-            menu_for: (0, None, Vec::new()),
+            menu_for: (0, None, Vec::new(), false),
             _appearance: None,
             launcher_open: false,
             windows: HashMap::new(),
@@ -293,6 +293,17 @@ impl NvimView {
             cx.notify();
             return;
         }
+        if self.ws.vars_form.is_some() || self.ws.save_form.is_some() {
+            if self.ws.field_open() {
+                self.field_key(&input, cx);
+            } else if self.ws.vars_form.is_some() {
+                self.ws.vars_key(&input, &mut self.app);
+            } else {
+                self.ws.save_form_key(&input, &mut self.app);
+            }
+            cx.notify();
+            return;
+        }
         // The launcher is modal too: typing filters, `:` goes on to nvim.
         if self.ws.launcher.is_some() {
             if let Action::Feed(keys) = self.ws.launcher_key(&input, &mut self.app) {
@@ -348,6 +359,7 @@ impl NvimView {
     /// 1Password, others do nothing.
     fn field_key(&mut self, input: &str, cx: &mut Context<Self>) {
         let form = self.ws.form.is_some();
+        let vars = self.ws.vars_form.is_some() || self.ws.save_form.is_some();
         match input {
             "<D-v>" => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
@@ -356,7 +368,7 @@ impl NvimView {
                 }
             }
             "<D-t>" if form => self.app.commit_field_as("test"),
-            "<D-CR>" if form => self.app.commit_field_as("save"),
+            "<D-CR>" if form || vars => self.app.commit_field_as("save"),
             "<D-o>" if form => self.app.commit_field_as("pick"),
             "<D-s>" => self.app.commit_field_as("save"),
             k if k.starts_with("<D-") => {}
@@ -390,7 +402,12 @@ impl NvimView {
             .iter()
             .map(|&p| (p, self.ws.is_shown(p), self.ws.is_detached(p)))
             .collect();
-        let menu_for = (self.app.settings_seq, self.app.active.clone(), panes);
+        let menu_for = (
+            self.app.settings_seq,
+            self.app.active.clone(),
+            panes,
+            self.ws.saved_open,
+        );
         if menu_for != self.menu_for {
             menu::set(
                 cx,
@@ -398,6 +415,7 @@ impl NvimView {
                 &self.app.scope,
                 self.app.active.as_deref(),
                 &menu_for.2,
+                menu_for.3,
             );
             self.menu_for = menu_for;
         }
@@ -442,7 +460,7 @@ impl NvimView {
 
     /// The menu bar shows another window's state: rebuild it from this one's.
     fn take_menu_bar(&mut self, cx: &mut Context<Self>) {
-        self.menu_for = (u64::MAX, None, Vec::new());
+        self.menu_for = (u64::MAX, None, Vec::new(), false);
         cx.notify();
     }
 
@@ -510,6 +528,8 @@ impl NvimView {
                 },
                 None,
             );
+        } else if any.is::<menu::ToggleSaved>() {
+            self.menu_then(cx, |v| v.app.toggle_request = Some(Focus::Saved), None);
         } else if let Some(a) = any.downcast_ref::<menu::TogglePaneWindow>() {
             let pane = a.pane;
             self.menu_then(cx, |v| v.app.window_request = Some(pane), None);
@@ -531,7 +551,7 @@ impl NvimView {
         self.ws.menu = None;
         f(self);
         // Anything else from the menu (or its keys) leaves the launcher.
-        if focus.is_some() || self.ws.form.is_some() {
+        if focus.is_some() || self.ws.modal() {
             self.ws.launcher = None;
         }
         if let Some(to) = focus {
@@ -553,7 +573,7 @@ impl NvimView {
                     (Some(panes::Pane::Inspector), Focus::Results) => Some(panes::Pane::Inspector),
                     (_, Focus::Results) => Some(panes::Pane::Results),
                     (_, Focus::Explorer) => Some(panes::Pane::Explorer),
-                    (_, Focus::Editor) => None,
+                    (_, Focus::Editor | Focus::Saved) => None,
                 };
             }
             Action::Paste => {
@@ -932,7 +952,7 @@ impl Render for NvimView {
             None => Vec::new(),
         };
         let show_cursor = self.ws.focus == Focus::Editor
-            && self.ws.form.is_none()
+            && !self.ws.modal()
             && self.ws.launcher.is_none()
             && self.ws.menu.is_none()
             && !self
@@ -978,7 +998,7 @@ impl Render for NvimView {
             .bg(rgb(bg))
             .track_focus(&self.focus)
             // ⌘O opens the launcher, except in the form (`menu::bind_keys`).
-            .key_context(if self.ws.form.is_some() {
+            .key_context(if self.ws.modal() {
                 "form"
             } else {
                 "workspace"
@@ -992,6 +1012,7 @@ impl Render for NvimView {
             .on_action(cx.listener(|v, a: &menu::Connect, _, cx| v.menu_action(a, cx)))
             .on_action(cx.listener(|v, a: &menu::TogglePane, _, cx| v.menu_action(a, cx)))
             .on_action(cx.listener(|v, a: &menu::TogglePaneWindow, _, cx| v.menu_action(a, cx)))
+            .on_action(cx.listener(|v, a: &menu::ToggleSaved, _, cx| v.menu_action(a, cx)))
             .on_action(cx.listener(|v, a: &menu::AllConnections, _, cx| v.menu_action(a, cx)))
             .on_action(cx.listener(|v, _: &menu::NewWindow, _, cx| v.new_window(cx)))
             .on_action(cx.listener(|v, a: &menu::Quit, _, cx| v.menu_action(a, cx)))

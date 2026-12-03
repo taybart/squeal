@@ -1,11 +1,13 @@
 //! App state that `:Squeal` commands act on: settings, the active
 //! connection, its tables, and the db worker.
 
+mod ask;
 mod commands;
 mod connections;
 mod look;
 mod onepassword;
 mod results;
+mod saved;
 mod scratch;
 
 use crate::commands::{bootstrap, descriptions, set_completion, AppCommand, Scripts};
@@ -50,6 +52,12 @@ pub struct App {
     pub toggle_request: Option<Focus>,
     /// `:Squeal inspector`: show/hide the row inspector.
     pub inspector_toggle: bool,
+    /// Saved queries changed on disk (saved, deleted, written in nvim).
+    pub saved_seq: u64,
+    /// Show (true) or hide the saved pane, without moving focus.
+    pub saved_show: Option<bool>,
+    /// <C-w>l past nvim's last window: the saved pane, if it's showing.
+    pub focus_right: bool,
     /// `:Squeal <pane> window`: move a pane into its own window, or back.
     pub window_request: Option<crate::panes::Pane>,
     /// `:Squeal <pane> hide` (and `:bd` from a pane): hide it.
@@ -94,6 +102,16 @@ pub struct App {
     pub secret_stored: Option<Result<Option<String>, String>>,
     /// Statements for a production connection, waiting for its dialog.
     pending_run: Option<(Connection, Vec<String>, Option<i64>)>,
+    /// A run waiting on its {variables}' values, and the values remembered
+    /// (read from the state dir on first use).
+    pending_vars: Option<ask::PendingVars>,
+    remembered: Option<ask::Remembered>,
+    /// The form to ask for them (the workspace takes it).
+    pub vars_request: Option<crate::vars::form::VarsForm>,
+    /// ⌘⇧S's form, for the workspace to show.
+    pub save_form_request: Option<crate::vars::save::SaveForm>,
+    /// `:Squeal savequery` waiting on a name or "replace it?".
+    pending_save: Option<saved::PendingSave>,
     /// `:Squeal connection save`: open the form for this connection.
     pub form_request: Option<String>,
     /// Fields closed in nvim: (id, action, text; None when cancelled).
@@ -162,6 +180,14 @@ impl App {
             session: None,
             toggle_request: None,
             inspector_toggle: false,
+            saved_seq: 0,
+            saved_show: None,
+            focus_right: false,
+            pending_save: None,
+            pending_vars: None,
+            remembered: None,
+            vars_request: None,
+            save_form_request: None,
             window_request: None,
             hide_request: None,
             pick_request: None,
@@ -223,7 +249,13 @@ impl App {
             &["toggle".to_string(), "window".to_string(), "hide".to_string()],
         );
         set_completion(&self.nvim, "inspector_subs", &["window".to_string()]);
+        set_completion(
+            &self.nvim,
+            "saved_subs",
+            &["toggle".to_string(), "hide".to_string()],
+        );
         settings::load_from(&self.nvim, &self.settings_path);
+        self.watch_scripts();
         self.refresh_scripts();
     }
 
@@ -241,6 +273,7 @@ impl App {
 
     fn refresh_scripts(&mut self) {
         self.script_list = self.scripts.list();
+        self.saved_seq += 1;
         set_completion(&self.nvim, "scripts", &self.script_list);
         self.refresh_descriptions();
     }
@@ -446,20 +479,12 @@ impl App {
         self.in_flight.set((n, if n == 0 { None } else { since }));
     }
 
-    /// Open a table in its own tab (squeal/tabs.lua): a buffer holding its
-    /// select, run when the tab is new. An open one is just switched to.
+    /// Show a table's rows in the current tab's grid (editable: it's the
+    /// table's own select). No limit: the grid loads more as you scroll.
     pub fn select(&self, t: &TableRef) {
         if let Some(conn) = self.active_conn() {
-            // No limit: the grid loads more as you scroll.
             let sql = format!("select * from {}", t.quoted());
-            self.nvim.exec_lua(
-                "require('squeal.tabs').open_table(...)",
-                vec![
-                    Value::from(conn.name.as_str()),
-                    Value::from(t.label()),
-                    Value::from(sql),
-                ],
-            );
+            self.run_on(conn, sql, Some(t.clone()), self.tabs.current);
         }
     }
 

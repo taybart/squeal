@@ -91,6 +91,7 @@ impl NvimView {
             self.pane_bounds = s.windows.clone();
             self.app.scope = s.folder.clone();
             self.ws.restore(&s.detached, s.explorer_open);
+            self.ws.saved_open = s.saved_open;
             self.app.session = Some(s);
         }
         self.main_bounds = Some(WinRect::from_bounds(window.window_bounds()));
@@ -122,6 +123,7 @@ impl NvimView {
             windows: self.pane_bounds.clone(),
             detached: self.ws.detached_panes(),
             explorer_open: self.ws.explorer_open,
+            saved_open: self.ws.saved_open,
             active: self.app.active.clone(),
             tabs,
             current,

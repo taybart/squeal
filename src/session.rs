@@ -105,6 +105,8 @@ pub struct Session {
     /// The panes in their own window.
     pub detached: Vec<Pane>,
     pub explorer_open: bool,
+    /// The saved queries pane was showing.
+    pub saved_open: bool,
     pub active: Option<String>,
     pub tabs: Vec<SavedTab>,
     /// The tab being shown (an index into `tabs`).
@@ -121,6 +123,7 @@ impl Default for Session {
             windows: HashMap::new(),
             detached: Vec::new(),
             explorer_open: true,
+            saved_open: false,
             active: None,
             tabs: Vec::new(),
             current: None,
@@ -162,6 +165,7 @@ impl Session {
             "windows": windows,
             "detached": self.detached.iter().map(|p| p.name()).collect::<Vec<_>>(),
             "explorer_open": self.explorer_open,
+            "saved_open": self.saved_open,
             "active": self.active,
             "tabs": tabs,
             "current": self.current,
@@ -210,6 +214,7 @@ impl Session {
                 .get("explorer_open")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
+            saved_open: v.get("saved_open").and_then(Value::as_bool).unwrap_or(false),
             active: str_of(v, "active"),
             tabs,
             current: v.get("current").and_then(Value::as_u64).map(|n| n as usize),
@@ -303,6 +308,7 @@ mod tests {
             windows: HashMap::from([(Pane::Results, r)]),
             detached: vec![Pane::Results, Pane::Explorer],
             explorer_open: false,
+            saved_open: true,
             active: Some("prod".into()),
             tabs: vec![
                 SavedTab::File("/tmp/a.sql".into()),
@@ -321,8 +327,8 @@ mod tests {
         // Missing keys are defaults; unknown panes are skipped.
         let s = Session::from_json(r#"{"detached":["results","nope"]}"#).unwrap();
         assert_eq!(
-            (s.detached, s.explorer_open, s.tabs.len()),
-            (vec![Pane::Results], true, 0)
+            (s.detached, s.explorer_open, s.saved_open, s.tabs.len()),
+            (vec![Pane::Results], true, false, 0)
         );
     }
 

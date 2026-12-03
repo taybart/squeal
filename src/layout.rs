@@ -28,6 +28,9 @@ pub struct Layout {
     pub results: Option<Rect>,
     /// The row inspector, full height on the right (a gap column before it).
     pub inspector: Option<Rect>,
+    /// Saved queries: the top of the right column (all of it without the
+    /// inspector).
+    pub saved: Option<Rect>,
     /// The tab bar: the row above the editor, as wide as it.
     pub tabs: Option<Rect>,
     /// The whole grid, in cells.
@@ -102,6 +105,7 @@ impl Splits {
                 rows: res,
             }),
             inspector: None,
+            saved: None,
             tabs: None,
             cols,
             rows,
@@ -178,23 +182,46 @@ impl Layout {
     /// Take a full-height column on the right for the row inspector, from
     /// the editor and the results; skipped when the window is too narrow.
     pub fn with_inspector(mut self) -> Layout {
+        self.inspector = self.take_right();
+        self
+    }
+
+    /// Saved queries at the top of the right column, `wanted` rows tall: at
+    /// most half of it over the inspector, all of it without one.
+    pub fn with_saved(mut self, wanted: usize) -> Layout {
+        if let Some(mut insp) = self.inspector {
+            let h = wanted.min(insp.rows / 2);
+            if h >= 3 {
+                self.saved = Some(Rect { rows: h, ..insp });
+                insp.row += h;
+                insp.rows -= h;
+                self.inspector = Some(insp);
+            }
+        } else {
+            self.saved = self.take_right();
+        }
+        self
+    }
+
+    /// A full-height column on the right (a gap column before it), taken
+    /// from the editor and results; None when the editor can't spare it.
+    fn take_right(&mut self) -> Option<Rect> {
         let right = self.editor.cols;
         let w = (right / 3).clamp(INSPECTOR_MIN, INSPECTOR_MAX);
         if right < w + 1 + EDITOR_KEEPS {
-            return self;
+            return None;
         }
         let left = right - w - 1;
         self.editor.cols = left;
         if let Some(r) = self.results.as_mut() {
             r.cols = left;
         }
-        self.inspector = Some(Rect {
+        Some(Rect {
             col: self.editor.col + left + 1,
             row: 0,
             cols: w,
             rows: self.rows,
-        });
-        self
+        })
     }
 
     /// Take the editor's top row for the tab bar (when it has rows to spare).
@@ -349,6 +376,28 @@ mod tests {
         assert_eq!(l.results.unwrap().row, 24, "the results don't move");
         let tiny = Splits::default().layout(120, 4, false, false).with_tabs();
         assert_eq!((tiny.tabs, tiny.editor.row), (None, 0));
+    }
+
+    #[test]
+    fn saved_queries_top_the_right_column() {
+        let base = Splits::default().layout(160, 40, true, true);
+        let right = Rect {
+            col: 118,
+            row: 0,
+            cols: 42,
+            rows: 40,
+        };
+        // Alone: the whole column.
+        let l = base.with_saved(5);
+        assert_eq!((l.saved, l.inspector), (Some(right), None));
+        assert_eq!(l.editor.cols, 84);
+        // Over the inspector: as tall as it wants, up to half.
+        let l = base.with_inspector().with_saved(5);
+        assert_eq!(l.saved, Some(Rect { rows: 5, ..right }));
+        assert_eq!(l.inspector, Some(Rect { row: 5, rows: 35, ..right }));
+        let l = base.with_inspector().with_saved(99);
+        assert_eq!(l.saved.unwrap().rows, 20);
+        assert_eq!(l.editor.cols, 84, "the editor gives up one column, not two");
     }
 
     #[test]

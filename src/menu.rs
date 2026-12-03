@@ -21,6 +21,7 @@ actions!(
         ReloadSettings,
         ShowConnections,
         NewWindow,
+        ToggleSaved,
         Quit
     ]
 );
@@ -151,15 +152,20 @@ fn connection_items(settings: &Settings, scope: &[String], active: Option<&str>)
     items
 }
 
-/// The View menu: show/hide each pane, then pop out / dock each.
-fn view_items(panes: &PaneStates) -> Vec<MenuItem> {
+/// The View menu: show/hide each pane (and the saved queries, which stay
+/// docked), then pop out / dock each.
+fn view_items(panes: &PaneStates, saved: bool) -> Vec<MenuItem> {
+    let mark = |shown: bool| if shown { "✓ " } else { "    " };
     let mut items: Vec<MenuItem> = panes
         .iter()
         .map(|&(pane, shown, _)| {
-            let mark = if shown { "✓ " } else { "    " };
-            MenuItem::action(format!("{mark}{}", pane.title()), TogglePane { pane })
+            MenuItem::action(format!("{}{}", mark(shown), pane.title()), TogglePane { pane })
         })
         .collect();
+    items.push(MenuItem::action(
+        format!("{}Saved Queries", mark(saved)),
+        ToggleSaved,
+    ));
     items.push(MenuItem::separator());
     items.extend(panes.iter().map(|&(pane, _, detached)| {
         let what = if detached { "Dock" } else { "Pop Out" };
@@ -177,6 +183,7 @@ pub fn set(
     scope: &[String],
     active: Option<&str>,
     panes: &PaneStates,
+    saved: bool,
 ) {
     cx.set_menus(vec![
         Menu {
@@ -194,7 +201,7 @@ pub fn set(
         },
         Menu {
             name: "View".into(),
-            items: view_items(panes),
+            items: view_items(panes, saved),
         },
     ]);
 }
@@ -223,11 +230,12 @@ mod tests {
             (Pane::Inspector, false, false),
         ];
         assert_eq!(
-            names(&view_items(&panes)),
+            names(&view_items(&panes, true)),
             [
                 "✓ Explorer",
                 "✓ Results",
                 "    Inspector",
+                "✓ Saved Queries",
                 "-",
                 "Pop Out Explorer",
                 "Dock Results",

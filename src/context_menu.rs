@@ -132,6 +132,14 @@ pub fn items(pane: Focus, cx: Context) -> Vec<Item> {
             v.extend(window_items(Pane::Explorer, cx.detached, "⌘B"));
             v
         }
+        Focus::Saved => vec![
+            item("Run", "r", Do::Keys(&["r"])),
+            item("Edit", "↵", Do::Keys(&["<CR>"])),
+            item("Delete…", "d", Do::Keys(&["d"])),
+            SEP,
+            item("Save current query…", "a", Do::Keys(&["a"])),
+            item("Hide", "q", Do::Keys(&["q"])),
+        ],
         Focus::Editor => {
             let mut v = vec![
                 item(
@@ -144,6 +152,16 @@ pub fn items(pane: Focus, cx: Context) -> Vec<Item> {
                     Do::Feed("<D-CR>"),
                 ),
                 item("Run script", "⇧⌘↵", Do::Feed("<D-S-CR>")),
+                // A selection's lines (`:'<,'>`), else the statement under the cursor.
+                item(
+                    "Save query…",
+                    "",
+                    Do::Feed(if cx.selecting {
+                        ":Squeal savequery<CR>"
+                    } else {
+                        "<C-\\><C-n>:Squeal savequery<CR>"
+                    }),
+                ),
                 SEP,
             ];
             if cx.selecting {

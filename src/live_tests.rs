@@ -22,9 +22,11 @@ mod multigrid;
 mod onepassword;
 mod pane_windows;
 mod production;
+mod saved;
 mod scratch;
 mod tabs;
 mod uri;
+mod vars;
 mod watcher;
 
 struct Live {
@@ -593,64 +595,26 @@ fn run_and_select_end_to_end() {
     let script = app.tabs.current.unwrap();
     ws.sync(&mut app);
 
-    // :Squeal select <table> (from the fetched table list) opens the table
-    // in a tab of its own, which runs its select into its own grid.
+    // :Squeal select <table> (from the fetched table list) runs its select
+    // into the current tab's grid: no tab of its own.
     run(&mut app, ":Squeal select things<CR>");
-    let cmd = nv
-        .cmds
-        .recv_timeout(Duration::from_secs(5))
-        .expect("the table tab's run");
-    assert_eq!(
-        (cmd.sub.as_str(), cmd.conn.as_deref()),
-        ("run", Some("lite"))
-    );
-    let table_tab = cmd.buf.expect("run from a tab");
-    assert_ne!(table_tab, script);
-    app.handle(&cmd);
     app.on_db(drx.recv_timeout(Duration::from_secs(10)).unwrap());
     let set = app.last_result().unwrap();
     assert_eq!(
         (set.sql.as_str(), set.tab),
-        ("select * from \"things\"", Some(table_tab))
+        ("select * from \"things\"", Some(script))
     );
-    assert!(
-        set.edit.is_ok(),
-        "a table tab's grid is editable: {:?}",
-        set.edit
-    );
-    tabs_until(&mut app, "the table tab is current", &|t| {
-        t.current == Some(table_tab)
-    });
-    let tab = app.tabs.list.iter().find(|t| t.buf == table_tab).unwrap();
+    assert!(set.edit.is_ok(), "a table's grid is editable: {:?}", set.edit);
+    ws.sync(&mut app);
     assert_eq!(
-        (tab.name.as_str(), tab.table, tab.conn.as_deref()),
-        ("things", true, Some("lite"))
+        ws.results.as_ref().map(|r| r.set.sql.clone()).unwrap_or_default(),
+        "select * from \"things\""
     );
-    ws.sync(&mut app);
-    let shown = |ws: &crate::workspace::Workspace| {
-        ws.results
-            .as_ref()
-            .map(|r| r.set.sql.clone())
-            .unwrap_or_default()
-    };
-    assert_eq!(shown(&ws), "select * from \"things\"");
-
-    // Back on the script, its own grid comes back.
-    nv.nvim.exec_lua("require('squeal.tabs').go(1)", vec![]);
-    tabs_until(&mut app, "the script is current", &|t| {
-        t.current == Some(script)
-    });
-    ws.sync(&mut app);
-    assert_eq!(shown(&ws), "select id, name from things order by id;");
-    // Selecting an open table just goes to its tab (no new run).
-    run(&mut app, ":Squeal select things<CR>");
-    tabs_until(&mut app, "the table tab is current again", &|t| {
-        t.current == Some(table_tab)
-    });
-    ws.sync(&mut app);
-    assert_eq!(shown(&ws), "select * from \"things\"");
-    assert!(nv.cmds.try_recv().is_err(), "not run again");
-    assert_eq!(app.tabs.list.len(), 2);
+    assert_eq!(app.tabs.list.len(), 1, "no new tab");
+    assert!(nv.tabs.try_recv().map_or(true, |c| {
+        app.handle(&c);
+        app.tabs.list.len() == 1
+    }));
 
     // :Squeal connect with no name opens the launcher; `:` there goes on to
     // nvim's cmdline.

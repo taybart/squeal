@@ -155,7 +155,7 @@ impl Workspace {
     pub fn open_picker(&mut self, wins: &[NvimWin], how: WindowPicker) -> Option<String> {
         self.picker = None;
         self.fuzzy = None;
-        if self.form.is_some() || self.launcher.is_some() || self.menu.is_some() {
+        if self.modal() || self.launcher.is_some() || self.menu.is_some() {
             return None;
         }
         let targets = self.targets(wins);

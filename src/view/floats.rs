@@ -57,6 +57,64 @@ impl NvimView {
             }
             _ => None,
         };
+        let save = match (&self.ws.save_form, &self.frame) {
+            (Some(f), Some(fr)) => {
+                let (f, font, t) = (f.clone(), font.clone(), theme::Theme::from_frame(fr));
+                Some(
+                    div().absolute().left(px(0.0)).top(px(0.0)).size_full().child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, cx| {
+                                window.paint_quad(gpui::fill(bounds, gpui::black().opacity(0.45)));
+                                let (x, y, _, _) = f.rect;
+                                let origin = bounds.origin
+                                    + gpui::point(
+                                        px(PAD) + metrics.cell_w * x as f32,
+                                        px(PAD) + metrics.cell_h * y as f32,
+                                    );
+                                let p = panes::Painter {
+                                    font: &font,
+                                    m: metrics,
+                                    origin,
+                                };
+                                f.paint(&p, window, cx, &t);
+                            },
+                        )
+                        .size_full(),
+                    ),
+                )
+            }
+            _ => None,
+        };
+        let vars = match (&self.ws.vars_form, &self.frame) {
+            (Some(f), Some(fr)) => {
+                let (f, font, t) = (f.clone(), font.clone(), theme::Theme::from_frame(fr));
+                Some(
+                    div().absolute().left(px(0.0)).top(px(0.0)).size_full().child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, cx| {
+                                window.paint_quad(gpui::fill(bounds, gpui::black().opacity(0.45)));
+                                let (x, y, _, _) = f.rect;
+                                let origin = bounds.origin
+                                    + gpui::point(
+                                        px(PAD) + metrics.cell_w * x as f32,
+                                        px(PAD) + metrics.cell_h * y as f32,
+                                    );
+                                let p = panes::Painter {
+                                    font: &font,
+                                    m: metrics,
+                                    origin,
+                                };
+                                f.paint(&p, window, cx, &t);
+                            },
+                        )
+                        .size_full(),
+                    ),
+                )
+            }
+            _ => None,
+        };
         let form = match (&self.ws.form, &self.frame) {
             // Out of the way of the 1Password picker in nvim.
             (Some(f), Some(fr)) if !f.picking => {
@@ -99,6 +157,8 @@ impl NvimView {
             }
             _ => None,
         }
+        .or(vars)
+        .or(save)
         .or(launcher);
         let menu = match (&self.ws.menu, &self.frame) {
             // One in the inspector's window paints there.

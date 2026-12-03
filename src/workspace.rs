@@ -10,6 +10,8 @@ mod form;
 mod launcher;
 mod menu;
 mod picker;
+mod saved;
+mod vars;
 pub use picker::{paint_label, NvimWin, Picker};
 
 use crate::app::{App, SaveRequest};
@@ -46,6 +48,11 @@ pub struct Workspace {
     pub focus: Focus,
     pub explorer: ExplorerView,
     pub explorer_open: bool,
+    /// Saved queries, on the right.
+    pub saved: crate::panes::saved::SavedView,
+    pub saved_open: bool,
+    /// What `saved` was listed for: (app.saved_seq, app.settings_seq, active connection).
+    saved_for: (u64, u64, Option<String>),
     /// The showing tab's grid.
     pub results: Option<ResultsView>,
     pub results_open: bool,
@@ -77,6 +84,10 @@ pub struct Workspace {
     field_commit: bool,
     /// The connection form, when open (modal: it gets the keys).
     pub form: Option<crate::form::ConnForm>,
+    /// Asking for a run's {variables}.
+    pub vars_form: Option<crate::vars::form::VarsForm>,
+    /// ⌘⇧S: saving a statement as a query.
+    pub save_form: Option<crate::vars::save::SaveForm>,
     /// The connection launcher, when open (modal too).
     pub launcher: Option<crate::launcher::Launcher>,
     /// The right-click menu, when open (modal: keys and clicks go to it).
@@ -107,6 +118,9 @@ impl Workspace {
             focus: Focus::Editor,
             explorer: ExplorerView::default(),
             explorer_open: true,
+            saved: Default::default(),
+            saved_open: false,
+            saved_for: (u64::MAX, u64::MAX, None),
             results: None,
             results_open: false,
             stash: HashMap::new(),
@@ -125,6 +139,8 @@ impl Workspace {
             badges: HashMap::new(),
             field_commit: false,
             form: None,
+            vars_form: None,
+            save_form: None,
             launcher: None,
             menu: None,
             detached: HashMap::new(),
@@ -149,7 +165,7 @@ impl Workspace {
         if settings_changed {
             self.settings_seq = app.settings_seq;
         }
-        if std::mem::take(&mut app.launcher_request) && self.form.is_none() {
+        if std::mem::take(&mut app.launcher_request) && !self.modal() {
             self.open_launcher(app);
         } else {
             self.sync_launcher(app, settings_changed);
@@ -213,7 +229,17 @@ impl Workspace {
             }
         }
         self.sync_form(app);
+        self.sync_vars(app);
+        self.sync_save_form(app);
         for (id, action, text) in std::mem::take(&mut app.field_events) {
+            if id.starts_with("vars:") {
+                self.vars_field_done(&id, &action, text, app);
+                continue;
+            }
+            if id.starts_with("save:") {
+                self.save_form_field_done(&id, &action, text, app);
+                continue;
+            }
             if id.starts_with("form:") {
                 if let Some(f) = self.form.as_mut() {
                     let out = f.field_done(&id, &action, text);
@@ -290,6 +316,7 @@ impl Workspace {
         if let Some(p) = app.toggle_request.take() {
             self.toggle_pane(p, app);
         }
+        self.sync_saved(app);
         if std::mem::take(&mut app.inspector_toggle) {
             match self.results.as_ref().map(|r| r.inspecting()) {
                 None => app.nvim.echo("squeal: no results yet", "WarningMsg"),
@@ -421,7 +448,7 @@ impl Workspace {
     /// a cell, the inspector's when it's over a value there.
     pub fn detached_field_rect(&self, pane: Pane) -> Option<(usize, usize, usize, usize)> {
         let (cols, _) = *self.detached.get(&pane)?;
-        if self.form.is_some() {
+        if self.modal() {
             return None;
         }
         let r = self.results.as_ref()?;
@@ -438,7 +465,7 @@ impl Workspace {
 
     /// The open grid field is over a value in the inspector.
     pub fn field_in_inspector(&self) -> bool {
-        self.form.is_none()
+        !self.modal()
             && self
                 .results
                 .as_ref()
@@ -630,6 +657,7 @@ impl Workspace {
             Focus::Explorer => self.explorer_open = true,
             Focus::Results if self.results.is_none() => return,
             Focus::Results => self.results_open = true,
+            Focus::Saved => self.saved_open = true,
             Focus::Editor => {}
         }
         self.focus = f;
@@ -638,11 +666,19 @@ impl Workspace {
     /// A grid cell is open in an nvim field: keys go to nvim.
     pub fn field_open(&self) -> bool {
         self.form.as_ref().is_some_and(|f| f.field.is_some())
+            || self.vars_form.as_ref().is_some_and(|f| f.field.is_some())
+            || self.save_form.as_ref().is_some_and(|f| f.field.is_some())
             || self.results.as_ref().is_some_and(|r| r.field_open())
     }
 
     /// The open field's id (the form's, else the grid's).
     pub fn field_id(&self) -> Option<String> {
+        if let Some(f) = &self.vars_form {
+            return f.field_id();
+        }
+        if let Some(f) = &self.save_form {
+            return f.field_id();
+        }
         match &self.form {
             Some(f) => f.field_id(),
             None => self
@@ -661,6 +697,12 @@ impl Workspace {
     /// the lines it may take).
     pub fn field_rect(&self) -> Option<(usize, usize, usize, usize)> {
         if let Some(f) = &self.form {
+            return f.field_rect().map(|(c, r, w)| (c, r, w, 1));
+        }
+        if let Some(f) = &self.vars_form {
+            return f.field_rect().map(|(c, r, w)| (c, r, w, 1));
+        }
+        if let Some(f) = &self.save_form {
             return f.field_rect().map(|(c, r, w)| (c, r, w, 1));
         }
         let res = self.results.as_ref()?;
@@ -741,6 +783,12 @@ impl Workspace {
         {
             l = l.with_inspector();
         }
+        if self.saved_open {
+            l = l.with_saved(self.saved.wanted_rows());
+        }
+        if let Some(r) = l.saved {
+            self.saved.layout(r.rows);
+        }
         if self.tabs_visible {
             l = l.with_tabs();
         }
@@ -786,11 +834,14 @@ impl Workspace {
         let results_gone = l.results.is_none() && !(res_win.is_some() && self.results.is_some());
         if (self.focus == Focus::Explorer && explorer_gone)
             || (self.focus == Focus::Results && results_gone)
+            || (self.focus == Focus::Saved && l.saved.is_none())
         {
             self.focus = Focus::Editor;
         }
         self.layout = l;
         self.place_form();
+        self.place_vars();
+        self.place_save_form();
         self.place_launcher();
         l
     }
@@ -815,6 +866,7 @@ impl Workspace {
         let out = match self.focus {
             Focus::Editor => return Action::Feed(key.into()),
             Focus::Explorer => self.explorer.key(key),
+            Focus::Saved => self.saved.key(key),
             Focus::Results => match self.results.as_mut() {
                 Some(r) => {
                     let was = r.inspecting();
@@ -836,6 +888,7 @@ impl Workspace {
         match self.focus {
             Focus::Results => "results",
             Focus::Explorer => "explorer",
+            Focus::Saved => "saved",
             Focus::Editor => "",
         }
     }
@@ -859,7 +912,7 @@ impl Workspace {
             Outcome::Focus(f) => self.set_focus(f),
             Outcome::Yank(s) => return Action::Yank(s),
             Outcome::Select(t) => {
-                // Its tab opens (or comes forward); the grid takes focus once it shows.
+                // Its rows run into the grid, which takes focus once they show.
                 self.focus_table = app.active.clone().map(|c| (c, t.clone()));
                 app.select(&t);
                 self.focus_opened_table();
@@ -883,7 +936,7 @@ impl Workspace {
                 self.set_focus(Focus::Editor);
             }
             Outcome::ShowConnections => {
-                if self.form.is_none() {
+                if !self.modal() {
                     self.open_launcher(app);
                 }
             }
@@ -899,12 +952,18 @@ impl Workspace {
                     app.apply(&set, self.shown_tab, table, edits);
                 }
             }
+            Outcome::RunSaved(_)
+            | Outcome::OpenSaved(_)
+            | Outcome::DeleteSaved(_)
+            | Outcome::RenameSaved(_)
+            | Outcome::SaveQuery => return self.apply_saved(&out, app),
             Outcome::ToggleWindow => return Action::ToggleWindow,
             // nvim knows where its windows are; it hands them back (`pick_window`).
             Outcome::PickWindow => return Action::Feed("<Cmd>lua squeal.pick_window()<CR>".into()),
             Outcome::Close => {
                 match self.focus {
                     Focus::Explorer => self.explorer_open = false,
+                    Focus::Saved => self.saved_open = false,
                     _ => self.results_open = false,
                 }
                 self.focus = Focus::Editor;
@@ -924,6 +983,10 @@ impl Workspace {
         if let Some(r) = l.results.filter(|r| r.contains(col, row)) {
             let (c, rw) = local(&r);
             return Some((Focus::Results, c, rw));
+        }
+        if let Some(r) = l.saved.filter(|r| r.contains(col, row)) {
+            let (c, rw) = local(&r);
+            return Some((Focus::Saved, c, rw));
         }
         if l.inspector.is_some_and(|r| r.contains(col, row)) {
             return None;
@@ -986,6 +1049,11 @@ impl Workspace {
                     self.apply(out, "", app);
                 }
             }
+            Focus::Saved => {
+                if let Some(out) = self.saved.click(row, col) {
+                    self.apply(out, "", app);
+                }
+            }
             Focus::Editor => {}
         }
     }
@@ -1014,6 +1082,7 @@ impl Workspace {
     pub fn scroll(&mut self, pane: Focus, lines: isize) {
         match pane {
             Focus::Explorer => self.explorer.scroll(lines),
+            Focus::Saved => self.saved.scroll(lines),
             Focus::Results => {
                 if let Some(r) = self.results.as_mut() {
                     r.scroll(lines);
@@ -1069,6 +1138,7 @@ impl Workspace {
                 app.nvim.echo("squeal: no results yet", "WarningMsg")
             }
             Focus::Results => self.results_open = !self.results_open,
+            Focus::Saved => self.saved_open = !self.saved_open,
             Focus::Editor => {}
         }
     }
@@ -1227,6 +1297,9 @@ impl Workspace {
                     )
                     .into_any_element(),
             );
+        }
+        if let Some(r) = self.layout.saved {
+            out.push(self.saved_element(r, place(r), font, m, pad, t));
         }
         if let (Some(r), Some(v)) = (self.layout.results, self.results.as_ref()) {
             let (view, font, focused) = (v.clone(), font.clone(), self.focus == Focus::Results);
