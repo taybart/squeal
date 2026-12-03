@@ -63,6 +63,7 @@ function M.load(attempt)
   elseif ok then
     payload.settings = res
     require('squeal').apply_keys(res.keys)
+    require('squeal.ask').configure(res.ai)
   else
     payload.error = tostring(res)
   end

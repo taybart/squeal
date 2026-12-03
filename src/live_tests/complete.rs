@@ -1,19 +1,13 @@
-//! squeal.complete (sql completion from the schema) in a headless nvim:
-//! nvim/tests/complete_spec.lua holds the cases.
+//! squeal's Lua modules in a headless nvim: nvim/tests/complete_spec.lua
+//! (sql completion) and ask_spec.lua (⌘I prompt building) hold the cases.
 
 use std::process::Command;
 
-#[test]
-fn completion_contexts() {
+fn spec(file: &str) {
     let dir = env!("CARGO_MANIFEST_DIR");
     let bin = std::env::var("SQUEAL_NVIM").unwrap_or_else(|_| "nvim".into());
     let Ok(out) = Command::new(bin)
-        .args([
-            "--headless",
-            "--clean",
-            "-l",
-            "nvim/tests/complete_spec.lua",
-        ])
+        .args(["--headless", "--clean", "-l", file])
         .current_dir(dir)
         .output()
     else {
@@ -21,5 +15,15 @@ fn completion_contexts() {
         return;
     };
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "complete_spec.lua failed:\n{err}");
+    assert!(out.status.success(), "{file} failed:\n{err}");
+}
+
+#[test]
+fn completion_contexts() {
+    spec("nvim/tests/complete_spec.lua");
+}
+
+#[test]
+fn ask_prompt() {
+    spec("nvim/tests/ask_spec.lua");
 }

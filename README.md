@@ -187,6 +187,22 @@ Names that need it are quoted (`"Name"` in postgres). Nothing is offered inside 
 
 It's the `omnifunc` of sql buffers (`<C-x><C-o>`) unless something else set one, and with **blink.cmp** a `squeal` source is added to `per_filetype.sql` inside squeal (next to whatever sql sources your config has).
 
+## Asking for a query
+
+⌘I opens a box: describe the query you want and press ↵. The request goes to an OpenAI-compatible chat endpoint (LocalAI, Ollama, OpenAI, …) with the buffer's connection schema (the same one completion uses) and the SQL dialect, and the SQL comes back into the buffer: below the cursor line, or on it if it's blank. With a selection, the selected query is sent along and replaced by the new one. `<S-CR>` adds a line in the box; `<Esc>`, `q` or `<C-c>` close it. Undo (`u`) takes the answer back out. While it runs, a spinner with the model and seconds so far sits where the answer will go (edits elsewhere in the buffer meanwhile are fine); `require('squeal.ask').cancel()` stops it.
+
+```lua
+ai = {
+  url = 'https://localai.example/v1', -- /chat/completions is added
+  model = 'qwen3.8-27b',
+  api_key = function() return os.getenv('OPENAI_API_KEY') end, -- optional
+  timeout = 120,      -- seconds
+  max_schema = 60000, -- chars; past this only tables the request names keep their columns
+},
+```
+
+`api_key` is read in Lua, so `squeal.op(…)` markers don't work there; use a function.
+
 ## Your nvim config
 
 squeal runs your normal nvim config. Its own nvim side is a small plugin (`nvim/lua/squeal/` here) built into the binary; at startup it's written to `~/.cache/squeal/nvim` (or `$XDG_CACHE_HOME`), added to `runtimepath` and set up. It also adjusts other plugins so they fit squeal's UI, only inside squeal:
@@ -221,6 +237,7 @@ squeal runs your normal nvim config. Its own nvim side is a small plugin (`nvim/
 - `log.rs`: the query log (`log.sql`).
 - `secrets.rs`: `squeal.op(…)` / `squeal.keychain(…)` markers, reading them on first connect, and storing a typed password from the form.
 - `sql.rs`: statement-under-cursor splitting, `simple_select` (which results can be edited), `changes_data` (what a production connection asks about) and `changes_schema` (what refreshes completion).
+- `nvim/lua/squeal/ask.lua`: ⌘I, a query from a description (chat completion with the schema); `nvim/tests/ask_spec.lua` checks the prompt and reply cleanup.
 - `nvim/lua/squeal/complete.lua` + `complete_blink.lua`: sql completion from the schema `Driver::schema` loads (`Job::Schema`, sent by `app/results.rs`); `nvim/tests/complete_spec.lua` has its cases, run by `cargo test`.
 - `live_tests.rs`: drives a real `nvim --embed --clean` and checks our model against what nvim actually sends.
 - `latency.rs`: tracks key→flush (nvim + IPC) and key→paint (+ wait for the frame + paint). It doesn't include GPU present, which adds at most one vsync.

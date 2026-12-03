@@ -182,6 +182,8 @@ function M.setup(subs)
   map({ 'n', 'i', 'x' }, '<D-S-j>', '<Cmd>Squeal results window<CR>', 'squeal: pop out/dock the results')
   map({ 'n', 'i', 'x' }, '<D-k>', M.cmdline, 'squeal: :Squeal cmdline')
   map({ 'n', 'i', 'x' }, '<D-S-k>', M.pick, 'squeal: pick a :Squeal command')
+  -- ⌘I: describe a query, get the SQL (squeal/ask.lua).
+  map({ 'n', 'i', 'x' }, '<D-i>', function() require('squeal.ask').open() end, 'squeal: ask for a query')
   -- ⌘V / ⌘C like any Mac app: paste the system clipboard (+) in every
   -- mode (nvim_paste knows what to do in each), copy a selection to it.
   map({ 'n', 'i', 'c', 'x', 't' }, '<D-v>', function()

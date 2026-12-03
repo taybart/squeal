@@ -48,6 +48,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../nvim/lua/squeal/complete.lua"),
     ),
     (
+        "lua/squeal/ask.lua",
+        include_str!("../nvim/lua/squeal/ask.lua"),
+    ),
+    (
         "lua/squeal/complete_blink.lua",
         include_str!("../nvim/lua/squeal/complete_blink.lua"),
     ),
