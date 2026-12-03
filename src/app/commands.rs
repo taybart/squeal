@@ -123,6 +123,7 @@ impl App {
                 self.launcher_request = true
             }
             "connect" => self.connect(&cmd.args.join(" ")),
+            "reconnect" => self.reconnect(Some(cmd.args.join(" ")).filter(|n| !n.trim().is_empty())),
             // Internal: the 1Password picker's answers (app/onepassword.rs).
             "op_item" | "op_field" => {
                 let i = cmd.args.first().and_then(|a| a.parse().ok());

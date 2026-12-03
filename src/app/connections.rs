@@ -36,6 +36,32 @@ impl App {
         }
     }
 
+    /// Start `name` (default: the active connection) over: drop its pool and
+    /// cached secrets so they're read again, then connect as picking it
+    /// would. For a connection that failed, or one whose password changed.
+    pub fn reconnect(&mut self, name: Option<String>) {
+        let Some(name) = name.or_else(|| self.active.clone()) else {
+            return self.nvim.echo(
+                "squeal: no active connection; :Squeal reconnect <name>",
+                "ErrorMsg",
+            );
+        };
+        let Some(conn) = self.settings.connection(&name).cloned() else {
+            return self
+                .nvim
+                .echo(&format!("squeal: no connection '{name}'"), "ErrorMsg");
+        };
+        self.worker.submit(Job::Forget { conn: conn.clone() });
+        if self.active.as_deref() == Some(conn.name.as_str()) {
+            self.table_cache.remove(&conn.name);
+            self.nvim
+                .echo(&format!("reconnecting: {} ({})", conn.name, conn.summary()), "Normal");
+            self.activate(&conn.name);
+        } else {
+            self.connect(&conn.name);
+        }
+    }
+
     pub fn connections_path(&self) -> PathBuf {
         settings::connections_path_for(&self.settings_path)
     }

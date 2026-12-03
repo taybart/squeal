@@ -81,9 +81,14 @@ impl NvimView {
         if self.field_click(col, row) {
             return;
         }
-        // The status bar, under the panes: the launcher.
+        // The status bar, under the panes: retry a connection that failed,
+        // else the launcher.
         if row >= self.ws.layout.rows {
-            self.ws.open_launcher(&self.app);
+            if matches!(self.app.conn_state, crate::app::ConnState::Failed(_)) {
+                self.app.reconnect(None);
+            } else {
+                self.ws.open_launcher(&self.app);
+            }
             cx.notify();
             return;
         }

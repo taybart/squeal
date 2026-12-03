@@ -62,6 +62,12 @@ pub enum Job {
         conn: Connection,
         token: u64,
     },
+    /// Drop a connection's open pool and its cached secrets, so the next job
+    /// on it opens fresh and reads 1Password/Keychain again (`:Squeal
+    /// reconnect`). Done before any job sent after it starts.
+    Forget {
+        conn: Connection,
+    },
     /// The form's 1Password picker: item titles, then one item's field labels.
     OpItems,
     OpFields {
@@ -165,6 +171,10 @@ impl Worker {
                 let cache = Cache::default();
                 rt.block_on(async move {
                     while let Some(job) = rx.recv().await {
+                        if let Job::Forget { conn } = job {
+                            forget(&conn, &cache).await;
+                            continue;
+                        }
                         let (cache, on_result) = (cache.clone(), on_result.clone());
                         tokio::spawn(async move { run(job, &cache, &*on_result).await });
                     }
@@ -176,6 +186,14 @@ impl Worker {
 
     pub fn submit(&self, job: Job) {
         let _ = self.tx.send(job);
+    }
+}
+
+async fn forget(conn: &Connection, cache: &Cache) {
+    cache.drivers.lock().await.remove(&conn.name);
+    let mut secrets = cache.secrets.lock().await;
+    for s in &conn.secrets {
+        secrets.remove(&s.key());
     }
 }
 
@@ -290,6 +308,7 @@ async fn script(
 async fn run_one(job: Job, cache: &Cache) -> JobResult {
     match job {
         Job::Script { .. } => unreachable!("handled by run"),
+        Job::Forget { .. } => unreachable!("handled by the receive loop"),
         Job::Execute {
             conn,
             sql,
@@ -428,5 +447,35 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
                 result,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forget_drops_only_that_connections_secrets() {
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        rt.block_on(forget_drops());
+    }
+
+    async fn forget_drops() {
+        let mut conn = crate::settings::uri::from_uri("postgres://u@h/db").unwrap();
+        conn.secrets = vec![crate::secrets::SecretRef {
+            field: "password",
+            reference: "op://v/a/password".into(),
+            account: None,
+        }];
+        let cache = Cache::default();
+        {
+            let mut s = cache.secrets.lock().await;
+            s.insert("op://v/a/password".into(), "old".into());
+            s.insert("op://v/other/password".into(), "keep".into());
+        }
+        forget(&conn, &cache).await;
+        let s = cache.secrets.lock().await;
+        assert!(!s.contains_key("op://v/a/password"));
+        assert_eq!(s.get("op://v/other/password").map(String::as_str), Some("keep"));
     }
 }

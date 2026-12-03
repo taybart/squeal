@@ -2,7 +2,8 @@
 //! (a state dot, its name with its folders, badge and what it points at, or why it
 //! failed) on the left; pending grid edits and the running query's time,
 //! or the last result's rows and time, on the right. Painted on the cell
-//! grid like the panes; clicking it opens the launcher.
+//! grid like the panes; clicking it opens the launcher, or retries a
+//! connection that failed.
 
 use crate::app::{App, ConnState};
 use crate::panes::{clip, Painter, TextStyle};
@@ -240,7 +241,7 @@ impl StatusBar {
                 },
             ),
             ConnState::Failed(e) => (
-                format!("couldn't connect: {}", first_line(e)),
+                format!("couldn't connect (click to retry): {}", first_line(e)),
                 TextStyle::fg(t.error),
             ),
             _ => (c.summary.clone(), TextStyle::fg(muted)),

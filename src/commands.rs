@@ -55,6 +55,7 @@ pub const SUBS: &[Sub] = &[
     Sub { name: "save", desc: "save the grid's pending edits", arg: None, buffer: false },
     Sub { name: "log", desc: "open the query log (every statement run)", arg: None, buffer: false },
     Sub { name: "connect", desc: "switch connection (no name: the launcher, ⌘O), or connect to a postgres:// / sqlite: uri (unsaved)", arg: Some("connections"), buffer: false },
+    Sub { name: "reconnect", desc: "reconnect (the active connection by default): close its pool and read its 1Password/Keychain secrets again", arg: Some("connections"), buffer: false },
     Sub { name: "connection", desc: "connection save [name]: save an unsaved (uri) connection with the form", arg: Some("connection_subs"), buffer: false },
     Sub { name: "scratch", desc: "open a connection's scratch pad (⌘E: the active one's)", arg: Some("connections"), buffer: false },
     Sub { name: "settings", desc: "edit config.lua (saving reloads it)", arg: None, buffer: false },
