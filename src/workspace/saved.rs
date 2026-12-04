@@ -2,13 +2,14 @@
 //! list current, what its keys and clicks ask for, and painting it at the
 //! top of the right column.
 
+use super::paint::{painted, rule};
 use super::{Action, Workspace};
 use crate::app::App;
 use crate::layout::Rect;
-use crate::panes::{Focus, Outcome, Painter};
-use crate::render::{hsla, CellMetrics, ResolvedFont};
+use crate::panes::{Focus, Outcome};
+use crate::render::{CellMetrics, ResolvedFont};
 use crate::theme::Theme;
-use gpui::{canvas, fill, point, prelude::*, px, size, AnyElement, Bounds, Div};
+use gpui::{px, AnyElement, Div};
 
 impl Workspace {
     /// Follow the app: the list (saved queries changed, or the connection
@@ -67,30 +68,16 @@ impl Workspace {
         pad: f32,
         t: Theme,
     ) -> AnyElement {
-        let (view, font, focused) = (self.saved.clone(), font.clone(), self.focus == Focus::Saved);
+        let (view, focused) = (self.saved.clone(), self.focus == Focus::Saved);
         let badge = view.conn.as_deref().and_then(|c| self.badge(c, &t));
         // From the top edge; the inspector's separator carries on under it,
         // or without one, on to the bottom edge.
         let to_bottom = r.row + r.rows >= self.layout.rows;
         let rule_h = m.cell_h * r.rows as f32 + px(pad * if to_bottom { 2.0 } else { 1.0 });
-        place
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |b, (), window, cx| {
-                        let p = Painter {
-                            font: &font,
-                            m,
-                            origin: b.origin,
-                        };
-                        view.paint(&p, window, cx, r.cols, r.rows, focused, &t, badge.as_ref());
-                        let x = crate::render::snap(b.origin.x - m.cell_w * 0.5, window);
-                        let rule = Bounds::new(point(x, b.origin.y - px(pad)), size(px(1.0), rule_h));
-                        window.paint_quad(fill(rule, hsla(t.separator)));
-                    },
-                )
-                .size_full(),
-            )
-            .into_any_element()
+        painted(place, font, m, move |p, b, window, cx| {
+            view.paint(p, window, cx, r.cols, r.rows, focused, &t, badge.as_ref());
+            let x = b.origin.x - m.cell_w * 0.5;
+            rule(window, x, b.origin.y - px(pad), rule_h, &t);
+        })
     }
 }

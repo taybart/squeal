@@ -1,4 +1,5 @@
 use super::*;
+use crate::layout::Rect;
 
 #[test]
 fn layout_splits_and_hides() {
