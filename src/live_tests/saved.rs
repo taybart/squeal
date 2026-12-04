@@ -101,9 +101,19 @@ fn save_list_run_replace_and_delete() {
     assert!(ws.saved_open);
     assert_eq!(ws.saved.selected().map(|q| q.name.as_str()), Some("counts"));
 
-    // `r` in the pane runs it on the active connection.
+    // `?` shows the pane's keys; esc only closes them.
     ws.set_focus(Focus::Saved);
+    ws.pane_key("?", &mut app);
+    assert!(ws.help.is_some());
+    ws.pane_key("<Esc>", &mut app);
+    assert!(ws.help.is_none());
+    // `g?` too, and the next key closes them and does what it does:
+    // `r` in the pane runs it on the active connection.
+    ws.pane_key("g", &mut app);
+    ws.pane_key("?", &mut app);
+    assert!(ws.help.is_some());
     ws.pane_key("r", &mut app);
+    assert!(ws.help.is_none());
     let (sql, ok) = executed(&drx);
     assert!(ok && sql.starts_with("select count(*) as n"), "{sql}");
 

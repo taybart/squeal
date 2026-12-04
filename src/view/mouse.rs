@@ -26,8 +26,10 @@ impl NvimView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A click takes <C-w><Space>'s labels down (and does what it does).
+        // A click takes <C-w><Space>'s labels and the key help down (and
+        // does what it does).
         self.ws.picker = None;
+        self.ws.help = None;
         if self.ws.menu.as_ref().is_some_and(|m| m.window.is_some()) {
             // Open in a pane's window: a click here just closes it.
             self.ws.menu = None;

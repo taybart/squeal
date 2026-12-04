@@ -139,10 +139,10 @@ impl VarsForm {
         }
     }
 
-    /// The first field to fill: the first without a value or default.
+    /// The first field to fill: the first needed one without a value or default.
     pub fn start(&mut self) -> VarsOutcome {
         self.row = (0..self.vars.len())
-            .find(|&i| self.values[i].is_empty() && self.vars[i].default.is_none())
+            .find(|&i| self.values[i].is_empty() && self.vars[i].default.is_none() && !self.vars[i].optional)
             .unwrap_or(0);
         self.open_field("a")
     }
@@ -349,6 +349,9 @@ impl VarsForm {
             let (note, fg) = match (show, &v.default) {
                 (Some(why), _) => (why.clone(), t.error),
                 (None, Some(d)) if self.values[i].is_empty() => (format!("default {d}"), muted),
+                (None, None) if v.optional && self.values[i].trim().is_empty() => {
+                    ("optional: blank leaves its [[ ]] out".to_string(), muted)
+                }
                 (None, _) => (v.kind.hint().to_string(), muted),
             };
             p.text(window, cx, y, x, &clip(&note, w.saturating_sub(x + 2)), TextStyle::fg(fg));
@@ -432,6 +435,21 @@ mod tests {
         assert_eq!(f.preview_lines(), ["select * from o", "where id = {id:int}", "limit 50"]);
         let f = form("select {id:int}", &["9"]);
         assert_eq!(f.preview_lines(), ["select 9"]);
+    }
+
+    #[test]
+    fn optional_ones_can_stay_blank() {
+        let mut f = form("select * from m where [[name = {name} and]] id = {id:int}", &["", ""]);
+        // It opens on the one it needs, and the preview leaves the block out.
+        assert!(matches!(f.start(), VarsOutcome::OpenField { ref id, .. } if id == "vars:1"));
+        assert_eq!(f.problem(0), None);
+        assert_eq!(f.preview_lines(), ["select * from m where  id = {id:int}"]);
+        let VarsOutcome::Run(values) = f.field_done("vars:1", "save", Some("3".into())) else {
+            panic!("should run")
+        };
+        assert_eq!(values["name"], "");
+        f.values[0] = "bob".into();
+        assert_eq!(f.preview_lines(), ["select * from m where name = 'bob' and id = 3"]);
     }
 
     #[test]

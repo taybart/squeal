@@ -4,6 +4,7 @@
 //! arrive in nvim notation (`j`, `<C-d>`, `<C-w>`) from `keys::to_nvim`.
 
 pub mod explorer;
+pub mod help;
 pub mod results;
 pub mod saved;
 

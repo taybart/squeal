@@ -77,6 +77,8 @@ local VARIABLES = table.concat({
   'Values filled in when the query runs are squeal variables, written {name:type} where the value goes,',
   'e.g. WHERE id = {id:int} AND created_at > {since:date}. Types: text, int, number, date, timestamp, bool, uuid.',
   '{name} alone is text; {name:type=default} gives a default; a later {name} reuses the first one.',
+  'Wrap a condition in [[ ]] to make its variables optional: left blank, the whole [[ ]] is dropped,',
+  'e.g. WHERE c.server_id = {server} [[AND c.name = {channel}]].',
   'A variable is one whole value and goes in already quoted, so never put quotes around it (name = {user}, not \'{user}\').',
   'Keep variables already in the query exactly as written. When asked for parameters, placeholders or',
   'values to fill in, use this form, never $1, ? or :name.',

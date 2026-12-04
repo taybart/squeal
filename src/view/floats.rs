@@ -1,5 +1,6 @@
 //! Things drawn over the panes: the connection form or the launcher (with
-//! the window dimmed behind it), the right-click menu, and an open nvim
+//! the window dimmed behind it), the right-click menu, a pane's key help
+//! (`?`), and an open nvim
 //! field's window.
 
 use super::{NvimView, PAD};
@@ -198,7 +199,35 @@ impl NvimView {
             }
             _ => None,
         };
-        let form = form.or(menu);
+        let help = match (&self.ws.help, &self.frame) {
+            (Some(h), Some(fr)) => {
+                let (h, font, t) = (h.clone(), font.clone(), theme::Theme::from_frame(fr));
+                Some(
+                    div().absolute().left(px(0.0)).top(px(0.0)).size_full().child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, cx| {
+                                let (x, y, _, _) = h.rect;
+                                let origin = bounds.origin
+                                    + gpui::point(
+                                        px(PAD) + metrics.cell_w * x as f32,
+                                        px(PAD) + metrics.cell_h * y as f32,
+                                    );
+                                let p = panes::Painter {
+                                    font: &font,
+                                    m: metrics,
+                                    origin,
+                                };
+                                h.paint(&p, window, cx, &t);
+                            },
+                        )
+                        .size_full(),
+                    ),
+                )
+            }
+            _ => None,
+        };
+        let form = form.or(menu).or(help);
 
         // A grid cell open in an nvim field: nvim's window, drawn over the cell.
         let field = match (self.frame.clone(), self.ws.field_rect()) {

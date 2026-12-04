@@ -94,6 +94,8 @@ pub struct Workspace {
     pub launcher: Option<crate::launcher::Launcher>,
     /// The right-click menu, when open (modal: keys and clicks go to it).
     pub menu: Option<crate::context_menu::ContextMenu>,
+    /// `?` in a pane: its keys, until the next key or click.
+    pub help: Option<crate::panes::help::Help>,
     /// Panes in their own windows (`:Squeal <pane> window`), with each
     /// window's size in cells; the view opens and closes windows to match.
     detached: HashMap<Pane, (usize, usize)>,
@@ -146,6 +148,7 @@ impl Workspace {
             save_form: None,
             launcher: None,
             menu: None,
+            help: None,
             detached: HashMap::new(),
             pop_out_when_shown: Vec::new(),
             cmdline_pending: None,
@@ -893,6 +896,10 @@ impl Workspace {
                 self.cmdline_from()
             ));
         }
+        // The help closes on any key; esc, q and ? only close it.
+        if self.help.take().is_some() && matches!(key, "<Esc>" | "q" | "?") {
+            return Action::None;
+        }
         let out = match self.focus {
             Focus::Editor => return Action::Feed(key.into()),
             Focus::Explorer => self.explorer.key(key),
@@ -910,6 +917,11 @@ impl Workspace {
                 None => Outcome::Focus(Focus::Editor),
             },
         };
+        if out == Outcome::Ignored && key == "?" {
+            // `?` or `g?`: no pane uses it, so it's the help.
+            self.help = crate::panes::help::Help::new(self.focus, &self.layout);
+            return Action::None;
+        }
         self.apply(out, key, app)
     }
 

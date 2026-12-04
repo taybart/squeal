@@ -28,6 +28,7 @@ eq(m[1].content:find('audit.log(at timestamptz)', 1, true) ~= nil, true, 'schema
 eq(m[2].content, 'count users', 'plain request')
 eq(m[1].content:find('{name:type}', 1, true) ~= nil, true, 'variable syntax in system prompt')
 eq(m[1].content:find("not '{user}'", 1, true) ~= nil, true, 'variables go in unquoted')
+eq(m[1].content:find('[[AND c.name = {channel}]]', 1, true) ~= nil, true, 'optional blocks in system prompt')
 m = ask.messages('only gmail', s, 'select * from users')
 eq(m[2].content:find('Change this query:\nselect * from users', 1, true) ~= nil, true, 'selection sent')
 m = ask.messages('x', nil)
