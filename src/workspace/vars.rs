@@ -20,21 +20,30 @@ impl Workspace {
             return;
         };
         if self.modal() {
-            return app.nvim.echo("squeal: finish the open form first", "WarningMsg");
+            return app
+                .nvim
+                .echo("squeal: finish the open form first", "WarningMsg");
         }
         self.launcher = None;
         self.menu = None;
         self.save_form = Some(f);
         self.place_save_form();
-        let out = self.save_form.as_mut().map_or(SaveOutcome::None, |f| f.start());
+        let out = self
+            .save_form
+            .as_mut()
+            .map_or(SaveOutcome::None, |f| f.start());
         self.apply_save_form(out, app);
     }
 
     pub(super) fn place_save_form(&mut self) {
-        let Some(f) = self.save_form.as_mut() else { return };
+        let Some(f) = self.save_form.as_mut() else {
+            return;
+        };
         // Over the whole window: long statements get its width (then wrap).
         let (cols, rows) = (self.layout.cols, self.layout.rows);
-        let w = cols.saturating_sub(4).clamp(56, crate::vars::save::MAX_WIDTH);
+        let w = cols
+            .saturating_sub(4)
+            .clamp(56, crate::vars::save::MAX_WIDTH);
         // The statement wraps at this width, so the height follows it.
         f.rect.2 = w;
         let h = f.height();
@@ -44,19 +53,31 @@ impl Workspace {
     }
 
     pub fn save_form_key(&mut self, key: &str, app: &mut App) {
-        let Some(f) = self.save_form.as_mut() else { return };
+        let Some(f) = self.save_form.as_mut() else {
+            return;
+        };
         let out = f.key(key);
         self.apply_save_form(out, app);
     }
 
     pub fn save_form_click(&mut self, col: usize, row: usize, app: &mut App) {
-        let Some(f) = self.save_form.as_mut() else { return };
+        let Some(f) = self.save_form.as_mut() else {
+            return;
+        };
         let out = f.click(col, row);
         self.apply_save_form(out, app);
     }
 
-    pub(super) fn save_form_field_done(&mut self, id: &str, action: &str, text: Option<String>, app: &mut App) {
-        let Some(f) = self.save_form.as_mut() else { return };
+    pub(super) fn save_form_field_done(
+        &mut self,
+        id: &str,
+        action: &str,
+        text: Option<String>,
+        app: &mut App,
+    ) {
+        let Some(f) = self.save_form.as_mut() else {
+            return;
+        };
         let out = f.field_done(id, action, text);
         self.apply_save_form(out, app);
     }
@@ -64,7 +85,12 @@ impl Workspace {
     fn apply_save_form(&mut self, out: SaveOutcome, app: &mut App) {
         match out {
             SaveOutcome::None => {}
-            SaveOutcome::OpenField { id, text, width, start } => app.open_field(&id, &text, width, start, 1),
+            SaveOutcome::OpenField {
+                id,
+                text,
+                width,
+                start,
+            } => app.open_field(&id, &text, width, start, 1),
             SaveOutcome::Save { folder, name, text } => {
                 self.save_form = None;
                 app.save_from_form(folder, name, text);
@@ -95,13 +121,18 @@ impl Workspace {
         self.menu = None;
         self.vars_form = Some(f);
         self.place_vars();
-        let out = self.vars_form.as_mut().map_or(VarsOutcome::None, |f| f.start());
+        let out = self
+            .vars_form
+            .as_mut()
+            .map_or(VarsOutcome::None, |f| f.start());
         self.apply_vars(out, app);
     }
 
     /// Centre the form over the editor, as wide as it can be up to its max.
     pub(super) fn place_vars(&mut self) {
-        let Some(f) = self.vars_form.as_mut() else { return };
+        let Some(f) = self.vars_form.as_mut() else {
+            return;
+        };
         let e = self.layout.editor;
         let w = e.cols.saturating_sub(4).clamp(50, MAX_WIDTH);
         f.rect.2 = w;
@@ -112,20 +143,32 @@ impl Workspace {
     }
 
     pub fn vars_key(&mut self, key: &str, app: &mut App) {
-        let Some(f) = self.vars_form.as_mut() else { return };
+        let Some(f) = self.vars_form.as_mut() else {
+            return;
+        };
         let out = f.key(key);
         self.apply_vars(out, app);
     }
 
     pub fn vars_click(&mut self, col: usize, row: usize, app: &mut App) {
-        let Some(f) = self.vars_form.as_mut() else { return };
+        let Some(f) = self.vars_form.as_mut() else {
+            return;
+        };
         let out = f.click(col, row);
         self.apply_vars(out, app);
     }
 
     /// An nvim field of the form closed.
-    pub(super) fn vars_field_done(&mut self, id: &str, action: &str, text: Option<String>, app: &mut App) {
-        let Some(f) = self.vars_form.as_mut() else { return };
+    pub(super) fn vars_field_done(
+        &mut self,
+        id: &str,
+        action: &str,
+        text: Option<String>,
+        app: &mut App,
+    ) {
+        let Some(f) = self.vars_form.as_mut() else {
+            return;
+        };
         let out = f.field_done(id, action, text);
         self.apply_vars(out, app);
     }
@@ -133,7 +176,12 @@ impl Workspace {
     pub(super) fn apply_vars(&mut self, out: VarsOutcome, app: &mut App) {
         match out {
             VarsOutcome::None => {}
-            VarsOutcome::OpenField { id, text, width, start } => app.open_field(&id, &text, width, start, 1),
+            VarsOutcome::OpenField {
+                id,
+                text,
+                width,
+                start,
+            } => app.open_field(&id, &text, width, start, 1),
             VarsOutcome::Pick { prompt, labels } => app.vars_pick(&prompt, labels),
             VarsOutcome::Run(values) => {
                 self.vars_form = None;

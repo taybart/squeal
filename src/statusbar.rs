@@ -92,7 +92,11 @@ impl StatusBar {
         match (self.dirty, n) {
             (0, 0) => None,
             (d, 0) => Some(format!("{d} unsaved edit{}", s(d))),
-            (0, _) => Some(format!("{n} unsaved edit{} in {bufs} other buffer{}", s(n), s(bufs))),
+            (0, _) => Some(format!(
+                "{n} unsaved edit{} in {bufs} other buffer{}",
+                s(n),
+                s(bufs)
+            )),
             (d, _) => Some(format!("{d} unsaved edit{} (+{others})", s(d))),
         }
     }
@@ -317,11 +321,28 @@ mod tests {
         };
         assert_eq!(b.right(), "1 unsaved edit   running 2.3 s");
         // Other buffers' edits count too.
-        let b = StatusBar { other_dirty: (5, 2), ..b };
-        assert_eq!(b.right(), "1 unsaved edit (+5 in 2 other buffers)   running 2.3 s");
-        let b = StatusBar { dirty: 0, other_dirty: (1, 1), ..b };
-        assert_eq!(b.right(), "1 unsaved edit in 1 other buffer   running 2.3 s");
-        let b = StatusBar { dirty: 3, other_dirty: (0, 0), ..b };
+        let b = StatusBar {
+            other_dirty: (5, 2),
+            ..b
+        };
+        assert_eq!(
+            b.right(),
+            "1 unsaved edit (+5 in 2 other buffers)   running 2.3 s"
+        );
+        let b = StatusBar {
+            dirty: 0,
+            other_dirty: (1, 1),
+            ..b
+        };
+        assert_eq!(
+            b.right(),
+            "1 unsaved edit in 1 other buffer   running 2.3 s"
+        );
+        let b = StatusBar {
+            dirty: 3,
+            other_dirty: (0, 0),
+            ..b
+        };
         assert_eq!(b.right(), "3 unsaved edits   running 2.3 s");
     }
 

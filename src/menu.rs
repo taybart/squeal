@@ -159,7 +159,10 @@ fn view_items(panes: &PaneStates, saved: bool) -> Vec<MenuItem> {
     let mut items: Vec<MenuItem> = panes
         .iter()
         .map(|&(pane, shown, _)| {
-            MenuItem::action(format!("{}{}", mark(shown), pane.title()), TogglePane { pane })
+            MenuItem::action(
+                format!("{}{}", mark(shown), pane.title()),
+                TogglePane { pane },
+            )
         })
         .collect();
     items.push(MenuItem::action(

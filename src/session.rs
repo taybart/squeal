@@ -214,7 +214,10 @@ impl Session {
                 .get("explorer_open")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
-            saved_open: v.get("saved_open").and_then(Value::as_bool).unwrap_or(false),
+            saved_open: v
+                .get("saved_open")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             active: str_of(v, "active"),
             tabs,
             current: v.get("current").and_then(Value::as_u64).map(|n| n as usize),

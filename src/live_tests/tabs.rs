@@ -256,7 +256,9 @@ fn tabs_are_in_bnext_order() {
         );
     }
     let names = |t: &Tabs| t.list.iter().map(|x| x.name.clone()).collect::<Vec<_>>();
-    tabs_until(&nv, "three tabs", |t| names(t) == ["a.sql", "b.sql", "c.sql"]);
+    tabs_until(&nv, "three tabs", |t| {
+        names(t) == ["a.sql", "b.sql", "c.sql"]
+    });
     // :bnext from the last wraps to the first, the next tab on the bar.
     nv.nvim.input("<Cmd>bnext<CR>");
     tabs_until(&nv, "on a", |t| current_name(t) == Some("a.sql"));

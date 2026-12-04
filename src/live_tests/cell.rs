@@ -40,7 +40,10 @@ fn cell_float_closes_and_keeps_or_discards() {
         }
     };
     let set = |line: &str| {
-        nv.nvim.exec_lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { ... })", vec![line.into()]);
+        nv.nvim.exec_lua(
+            "vim.api.nvim_buf_set_lines(0, 0, -1, false, { ... })",
+            vec![line.into()],
+        );
         nv.sync();
     };
 
@@ -48,7 +51,10 @@ fn cell_float_closes_and_keeps_or_discards() {
     open("a\nb");
     set("changed");
     nv.nvim.input("<Esc>");
-    assert_eq!(cell(Duration::from_secs(5)), Some(vec!["changed".to_string()]));
+    assert_eq!(
+        cell(Duration::from_secs(5)),
+        Some(vec!["changed".to_string()])
+    );
     assert_eq!(is_open(), "false 1");
 
     // Unchanged: closes without sending anything.

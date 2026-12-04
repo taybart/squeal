@@ -94,7 +94,11 @@ impl Help {
             Focus::Editor => return None,
         };
         let over = over.unwrap_or(layout.editor);
-        let longest = keys.iter().map(|(_, d)| d.chars().count()).max().unwrap_or(0);
+        let longest = keys
+            .iter()
+            .map(|(_, d)| d.chars().count())
+            .max()
+            .unwrap_or(0);
         let w = (KEY_W + longest + 4).min(layout.cols.saturating_sub(2));
         let h = (keys.len() + 2).min(layout.rows.saturating_sub(2));
         let fit = |at: usize, len: usize, room: usize| at.min(room.saturating_sub(len + 1)).max(1);
@@ -117,7 +121,8 @@ impl Help {
             size(cw * w as f32, ch * (h as f32 - 1.0)),
         );
         window.paint_quad(
-            gpui::outline(border, hsla(t.float_border), gpui::BorderStyle::Solid).corner_radii(px(5.0)),
+            gpui::outline(border, hsla(t.float_border), gpui::BorderStyle::Solid)
+                .corner_radii(px(5.0)),
         );
         let bold = |fg| TextStyle {
             fg,
@@ -138,7 +143,14 @@ impl Help {
                 continue;
             }
             p.text(window, cx, y, 2, &clip(k, KEY_W - 1), bold(t.title));
-            p.text(window, cx, y, KEY_W + 2, &clip(d, w.saturating_sub(KEY_W + 4)), TextStyle::fg(t.fg));
+            p.text(
+                window,
+                cx,
+                y,
+                KEY_W + 2,
+                &clip(d, w.saturating_sub(KEY_W + 4)),
+                TextStyle::fg(t.fg),
+            );
         }
     }
 }
@@ -149,7 +161,12 @@ mod tests {
     use crate::layout::Rect;
 
     fn layout() -> Layout {
-        let r = |col, row, cols, rows| Rect { col, row, cols, rows };
+        let r = |col, row, cols, rows| Rect {
+            col,
+            row,
+            cols,
+            rows,
+        };
         Layout {
             explorer: Some(r(0, 1, 30, 40)),
             editor: r(31, 1, 100, 25),
@@ -177,6 +194,8 @@ mod tests {
 
     #[test]
     fn saved_lists_its_run_key() {
-        assert!(SAVED.iter().any(|(k, d)| k.starts_with('r') && d.starts_with("run")));
+        assert!(SAVED
+            .iter()
+            .any(|(k, d)| k.starts_with('r') && d.starts_with("run")));
     }
 }

@@ -390,7 +390,12 @@ mod tests {
             .into_iter()
             .map(|q| (q.folder.join(":"), q.name))
             .collect();
-        let want = [("acme:eu", "alpha"), ("acme:eu", "zeta"), ("acme", "users"), ("", "everywhere")];
+        let want = [
+            ("acme:eu", "alpha"),
+            ("acme:eu", "zeta"),
+            ("acme", "users"),
+            ("", "everywhere"),
+        ];
         assert_eq!(got, want.map(|(a, b)| (a.to_string(), b.to_string())));
         assert_eq!(s.saved_for(&[]).len(), 1, "no folder: the top-level ones");
         assert_eq!(

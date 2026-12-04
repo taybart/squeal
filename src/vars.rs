@@ -19,8 +19,8 @@ mod blocks;
 pub mod form;
 pub mod save;
 
-pub use blocks::{check, fill};
 use blocks::parse;
+pub use blocks::{check, fill};
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -81,7 +81,11 @@ impl Kind {
         if value.contains('\0') {
             return Err("can't hold a NUL");
         }
-        let v = if self == Kind::Text { value } else { value.trim() };
+        let v = if self == Kind::Text {
+            value
+        } else {
+            value.trim()
+        };
         let quoted = || format!("'{}'", v.replace('\'', "''"));
         let ok = match self {
             Kind::Text => return Ok(quoted()),
@@ -121,7 +125,8 @@ fn is_number(v: &str) -> bool {
     };
     let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let all_digits = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
-    let mantissa_ok = !(whole.is_empty() && frac.is_empty()) && all_digits(whole) && all_digits(frac);
+    let mantissa_ok =
+        !(whole.is_empty() && frac.is_empty()) && all_digits(whole) && all_digits(frac);
     let exp_ok = exp.is_none_or(|e| {
         let e = e.strip_prefix(['+', '-']).unwrap_or(e);
         !e.is_empty() && all_digits(e)
@@ -262,7 +267,10 @@ pub fn find(text: &str) -> Result<Vec<Var>, String> {
     for s in parse(text)?.spots {
         let in_block = s.block.is_some();
         match out.iter_mut().find(|v| v.name == s.var.name) {
-            None => out.push(Var { optional: in_block, ..s.var }),
+            None => out.push(Var {
+                optional: in_block,
+                ..s.var
+            }),
             Some(v) => {
                 // Needed anywhere is needed; asked anywhere is asked.
                 v.optional &= in_block;
@@ -296,7 +304,11 @@ pub fn literals(
 ) -> Result<HashMap<String, String>, String> {
     let mut out = HashMap::new();
     for v in vars {
-        let typed = values.get(&v.name).map(String::as_str).filter(|_| !v.fixed).unwrap_or("");
+        let typed = values
+            .get(&v.name)
+            .map(String::as_str)
+            .filter(|_| !v.fixed)
+            .unwrap_or("");
         let blank = if v.kind == Kind::Text {
             typed.is_empty()
         } else {
@@ -308,7 +320,10 @@ pub fn literals(
             (true, None, Some(d)) => (d.as_str(), ""),
             (true, None, None) if v.optional => continue,
             (true, None, None) if v.fixed => {
-                return Err(format!("@{0}: the connection has no {0} in its vars", v.name))
+                return Err(format!(
+                    "@{0}: the connection has no {0} in its vars",
+                    v.name
+                ))
             }
             (true, None, None) => return Err(format!("{} is needed", v.name)),
         };
@@ -352,17 +367,29 @@ mod tests {
                 ("limit".into(), "int", Some("50".into())),
             ]
         );
-        assert_eq!(names("select $${a}$$, {b}"), vec![("b".into(), "text", None)]);
+        assert_eq!(
+            names("select $${a}$$, {b}"),
+            vec![("b".into(), "text", None)]
+        );
         assert!(find("select 1").unwrap().is_empty());
     }
 
     #[test]
     fn bad_types_and_clashes_are_errors() {
-        assert!(find("select {x:integer}").unwrap_err().contains("no type 'integer'"));
-        assert!(find("select {x:int}, {x:date}").unwrap_err().contains("int in one place and date"));
-        assert!(find("select {x:int=abc}").unwrap_err().contains("whole number"));
+        assert!(find("select {x:integer}")
+            .unwrap_err()
+            .contains("no type 'integer'"));
+        assert!(find("select {x:int}, {x:date}")
+            .unwrap_err()
+            .contains("int in one place and date"));
+        assert!(find("select {x:int=abc}")
+            .unwrap_err()
+            .contains("whole number"));
         // A later bare use is the same variable.
-        assert_eq!(names("{x:int=3} + {x}"), vec![("x".into(), "int", Some("3".into()))]);
+        assert_eq!(
+            names("{x:int=3} + {x}"),
+            vec![("x".into(), "int", Some("3".into()))]
+        );
     }
 
     #[test]
@@ -373,10 +400,19 @@ mod tests {
         assert_eq!(ok(Kind::Number, ".5"), ".5");
         assert_eq!(ok(Kind::Bool, "Yes"), "true");
         assert_eq!(ok(Kind::Date, "2026-11-01"), "'2026-11-01'");
-        assert_eq!(ok(Kind::Timestamp, "2026-11-01T09:30:05.123+02:00"), "'2026-11-01T09:30:05.123+02:00'");
+        assert_eq!(
+            ok(Kind::Timestamp, "2026-11-01T09:30:05.123+02:00"),
+            "'2026-11-01T09:30:05.123+02:00'"
+        );
         assert_eq!(ok(Kind::Timestamp, "2026-11-01"), "'2026-11-01'");
-        assert_eq!(ok(Kind::Uuid, "123e4567-e89b-12d3-a456-426614174000"), "'123e4567-e89b-12d3-a456-426614174000'");
-        assert_eq!(ok(Kind::Text, "o'brien; drop table x"), "'o''brien; drop table x'");
+        assert_eq!(
+            ok(Kind::Uuid, "123e4567-e89b-12d3-a456-426614174000"),
+            "'123e4567-e89b-12d3-a456-426614174000'"
+        );
+        assert_eq!(
+            ok(Kind::Text, "o'brien; drop table x"),
+            "'o''brien; drop table x'"
+        );
         for (k, v) in [
             (Kind::Int, "4.5"),
             (Kind::Int, "1; drop"),
@@ -397,16 +433,25 @@ mod tests {
     fn fills_in_values_and_defaults() {
         let sql = "select * from o where id = {id:int} and since > {since:date} and n = '{id}' limit {limit:int=50}; -- {id}";
         let vars = find(sql).unwrap();
-        let typed = HashMap::from([("id".to_string(), "7".to_string()), ("since".to_string(), "2026-11-01".to_string())]);
+        let typed = HashMap::from([
+            ("id".to_string(), "7".to_string()),
+            ("since".to_string(), "2026-11-01".to_string()),
+        ]);
         let lits = literals(&vars, &typed, &none()).unwrap();
         assert_eq!(
             fill(sql, &lits),
             "select * from o where id = 7 and since > '2026-11-01' and n = '{id}' limit 50; -- {id}"
         );
         let missing = HashMap::from([("id".to_string(), "x".to_string())]);
-        assert_eq!(literals(&vars, &missing, &none()).unwrap_err(), "id should be a whole number");
+        assert_eq!(
+            literals(&vars, &missing, &none()).unwrap_err(),
+            "id should be a whole number"
+        );
         let missing = HashMap::from([("id".to_string(), "1".to_string())]);
-        assert_eq!(literals(&vars, &missing, &none()).unwrap_err(), "since is needed");
+        assert_eq!(
+            literals(&vars, &missing, &none()).unwrap_err(),
+            "since is needed"
+        );
     }
 
     #[test]
@@ -414,27 +459,44 @@ mod tests {
         let sql = "select * from c where server_id = {@server_id} and name = {name=general} and n < {limit:int=10}";
         let vars = find(sql).unwrap();
         let fixed: Vec<(&str, bool)> = vars.iter().map(|v| (v.name.as_str(), v.fixed)).collect();
-        assert_eq!(fixed, [("server_id", true), ("name", false), ("limit", false)]);
+        assert_eq!(
+            fixed,
+            [("server_id", true), ("name", false), ("limit", false)]
+        );
         let conn = HashMap::from([
             ("server_id".to_string(), "VGdn".to_string()),
             ("name".to_string(), "random".to_string()),
         ]);
         // The connection's value beats the query's default; typed beats both.
         let lits = literals(&vars, &none(), &conn).unwrap();
-        assert_eq!(fill(sql, &lits), "select * from c where server_id = 'VGdn' and name = 'random' and n < 10");
+        assert_eq!(
+            fill(sql, &lits),
+            "select * from c where server_id = 'VGdn' and name = 'random' and n < 10"
+        );
         // An @ one is never asked: what's typed for it doesn't count.
-        let typed = HashMap::from([("name".to_string(), "dev".to_string()), ("server_id".to_string(), "x".to_string())]);
+        let typed = HashMap::from([
+            ("name".to_string(), "dev".to_string()),
+            ("server_id".to_string(), "x".to_string()),
+        ]);
         let lits = literals(&vars, &typed, &conn).unwrap();
-        assert_eq!((lits["name"].as_str(), lits["server_id"].as_str()), ("'dev'", "'VGdn'"));
+        assert_eq!(
+            (lits["name"].as_str(), lits["server_id"].as_str()),
+            ("'dev'", "'VGdn'")
+        );
         // Missing from the connection, or the wrong type there.
         assert_eq!(
             literals(&vars, &none(), &none()).unwrap_err(),
             "@server_id: the connection has no server_id in its vars"
         );
-        let bad = HashMap::from([("server_id".to_string(), "a".to_string()), ("limit".to_string(), "lots".to_string())]);
-        assert_eq!(literals(&vars, &none(), &bad).unwrap_err(), "limit (the connection's) should be a whole number");
+        let bad = HashMap::from([
+            ("server_id".to_string(), "a".to_string()),
+            ("limit".to_string(), "lots".to_string()),
+        ]);
+        assert_eq!(
+            literals(&vars, &none(), &bad).unwrap_err(),
+            "limit (the connection's) should be a whole number"
+        );
         // Asked in one place, so asked.
         assert!(!find("{@a} {a}").unwrap()[0].fixed);
     }
-
 }

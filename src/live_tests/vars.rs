@@ -62,7 +62,13 @@ fn asks_for_variables_then_runs() {
         nv.wait("the variable's field", |f| {
             f.field.as_ref().is_some_and(|g| {
                 g.cursor.is_some()
-                    && g.rows.iter().any(|r| r.cells.iter().map(|c| c.text.as_str()).collect::<String>().contains(want))
+                    && g.rows.iter().any(|r| {
+                        r.cells
+                            .iter()
+                            .map(|c| c.text.as_str())
+                            .collect::<String>()
+                            .contains(want)
+                    })
             })
         });
     };
@@ -74,7 +80,11 @@ fn asks_for_variables_then_runs() {
     let f = ws.vars_form.as_ref().expect("the form");
     assert_eq!((f.title.as_str(), f.vars.len()), ("Run statement", 1));
     assert_eq!(ws.field_id().as_deref(), Some("vars:0"), "on its field");
-    assert_eq!(executed(&drx, Duration::from_millis(300)), None, "nothing ran yet");
+    assert_eq!(
+        executed(&drx, Duration::from_millis(300)),
+        None,
+        "nothing ran yet"
+    );
 
     // A bad value stays in the form.
     field_up("");
@@ -90,7 +100,10 @@ fn asks_for_variables_then_runs() {
     until(&mut app, &mut ws, "field");
     assert!(ws.vars_form.is_none());
     let (sql, ok) = executed(&drx, Duration::from_secs(10)).expect("ran");
-    assert_eq!((sql.as_str(), ok), ("select name from things where id = 2;", true));
+    assert_eq!(
+        (sql.as_str(), ok),
+        ("select name from things where id = 2;", true)
+    );
 
     // Next time the value is offered again; <CR> takes it.
     nv.nvim.input(":Squeal run<CR>");
@@ -99,7 +112,12 @@ fn asks_for_variables_then_runs() {
     field_up("2");
     nv.nvim.input("<CR>");
     until(&mut app, &mut ws, "field");
-    assert_eq!(executed(&drx, Duration::from_secs(10)).map(|(s, _)| s).as_deref(), Some("select name from things where id = 2;"));
+    assert_eq!(
+        executed(&drx, Duration::from_secs(10))
+            .map(|(s, _)| s)
+            .as_deref(),
+        Some("select name from things where id = 2;")
+    );
 
     // Cancel runs nothing.
     nv.nvim.input(":Squeal run<CR>");
@@ -110,22 +128,35 @@ fn asks_for_variables_then_runs() {
     until(&mut app, &mut ws, "field");
     ws.vars_key("q", &mut app);
     assert!(ws.vars_form.is_none());
-    assert_eq!(executed(&drx, Duration::from_millis(300)), None, "cancelled");
+    assert_eq!(
+        executed(&drx, Duration::from_millis(300)),
+        None,
+        "cancelled"
+    );
 
     // `{@id}` comes from the connection's vars: no form, it just runs.
-    app.settings.vars.insert("lite".into(), vec![("id".into(), "3".into())]);
+    app.settings
+        .vars
+        .insert("lite".into(), vec![("id".into(), "3".into())]);
     nv.set_lines(0, -1, &["select name from things where id = {@id:int};"], 1);
     nv.nvim.input(":Squeal run<CR>");
     until(&mut app, &mut ws, "run");
     assert!(ws.vars_form.is_none(), "nothing to ask");
     let (sql, ok) = executed(&drx, Duration::from_secs(10)).expect("ran");
-    assert_eq!((sql.as_str(), ok), ("select name from things where id = 3;", true));
+    assert_eq!(
+        (sql.as_str(), ok),
+        ("select name from things where id = 3;", true)
+    );
     // Not in its vars: nothing runs.
     nv.set_lines(0, -1, &["select {@nope};"], 1);
     nv.nvim.input(":Squeal run<CR>");
     until(&mut app, &mut ws, "run");
     assert!(ws.vars_form.is_none());
-    assert_eq!(executed(&drx, Duration::from_millis(300)), None, "missing var");
+    assert_eq!(
+        executed(&drx, Duration::from_millis(300)),
+        None,
+        "missing var"
+    );
 
     // A list is a choice: <CR> on its row asks nvim's picker, which picks
     // the second here, and that's what runs.
@@ -138,28 +169,43 @@ fn asks_for_variables_then_runs() {
         vec![],
     );
     nv.sync();
-    let choice = |v: &str, d: Option<&str>| crate::settings::vars::Choice { value: v.into(), description: d.map(Into::into) };
+    let choice = |v: &str, d: Option<&str>| crate::settings::vars::Choice {
+        value: v.into(),
+        description: d.map(Into::into),
+    };
     app.settings.vars.insert(
         "lite".into(),
         vec![(
             "id".into(),
-            crate::settings::vars::Setting { value: "1".into(), choices: vec![choice("1", Some("first")), choice("2", None)] },
+            crate::settings::vars::Setting {
+                value: "1".into(),
+                choices: vec![choice("1", Some("first")), choice("2", None)],
+            },
         )],
     );
     // `{@id}` too: a list isn't settled, so it's asked.
     nv.set_lines(0, -1, &["select name from things where id = {@id:int};"], 1);
     nv.nvim.input(":Squeal run<CR>");
     until(&mut app, &mut ws, "run");
-    assert!(ws.vars_form.is_some() && ws.field_id().is_none(), "no typing field on a choice");
+    assert!(
+        ws.vars_form.is_some() && ws.field_id().is_none(),
+        "no typing field on a choice"
+    );
     ws.vars_key("<CR>", &mut app);
-    assert!(ws.vars_form.as_ref().unwrap().picking, "the form steps aside");
+    assert!(
+        ws.vars_form.as_ref().unwrap().picking,
+        "the form steps aside"
+    );
     until(&mut app, &mut ws, "vars_choice");
     let f = ws.vars_form.as_ref().unwrap();
     assert!(!f.picking);
     assert_eq!(f.values, ["2"]);
     ws.vars_key("<D-CR>", &mut app);
     let (sql, ok) = executed(&drx, Duration::from_secs(10)).expect("ran");
-    assert_eq!((sql.as_str(), ok), ("select name from things where id = 2;", true));
+    assert_eq!(
+        (sql.as_str(), ok),
+        ("select name from things where id = 2;", true)
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -209,18 +255,26 @@ fn save_form_turns_values_into_variables() {
     nv.nvim.input("<D-S-s>");
     until(&mut app, &mut ws, "savequery");
     assert_eq!(ws.field_id().as_deref(), Some("save:name"), "on its name");
-    nv.wait("the name field", |f| f.field.as_ref().is_some_and(|g| g.cursor.is_some()));
+    nv.wait("the name field", |f| {
+        f.field.as_ref().is_some_and(|g| g.cursor.is_some())
+    });
     nv.nvim.input("by id<CR>");
     until(&mut app, &mut ws, "field");
     let f = ws.save_form.as_ref().expect("still open");
     assert_eq!(f.name, "by id");
-    assert_eq!(f.lits.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["id", "limit"]);
+    assert_eq!(
+        f.lits.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(),
+        ["id", "limit"]
+    );
     // <CR> went on to the statement, the first value picked.
     ws.save_form_key(" ", &mut app);
     ws.save_form_key("<D-CR>", &mut app);
     assert!(ws.save_form.is_none());
     let text = std::fs::read_to_string(dir.join("scripts/work/by id.sql")).expect("saved");
-    assert_eq!(text, "select name from things where id = {id:int} limit 5;\n");
+    assert_eq!(
+        text,
+        "select name from things where id = {id:int} limit 5;\n"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

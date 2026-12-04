@@ -49,7 +49,13 @@ fn save_list_run_replace_and_delete() {
     let msgs: Vec<String> = nv
         .frames
         .try_iter()
-        .flat_map(|f| f.ext.messages.iter().map(|m| crate::ext::line_text(&m.content)).collect::<Vec<_>>())
+        .flat_map(|f| {
+            f.ext
+                .messages
+                .iter()
+                .map(|m| crate::ext::line_text(&m.content))
+                .collect::<Vec<_>>()
+        })
         .collect();
     assert!(
         !msgs.iter().any(|m| m.contains("no active connection")),
@@ -90,7 +96,12 @@ fn save_list_run_replace_and_delete() {
     let file = dir.join("scripts/work/counts.sql");
 
     // Saved for the connection's folder; the pane shows it, listing it.
-    nv.set_lines(0, -1, &["select 1;", "select count(*) as n", "  from things;"], 2);
+    nv.set_lines(
+        0,
+        -1,
+        &["select 1;", "select count(*) as n", "  from things;"],
+        2,
+    );
     nv.nvim.input(":Squeal savequery counts<CR>");
     next_cmd(&mut app, "savequery");
     assert_eq!(
@@ -137,13 +148,19 @@ fn save_list_run_replace_and_delete() {
     ws.set_focus(Focus::Saved);
     ws.pane_key("R", &mut app);
     nv.wait("rename prompt", |f| {
-        f.ext.cmdlines.last().is_some_and(|c| c.prompt.contains("Rename counts to"))
+        f.ext
+            .cmdlines
+            .last()
+            .is_some_and(|c| c.prompt.contains("Rename counts to"))
     });
     nv.nvim.input("<C-u>tallies<CR>");
     next_cmd(&mut app, "savequery_rename");
     let renamed = dir.join("scripts/work/tallies.sql");
     assert!(renamed.exists() && !file.exists());
-    nv.nvim.exec_lua("require('squeal').notify({ sub = 'probe', args = { vim.fn.expand('%:t') } })", vec![]);
+    nv.nvim.exec_lua(
+        "require('squeal').notify({ sub = 'probe', args = { vim.fn.expand('%:t') } })",
+        vec![],
+    );
     let probe = loop {
         let c = nv.cmds.recv_timeout(Duration::from_secs(5)).expect("probe");
         if c.sub == "probe" {
@@ -153,7 +170,10 @@ fn save_list_run_replace_and_delete() {
     };
     assert_eq!(probe.args, ["tallies.sql"]);
     ws.sync(&mut app);
-    assert_eq!(ws.saved.selected().map(|q| q.name.as_str()), Some("tallies"));
+    assert_eq!(
+        ws.saved.selected().map(|q| q.name.as_str()),
+        Some("tallies")
+    );
 
     // Renamed outside squeal: the list follows.
     nv.nvim.input("<Cmd>enew!<CR>");

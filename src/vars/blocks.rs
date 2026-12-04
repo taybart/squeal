@@ -54,7 +54,10 @@ pub(super) fn parse(text: &str) -> Result<Parsed, String> {
                         s.block = Some(blocks.len());
                         s.otherwise = otherwise.as_ref().is_some_and(|e| s.at.start > e.start);
                     }
-                    blocks.push(Block { at: start..i + 2, otherwise });
+                    blocks.push(Block {
+                        at: start..i + 2,
+                        otherwise,
+                    });
                 }
                 i += 2;
                 continue;
@@ -149,11 +152,16 @@ pub fn check(text: &str, lits: &HashMap<String, String>) -> Result<(), String> {
     let p = parse(text)?;
     let chosen = chosen(&p, lits);
     let missing = p.spots.iter().find(|s| {
-        s.otherwise && s.block.is_some_and(|b| chosen[b] == Some(true)) && !lits.contains_key(&s.var.name)
+        s.otherwise
+            && s.block.is_some_and(|b| chosen[b] == Some(true))
+            && !lits.contains_key(&s.var.name)
     });
     match missing {
         None => Ok(()),
-        Some(s) if s.var.fixed => Err(format!("@{0}: the connection has no {0} in its vars", s.var.name)),
+        Some(s) if s.var.fixed => Err(format!(
+            "@{0}: the connection has no {0} in its vars",
+            s.var.name
+        )),
         Some(s) => Err(format!("{} is needed", s.var.name)),
     }
 }
@@ -173,8 +181,17 @@ mod tests {
                    where [[c.name = {channel} and]] c.server_id = {server='VGdn''5'}\n\
                    [[and m.user_id = {user:int} and m.kind = {kind=chat}]] limit 5";
         let vars = find(sql).unwrap();
-        let optional: Vec<(&str, bool)> = vars.iter().map(|v| (v.name.as_str(), v.optional)).collect();
-        assert_eq!(optional, [("channel", true), ("server", false), ("user", true), ("kind", true)]);
+        let optional: Vec<(&str, bool)> =
+            vars.iter().map(|v| (v.name.as_str(), v.optional)).collect();
+        assert_eq!(
+            optional,
+            [
+                ("channel", true),
+                ("server", false),
+                ("user", true),
+                ("kind", true)
+            ]
+        );
         // A quoted default is the value inside the quotes.
         assert_eq!(vars[1].default.as_deref(), Some("VGdn'5"));
 
@@ -184,7 +201,10 @@ mod tests {
             "select * from messages m join channels c on c.id = m.channel_id\n\
              where  c.server_id = 'VGdn''5'\n limit 5"
         );
-        let typed = HashMap::from([("channel".to_string(), "general".to_string()), ("user".to_string(), "4".to_string())]);
+        let typed = HashMap::from([
+            ("channel".to_string(), "general".to_string()),
+            ("user".to_string(), "4".to_string()),
+        ]);
         assert_eq!(
             fill(sql, &literals(&vars, &typed, &none()).unwrap()),
             "select * from messages m join channels c on c.id = m.channel_id\n\
@@ -193,9 +213,11 @@ mod tests {
         );
         // A bad optional value is still an error.
         let bad = HashMap::from([("user".to_string(), "x".to_string())]);
-        assert_eq!(literals(&vars, &bad, &none()).unwrap_err(), "user should be a whole number");
+        assert_eq!(
+            literals(&vars, &bad, &none()).unwrap_err(),
+            "user should be a whole number"
+        );
     }
-
 
     #[test]
     fn brackets_without_variables_are_sql() {
@@ -203,7 +225,10 @@ mod tests {
         let vars = find(sql).unwrap();
         // An unclosed [[ isn't a block: b is needed.
         assert!(vars.iter().all(|v| !v.optional));
-        let lits = HashMap::from([("a".to_string(), "1".to_string()), ("b".to_string(), "2".to_string())]);
+        let lits = HashMap::from([
+            ("a".to_string(), "1".to_string()),
+            ("b".to_string(), "2".to_string()),
+        ]);
         assert_eq!(fill(sql, &lits), "select ARRAY[[1,2],[3,4]], 1 [[and b = 2");
         // Used outside a block too: needed.
         let vars = find("select {a} [[where x = {a}]]").unwrap();
@@ -219,7 +244,10 @@ mod tests {
         assert!(vars.iter().all(|v| v.optional), "{vars:?}");
         let conn = HashMap::from([("server_id".to_string(), "VGdn".to_string())]);
         let lits = literals(&vars, &none(), &conn).unwrap();
-        assert_eq!(fill(sql, &lits), "select * from m join servers s on s.id = m.server_id\nwhere  s.id = 'VGdn';");
+        assert_eq!(
+            fill(sql, &lits),
+            "select * from m join servers s on s.id = m.server_id\nwhere  s.id = 'VGdn';"
+        );
         assert_eq!(check(sql, &lits), Ok(()));
         let typed = HashMap::from([("server_name".to_string(), "harmony".to_string())]);
         let lits = literals(&vars, &typed, &conn).unwrap();
@@ -231,7 +259,10 @@ mod tests {
         let lits = literals(&vars, &typed, &none()).unwrap();
         assert_eq!(check(sql, &lits), Ok(()));
         let lits = literals(&vars, &none(), &none()).unwrap();
-        assert_eq!(check(sql, &lits).unwrap_err(), "@server_id: the connection has no server_id in its vars");
+        assert_eq!(
+            check(sql, &lits).unwrap_err(),
+            "@server_id: the connection has no server_id in its vars"
+        );
         // `{else}` outside a block is just text.
         assert!(find("select '{else}', {else}").unwrap().is_empty());
     }

@@ -7,9 +7,9 @@
 //! form steps aside meanwhile), and `i`/`c` still type any value.
 
 use super::{literals, Var};
-use crate::settings::vars::{Choice, ConnVar};
 use crate::panes::{clip, Painter, TextStyle};
 use crate::render::hsla;
+use crate::settings::vars::{Choice, ConnVar};
 use crate::theme::Theme;
 use gpui::{point, px, size, App, Bounds, Window};
 use std::collections::HashMap;
@@ -61,7 +61,10 @@ pub enum VarsOutcome {
     },
     /// Choose row `row`'s value from `labels` (nvim's `vim.ui.select`);
     /// the answer comes back through `picked`.
-    Pick { prompt: String, labels: Vec<String> },
+    Pick {
+        prompt: String,
+        labels: Vec<String>,
+    },
     /// Run with these typed values (by name).
     Run(HashMap<String, String>),
     Cancel,
@@ -84,7 +87,9 @@ impl VarsForm {
             title,
             conn,
             production,
-            values: (0..vars.len()).map(|i| values.get(i).cloned().unwrap_or_default()).collect(),
+            values: (0..vars.len())
+                .map(|i| values.get(i).cloned().unwrap_or_default())
+                .collect(),
             vars,
             fixed,
             from_conn,
@@ -136,7 +141,9 @@ impl VarsForm {
 
     /// Row `i`'s list to choose from (empty when it's typed).
     fn choices(&self, i: usize) -> &[Choice] {
-        self.from_conn.get(&self.vars[i].name).map_or(&[], |c| &c.choices)
+        self.from_conn
+            .get(&self.vars[i].name)
+            .map_or(&[], |c| &c.choices)
     }
 
     /// Row `i`'s value as it'll run: typed, else the connection's.
@@ -145,13 +152,19 @@ impl VarsForm {
         if !typed.trim().is_empty() {
             return Some(typed);
         }
-        self.from_conn.get(&self.vars[i].name).map(|c| c.value.as_str())
+        self.from_conn
+            .get(&self.vars[i].name)
+            .map(|c| c.value.as_str())
     }
 
     /// The description of row `i`'s value, when it's one of its choices.
     fn description(&self, i: usize) -> Option<&str> {
         let v = self.shown(i)?;
-        self.choices(i).iter().find(|c| c.value == v)?.description.as_deref()
+        self.choices(i)
+            .iter()
+            .find(|c| c.value == v)?
+            .description
+            .as_deref()
     }
 
     /// Open nvim's picker on the current row's choices.
@@ -165,14 +178,20 @@ impl VarsForm {
             })
             .collect();
         self.picking = true;
-        VarsOutcome::Pick { prompt: self.vars[self.row].name.clone(), labels }
+        VarsOutcome::Pick {
+            prompt: self.vars[self.row].name.clone(),
+            labels,
+        }
     }
 
     /// nvim's picker answered: the 1-based item, or None when cancelled.
     pub fn picked(&mut self, index: Option<usize>) {
         self.picking = false;
         let row = self.row;
-        if let Some(c) = index.and_then(|i| i.checked_sub(1)).and_then(|i| self.choices(row).get(i)) {
+        if let Some(c) = index
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| self.choices(row).get(i))
+        {
             self.values[row] = c.value.clone();
         }
     }
@@ -187,7 +206,10 @@ impl VarsForm {
 
     /// The connection's values by name.
     fn conn_values(&self) -> HashMap<String, String> {
-        self.from_conn.iter().map(|(k, v)| (k.clone(), v.value.clone())).collect()
+        self.from_conn
+            .iter()
+            .map(|(k, v)| (k.clone(), v.value.clone()))
+            .collect()
     }
 
     /// The literal for each variable that has a good value (typed, the
@@ -199,7 +221,10 @@ impl VarsForm {
             .chain(&self.fixed)
             .filter_map(|v| {
                 let one = std::slice::from_ref(v);
-                literals(one, &typed, &conn).ok().and_then(|mut m| m.remove(&v.name)).map(|l| (v.name.clone(), l))
+                literals(one, &typed, &conn)
+                    .ok()
+                    .and_then(|mut m| m.remove(&v.name))
+                    .map(|l| (v.name.clone(), l))
             })
             .collect()
     }
@@ -207,9 +232,17 @@ impl VarsForm {
     /// What's wrong with row `i`'s value, if anything ("needed", a hint).
     fn problem(&self, i: usize) -> Option<String> {
         let typed = self.by_name();
-        literals(std::slice::from_ref(&self.vars[i]), &typed, &self.conn_values())
-            .err()
-            .map(|e| e.strip_prefix(&format!("{} ", self.vars[i].name)).unwrap_or(&e).to_string())
+        literals(
+            std::slice::from_ref(&self.vars[i]),
+            &typed,
+            &self.conn_values(),
+        )
+        .err()
+        .map(|e| {
+            e.strip_prefix(&format!("{} ", self.vars[i].name))
+                .unwrap_or(&e)
+                .to_string()
+        })
     }
 
     fn open_field(&mut self, start: &'static str) -> VarsOutcome {
@@ -231,7 +264,10 @@ impl VarsForm {
         self.row = (0..self.vars.len())
             .find(|&i| {
                 let v = &self.vars[i];
-                self.values[i].is_empty() && v.default.is_none() && !v.optional && !self.from_conn.contains_key(&v.name)
+                self.values[i].is_empty()
+                    && v.default.is_none()
+                    && !v.optional
+                    && !self.from_conn.contains_key(&v.name)
             })
             .unwrap_or(0);
         if !self.choices(self.row).is_empty() {
@@ -268,7 +304,9 @@ impl VarsForm {
             "k" | "<Up>" | "<S-Tab>" | "<C-p>" => self.step(-1),
             "g" => self.row = 0,
             "G" => self.step(isize::MAX / 2),
-            "<CR>" | " " if !self.vars.is_empty() && !self.choices(self.row).is_empty() => return self.pick(),
+            "<CR>" | " " if !self.vars.is_empty() && !self.choices(self.row).is_empty() => {
+                return self.pick()
+            }
             "i" | "I" => return self.open_field("i"),
             "a" | "A" | "<CR>" => return self.open_field("a"),
             "c" | "s" | "S" if !self.vars.is_empty() => {
@@ -285,7 +323,10 @@ impl VarsForm {
     /// A field closed in nvim (`id` is `vars:<row>`). `<CR>` on the last
     /// row runs.
     pub fn field_done(&mut self, id: &str, action: &str, text: Option<String>) -> VarsOutcome {
-        let Some(i) = id.strip_prefix("vars:").and_then(|n| n.parse::<usize>().ok()) else {
+        let Some(i) = id
+            .strip_prefix("vars:")
+            .and_then(|n| n.parse::<usize>().ok())
+        else {
             return VarsOutcome::None;
         };
         if i >= self.vars.len() {
@@ -355,7 +396,11 @@ impl VarsForm {
         if y == self.buttons_y() {
             for (bx, bw, which) in self.buttons() {
                 if (bx..bx + bw).contains(&x) {
-                    return if which == "run" { self.run() } else { VarsOutcome::Cancel };
+                    return if which == "run" {
+                        self.run()
+                    } else {
+                        VarsOutcome::Cancel
+                    };
                 }
             }
             return VarsOutcome::None;
@@ -391,7 +436,8 @@ impl VarsForm {
             size(cw * w as f32, ch * (h as f32 - 1.0)),
         );
         window.paint_quad(
-            gpui::outline(border, hsla(t.float_border), gpui::BorderStyle::Solid).corner_radii(px(6.0)),
+            gpui::outline(border, hsla(t.float_border), gpui::BorderStyle::Solid)
+                .corner_radii(px(6.0)),
         );
         let title = format!(" {} ", clip(&self.title, w.saturating_sub(6)));
         let tx = w.saturating_sub(title.chars().count()) / 2;
@@ -409,7 +455,14 @@ impl VarsForm {
         p.text(window, cx, 2, 6, &self.conn, bold(conn_fg));
         if self.production {
             let x = 6 + self.conn.chars().count() + 1;
-            p.text(window, cx, 2, x, "production: changes still ask", TextStyle::fg(muted));
+            p.text(
+                window,
+                cx,
+                2,
+                x,
+                "production: changes still ask",
+                TextStyle::fg(muted),
+            );
         }
 
         let fw = self.field_width();
@@ -418,10 +471,23 @@ impl VarsForm {
             let on = i == self.row;
             let name = clip(&v.name, LABEL_W - 1);
             let lx = LABEL_W.saturating_sub(name.chars().count());
-            p.text(window, cx, y, lx, &name, TextStyle { fg: if on { t.title } else { t.fg }, bold: on, ..Default::default() });
+            p.text(
+                window,
+                cx,
+                y,
+                lx,
+                &name,
+                TextStyle {
+                    fg: if on { t.title } else { t.fg },
+                    bold: on,
+                    ..Default::default()
+                },
+            );
             // Its value only arrives when the field closes: no complaints while typing.
             let problem = self.problem(i).filter(|_| self.field != Some(i));
-            let show = problem.as_ref().filter(|_| self.tried || !self.values[i].is_empty());
+            let show = problem
+                .as_ref()
+                .filter(|_| self.tried || !self.values[i].is_empty());
             p.fill(window, y, FIELD_X, fw + 2, t.bg);
             let color = if show.is_some() {
                 t.error
@@ -434,35 +500,87 @@ impl VarsForm {
             if self.field != Some(i) {
                 if !self.choices(i).is_empty() {
                     // A choice: what's picked (or the first), and a ▾.
-                    let fg = if self.values[i].is_empty() { muted } else { t.fg };
+                    let fg = if self.values[i].is_empty() {
+                        muted
+                    } else {
+                        t.fg
+                    };
                     let val = self.shown(i).unwrap_or_default();
-                    p.text(window, cx, y, FIELD_X + 1, &clip(val, fw.saturating_sub(2)), TextStyle::fg(fg));
-                    p.text(window, cx, y, FIELD_X + fw, "▾", TextStyle::fg(if on { t.title } else { muted }));
+                    p.text(
+                        window,
+                        cx,
+                        y,
+                        FIELD_X + 1,
+                        &clip(val, fw.saturating_sub(2)),
+                        TextStyle::fg(fg),
+                    );
+                    p.text(
+                        window,
+                        cx,
+                        y,
+                        FIELD_X + fw,
+                        "▾",
+                        TextStyle::fg(if on { t.title } else { muted }),
+                    );
                 } else if self.values[i].is_empty() {
-                    let shown = self.from_conn.get(&v.name).map(|c| &c.value).or(v.default.as_ref());
+                    let shown = self
+                        .from_conn
+                        .get(&v.name)
+                        .map(|c| &c.value)
+                        .or(v.default.as_ref());
                     if let Some(d) = shown {
-                        p.text(window, cx, y, FIELD_X + 1, &clip(d, fw), TextStyle::fg(muted));
+                        p.text(
+                            window,
+                            cx,
+                            y,
+                            FIELD_X + 1,
+                            &clip(d, fw),
+                            TextStyle::fg(muted),
+                        );
                     }
                 } else {
-                    p.text(window, cx, y, FIELD_X + 1, &clip(&self.values[i], fw), TextStyle::fg(t.fg));
+                    p.text(
+                        window,
+                        cx,
+                        y,
+                        FIELD_X + 1,
+                        &clip(&self.values[i], fw),
+                        TextStyle::fg(t.fg),
+                    );
                 }
             }
             let mut x = FIELD_X + fw + 4;
             p.text(window, cx, y, x, v.kind.name(), TextStyle::fg(muted));
             x += 10;
-            let from_conn = self.from_conn.get(&v.name).filter(|_| self.values[i].trim().is_empty());
+            let from_conn = self
+                .from_conn
+                .get(&v.name)
+                .filter(|_| self.values[i].trim().is_empty());
             let (note, fg) = match (show, &v.default) {
                 (Some(why), _) => (why.clone(), t.error),
-                (None, _) if self.description(i).is_some() => (self.description(i).unwrap().to_string(), t.fg),
-                (None, _) if !self.choices(i).is_empty() && on => ("↵ to choose".to_string(), muted),
-                (None, _) if from_conn.is_some() => (format!("from {}", from_conn.unwrap().from), muted),
+                (None, _) if self.description(i).is_some() => {
+                    (self.description(i).unwrap().to_string(), t.fg)
+                }
+                (None, _) if !self.choices(i).is_empty() && on => {
+                    ("↵ to choose".to_string(), muted)
+                }
+                (None, _) if from_conn.is_some() => {
+                    (format!("from {}", from_conn.unwrap().from), muted)
+                }
                 (None, Some(d)) if self.values[i].is_empty() => (format!("default {d}"), muted),
                 (None, None) if v.optional && self.values[i].trim().is_empty() => {
                     ("optional: blank leaves its [[ ]] out".to_string(), muted)
                 }
                 (None, _) => (v.kind.hint().to_string(), muted),
             };
-            p.text(window, cx, y, x, &clip(&note, w.saturating_sub(x + 2)), TextStyle::fg(fg));
+            p.text(
+                window,
+                cx,
+                y,
+                x,
+                &clip(&note, w.saturating_sub(x + 2)),
+                TextStyle::fg(fg),
+            );
         }
 
         // The SQL with what's filled in so far ({name} where nothing is yet).
@@ -470,12 +588,23 @@ impl VarsForm {
         let lines = self.preview_lines();
         for (i, line) in lines.iter().enumerate() {
             p.fill(window, py + i, 2, w.saturating_sub(4), t.bg);
-            p.text(window, cx, py + i, 3, &clip(line, w.saturating_sub(6)), TextStyle::fg(t.fg));
+            p.text(
+                window,
+                cx,
+                py + i,
+                3,
+                &clip(line, w.saturating_sub(6)),
+                TextStyle::fg(t.fg),
+            );
         }
 
         let by = self.buttons_y();
         for (bx, bw, which) in self.buttons() {
-            let label = if which == "run" { " Run ⌘↵ " } else { " Cancel esc " };
+            let label = if which == "run" {
+                " Run ⌘↵ "
+            } else {
+                " Cancel esc "
+            };
             if which == "run" {
                 p.fill(window, by, bx, bw, t.title);
                 p.text(window, cx, by, bx, label, bold(t.bg));
@@ -510,7 +639,11 @@ mod tests {
     #[test]
     fn connection_values_show_and_at_ones_stay_out() {
         let sql = "select * from c where s = {@server_id} and n = {name} and id = {id:int}";
-        let from = |v: &str| ConnVar { value: v.into(), from: "harmony".into(), choices: vec![] };
+        let from = |v: &str| ConnVar {
+            value: v.into(),
+            from: "harmony".into(),
+            choices: vec![],
+        };
         let mut f = VarsForm::new(
             "Run statement".into(),
             "harmony:prod".into(),
@@ -518,20 +651,29 @@ mod tests {
             sql.into(),
             find(sql).unwrap(),
             vec![],
-            HashMap::from([("server_id".to_string(), from("VGdn")), ("name".to_string(), from("general"))]),
+            HashMap::from([
+                ("server_id".to_string(), from("VGdn")),
+                ("name".to_string(), from("general")),
+            ]),
         );
         f.rect = (0, 0, 80, f.height());
         // A row for each asked one; it opens on the one nothing fills.
         let names: Vec<&str> = f.vars.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(names, ["name", "id"]);
         assert!(matches!(f.start(), VarsOutcome::OpenField { ref id, .. } if id == "vars:1"));
-        assert_eq!(f.preview_lines(), ["select * from c where s = 'VGdn' and n = 'general' and id = {id:int}"]);
+        assert_eq!(
+            f.preview_lines(),
+            ["select * from c where s = 'VGdn' and n = 'general' and id = {id:int}"]
+        );
     }
 
     #[test]
     fn a_list_is_a_choice() {
         let sql = "select * from c where s = {server_id}";
-        let choice = |v: &str, d: Option<&str>| Choice { value: v.into(), description: d.map(Into::into) };
+        let choice = |v: &str, d: Option<&str>| Choice {
+            value: v.into(),
+            description: d.map(Into::into),
+        };
         let conn = ConnVar {
             value: "VGdn".into(),
             from: "harmony".into(),
@@ -552,7 +694,10 @@ mod tests {
         assert_eq!(f.description(0), Some("main"));
         assert_eq!(
             f.key("<CR>"),
-            VarsOutcome::Pick { prompt: "server_id".into(), labels: vec!["main  (VGdn)".into(), "xyz".into()] }
+            VarsOutcome::Pick {
+                prompt: "server_id".into(),
+                labels: vec!["main  (VGdn)".into(), "xyz".into()]
+            }
         );
         assert!(f.picking);
         f.picked(Some(2));
@@ -585,12 +730,21 @@ mod tests {
     fn enter_moves_down_then_runs_on_the_last() {
         let mut f = form("select {id:int}, {since:date}", &[]);
         f.start();
-        assert!(matches!(f.field_done("vars:0", "down", Some("7".into())), VarsOutcome::OpenField { ref id, .. } if id == "vars:1"));
+        assert!(
+            matches!(f.field_done("vars:0", "down", Some("7".into())), VarsOutcome::OpenField { ref id, .. } if id == "vars:1")
+        );
         // A bad value doesn't run: it stays on that row.
-        assert_eq!(f.field_done("vars:1", "down", Some("nov 1".into())), VarsOutcome::None);
-        assert_eq!((f.row, f.problem(1).as_deref()), (1, Some("should be YYYY-MM-DD")));
+        assert_eq!(
+            f.field_done("vars:1", "down", Some("nov 1".into())),
+            VarsOutcome::None
+        );
+        assert_eq!(
+            (f.row, f.problem(1).as_deref()),
+            (1, Some("should be YYYY-MM-DD"))
+        );
         assert!(matches!(f.key("a"), VarsOutcome::OpenField { .. }));
-        let VarsOutcome::Run(values) = f.field_done("vars:1", "save", Some("2026-11-01".into())) else {
+        let VarsOutcome::Run(values) = f.field_done("vars:1", "save", Some("2026-11-01".into()))
+        else {
             panic!("should run")
         };
         assert_eq!(values["id"], "7");
@@ -599,15 +753,24 @@ mod tests {
 
     #[test]
     fn preview_fills_in_what_it_can() {
-        let f = form("select * from o\nwhere id = {id:int}\nlimit {limit:int=50}", &["", ""]);
-        assert_eq!(f.preview_lines(), ["select * from o", "where id = {id:int}", "limit 50"]);
+        let f = form(
+            "select * from o\nwhere id = {id:int}\nlimit {limit:int=50}",
+            &["", ""],
+        );
+        assert_eq!(
+            f.preview_lines(),
+            ["select * from o", "where id = {id:int}", "limit 50"]
+        );
         let f = form("select {id:int}", &["9"]);
         assert_eq!(f.preview_lines(), ["select 9"]);
     }
 
     #[test]
     fn optional_ones_can_stay_blank() {
-        let mut f = form("select * from m where [[name = {name} and]] id = {id:int}", &["", ""]);
+        let mut f = form(
+            "select * from m where [[name = {name} and]] id = {id:int}",
+            &["", ""],
+        );
         // It opens on the one it needs, and the preview leaves the block out.
         assert!(matches!(f.start(), VarsOutcome::OpenField { ref id, .. } if id == "vars:1"));
         assert_eq!(f.problem(0), None);
@@ -617,16 +780,24 @@ mod tests {
         };
         assert_eq!(values["name"], "");
         f.values[0] = "bob".into();
-        assert_eq!(f.preview_lines(), ["select * from m where name = 'bob' and id = 3"]);
+        assert_eq!(
+            f.preview_lines(),
+            ["select * from m where name = 'bob' and id = 3"]
+        );
     }
 
     #[test]
     fn clicks_and_keys() {
         let mut f = form("select {a}, {b:int}", &["x", ""]);
-        assert!(matches!(f.click(FIELD_X + 2, FIRST_ROW + 1), VarsOutcome::OpenField { ref id, .. } if id == "vars:1"));
+        assert!(
+            matches!(f.click(FIELD_X + 2, FIRST_ROW + 1), VarsOutcome::OpenField { ref id, .. } if id == "vars:1")
+        );
         f.field_done("vars:1", "stay", Some("3".into()));
         let [_, (rx, _, _)] = f.buttons();
-        assert!(matches!(f.click(rx + 1, f.buttons_y()), VarsOutcome::Run(_)));
+        assert!(matches!(
+            f.click(rx + 1, f.buttons_y()),
+            VarsOutcome::Run(_)
+        ));
         assert_eq!(f.key("<Esc>"), VarsOutcome::Cancel);
     }
 }

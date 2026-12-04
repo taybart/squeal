@@ -106,7 +106,9 @@ impl SavedView {
         } else if self.body_rows > 0 && row >= self.top + self.body_rows {
             self.top = row + 1 - self.body_rows;
         }
-        self.top = self.top.min(self.rows().len().saturating_sub(self.body_rows));
+        self.top = self
+            .top
+            .min(self.rows().len().saturating_sub(self.body_rows));
     }
 
     fn go(&mut self, i: isize) {
@@ -217,7 +219,10 @@ impl SavedView {
         {
             match *row {
                 Row::Folder(e) => {
-                    let label = clip(&folder_label(&self.entries[e].folder), cols.saturating_sub(2));
+                    let label = clip(
+                        &folder_label(&self.entries[e].folder),
+                        cols.saturating_sub(2),
+                    );
                     p.text(window, cx, i, 1, &label, TextStyle::fg(t.directory));
                 }
                 Row::Query(e) => {
@@ -225,7 +230,14 @@ impl SavedView {
                     if on {
                         p.fill(window, i, 0, cols, t.cursor_line);
                     }
-                    p.text(window, cx, i, 1, "▶", TextStyle::fg(t.badge_color(Some("ok"))));
+                    p.text(
+                        window,
+                        cx,
+                        i,
+                        1,
+                        "▶",
+                        TextStyle::fg(t.badge_color(Some("ok"))),
+                    );
                     let name = clip(&self.entries[e].name, cols.saturating_sub(PLAY_COLS + 1));
                     let style = TextStyle {
                         fg: t.fg,
@@ -262,7 +274,9 @@ impl SavedView {
             0 => String::new(),
             n => format!("{}/{n}", self.cursor + 1),
         };
-        p.status(window, cx, status_row, cols, "", badge, &left, &right, focused, t);
+        p.status(
+            window, cx, status_row, cols, "", badge, &left, &right, focused, t,
+        );
     }
 }
 

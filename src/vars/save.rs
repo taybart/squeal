@@ -37,7 +37,11 @@ pub struct Literal {
 impl Literal {
     /// The value without quotes (`''` back to `'`).
     fn bare(&self) -> String {
-        match self.text.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
+        match self
+            .text
+            .strip_prefix('\'')
+            .and_then(|t| t.strip_suffix('\''))
+        {
             Some(inner) => inner.replace("''", "'"),
             None => self.text.clone(),
         }
@@ -66,7 +70,11 @@ fn guess_kind(text: &str) -> Kind {
     let bare = text.trim_matches('\'');
     let quoted = text.starts_with('\'');
     if !quoted {
-        return if Kind::Int.literal(bare).is_ok() { Kind::Int } else { Kind::Number };
+        return if Kind::Int.literal(bare).is_ok() {
+            Kind::Int
+        } else {
+            Kind::Number
+        };
     }
     [Kind::Date, Kind::Timestamp, Kind::Uuid]
         .into_iter()
@@ -105,7 +113,11 @@ fn guess_name(s: &str, at: usize) -> String {
     };
     column
         .map(|c| c.rsplit('.').next().unwrap_or(c).to_lowercase())
-        .filter(|c| c.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_'))
+        .filter(|c| {
+            c.chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        })
         .unwrap_or_else(|| "value".into())
 }
 
@@ -126,7 +138,9 @@ pub fn literals(s: &str) -> Vec<Literal> {
             i = s[i..].find('}').map_or(i + 1, |p| i + p + 1);
             continue;
         } else if b[i].is_ascii_digit()
-            && !i.checked_sub(1).is_some_and(|p| b[p].is_ascii_alphanumeric() || matches!(b[p], b'_' | b'.' | b'$'))
+            && !i
+                .checked_sub(1)
+                .is_some_and(|p| b[p].is_ascii_alphanumeric() || matches!(b[p], b'_' | b'.' | b'$'))
         {
             let mut end = i;
             while end < b.len() && (b[end].is_ascii_digit() || b[end] == b'.') {
@@ -146,7 +160,10 @@ pub fn literals(s: &str) -> Vec<Literal> {
                 let text = s[at.clone()].to_string();
                 let mut name = guess_name(s, at.start);
                 // Another value with the same guessed name gets a number.
-                let n = out.iter().filter(|l| l.name == name || l.name.starts_with(&format!("{name}_"))).count();
+                let n = out
+                    .iter()
+                    .filter(|l| l.name == name || l.name.starts_with(&format!("{name}_")))
+                    .count();
                 if n > 0 {
                     name = format!("{name}_{}", n + 1);
                 }
@@ -205,7 +222,11 @@ pub enum SaveOutcome {
         start: &'static str,
     },
     /// Save `text` as `name` for `folder`.
-    Save { folder: Vec<String>, name: String, text: String },
+    Save {
+        folder: Vec<String>,
+        name: String,
+        text: String,
+    },
     Cancel,
 }
 
@@ -258,7 +279,10 @@ fn wrap(line: &[Piece], width: usize) -> Vec<Vec<Piece>> {
             for (c, lit) in row {
                 match pieces.last_mut() {
                     Some(p) if p.lit == lit => p.text.push(c),
-                    _ => pieces.push(Piece { text: c.to_string(), lit }),
+                    _ => pieces.push(Piece {
+                        text: c.to_string(),
+                        lit,
+                    }),
                 }
             }
             pieces
@@ -309,7 +333,10 @@ impl SaveForm {
                     lines.push(Vec::new());
                 }
                 if !part.is_empty() {
-                    lines.last_mut().unwrap().push(Piece { text: part.to_string(), lit });
+                    lines.last_mut().unwrap().push(Piece {
+                        text: part.to_string(),
+                        lit,
+                    });
                 }
             }
         };
@@ -325,7 +352,10 @@ impl SaveForm {
         if out.len() > STMT_MAX {
             let more = out.len() - (STMT_MAX - 1);
             out.truncate(STMT_MAX - 1);
-            out.push(vec![Piece { text: format!("… {more} more lines"), lit: None }]);
+            out.push(vec![Piece {
+                text: format!("… {more} more lines"),
+                lit: None,
+            }]);
         }
         out
     }
@@ -380,10 +410,19 @@ impl SaveForm {
     fn open_field(&mut self, f: SaveField, start: &'static str) -> SaveOutcome {
         let (id, text, width) = match f {
             SaveField::Name => ("save:name".to_string(), self.name.clone(), NAME_W),
-            SaveField::Var(i) => (format!("save:var:{i}"), self.lits[i].name.clone(), VAR_NAME_W),
+            SaveField::Var(i) => (
+                format!("save:var:{i}"),
+                self.lits[i].name.clone(),
+                VAR_NAME_W,
+            ),
         };
         self.field = Some(f);
-        SaveOutcome::OpenField { id, text, width, start }
+        SaveOutcome::OpenField {
+            id,
+            text,
+            width,
+            start,
+        }
     }
 
     /// Opens on the name, ready to type.
@@ -406,7 +445,10 @@ impl SaveForm {
 
     fn cycle_kind(&mut self, i: usize, by: isize) {
         let all = Kind::ALL;
-        let at = all.iter().position(|k| *k == self.lits[i].kind).unwrap_or(0) as isize;
+        let at = all
+            .iter()
+            .position(|k| *k == self.lits[i].kind)
+            .unwrap_or(0) as isize;
         self.lits[i].kind = all[(at + by).rem_euclid(all.len() as isize) as usize];
     }
 
@@ -422,13 +464,21 @@ impl SaveForm {
             (_, "k" | "<Up>" | "<C-p>") => self.step(-1),
             (SaveRow::Name, "i" | "I") => return self.open_field(SaveField::Name, "i"),
             (SaveRow::Name, "a" | "A" | "<CR>") => return self.open_field(SaveField::Name, "a"),
-            (SaveRow::Statement, "l" | "w" | "<Right>" | "<Tab>") if n > 0 => self.pick = (self.pick + 1) % n,
-            (SaveRow::Statement, "h" | "b" | "<Left>" | "<S-Tab>") if n > 0 => self.pick = (self.pick + n - 1) % n,
+            (SaveRow::Statement, "l" | "w" | "<Right>" | "<Tab>") if n > 0 => {
+                self.pick = (self.pick + 1) % n
+            }
+            (SaveRow::Statement, "h" | "b" | "<Left>" | "<S-Tab>") if n > 0 => {
+                self.pick = (self.pick + n - 1) % n
+            }
             (SaveRow::Statement, " " | "<Space>" | "<CR>" | "x") => self.toggle(self.pick),
-            (SaveRow::Var(i), "i" | "a" | "<CR>" | "c") => return self.open_field(SaveField::Var(i), "a"),
+            (SaveRow::Var(i), "i" | "a" | "<CR>" | "c") => {
+                return self.open_field(SaveField::Var(i), "a")
+            }
             (SaveRow::Var(i), "t" | "l" | "<Right>") => self.cycle_kind(i, 1),
             (SaveRow::Var(i), "T" | "h" | "<Left>") => self.cycle_kind(i, -1),
-            (SaveRow::Var(i), "d" | " " | "<Space>") => self.lits[i].default = !self.lits[i].default,
+            (SaveRow::Var(i), "d" | " " | "<Space>") => {
+                self.lits[i].default = !self.lits[i].default
+            }
             (SaveRow::Var(i), "x") => self.toggle(i),
             (_, "<Tab>") => self.step(1),
             (_, "<S-Tab>") => self.step(-1),
@@ -456,8 +506,15 @@ impl SaveForm {
                     self.bad_name = false;
                 }
                 SaveField::Var(i) => {
-                    let clean: String = t.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
-                    if clean.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') {
+                    let clean: String = t
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect();
+                    if clean
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                    {
                         self.lits[i].name = clean;
                     }
                 }
@@ -485,7 +542,10 @@ impl SaveForm {
 
     /// Row (in the form) of variable `i`'s line.
     fn var_y(&self, i: usize) -> Option<usize> {
-        self.on_vars().iter().position(|&v| v == i).map(|p| self.vars_y() + p)
+        self.on_vars()
+            .iter()
+            .position(|&v| v == i)
+            .map(|p| self.vars_y() + p)
     }
 
     pub fn field_rect(&self) -> Option<(usize, usize, usize)> {
@@ -501,7 +561,10 @@ impl SaveForm {
         let (cancel, save) = (" Cancel esc ", " Save ⌘↵ ");
         let save_x = w.saturating_sub(save.chars().count() + 3);
         let cancel_x = save_x.saturating_sub(cancel.chars().count() + 2);
-        [(cancel_x, cancel.chars().count(), "cancel"), (save_x, save.chars().count(), "save")]
+        [
+            (cancel_x, cancel.chars().count(), "cancel"),
+            (save_x, save.chars().count(), "save"),
+        ]
     }
 
     pub fn on_save_button(&self, col: usize, row: usize) -> bool {
@@ -528,7 +591,11 @@ impl SaveForm {
         if y == self.buttons_y() {
             for (bx, bw, which) in self.buttons() {
                 if (bx..bx + bw).contains(&x) {
-                    return if which == "save" { self.save() } else { SaveOutcome::Cancel };
+                    return if which == "save" {
+                        self.save()
+                    } else {
+                        SaveOutcome::Cancel
+                    };
                 }
             }
             return SaveOutcome::None;
@@ -576,10 +643,23 @@ impl SaveForm {
             let b = Bounds::new(p.at(y, x), size(cw * bw as f32, ch));
             window.paint_quad(gpui::outline(b, hsla(color), gpui::BorderStyle::Solid));
         };
-        let bold = |fg| TextStyle { fg, bold: true, ..Default::default() };
-        window.paint_quad(gpui::fill(Bounds::new(p.at(0, 0), size(cw * w as f32, ch * h as f32)), hsla(panel)));
-        let border = Bounds::new(point(p.origin.x, p.origin.y + ch * 0.5), size(cw * w as f32, ch * (h as f32 - 1.0)));
-        window.paint_quad(gpui::outline(border, hsla(t.float_border), gpui::BorderStyle::Solid).corner_radii(px(6.0)));
+        let bold = |fg| TextStyle {
+            fg,
+            bold: true,
+            ..Default::default()
+        };
+        window.paint_quad(gpui::fill(
+            Bounds::new(p.at(0, 0), size(cw * w as f32, ch * h as f32)),
+            hsla(panel),
+        ));
+        let border = Bounds::new(
+            point(p.origin.x, p.origin.y + ch * 0.5),
+            size(cw * w as f32, ch * (h as f32 - 1.0)),
+        );
+        window.paint_quad(
+            gpui::outline(border, hsla(t.float_border), gpui::BorderStyle::Solid)
+                .corner_radii(px(6.0)),
+        );
         let title = " Save query ";
         let tx = w.saturating_sub(title.chars().count()) / 2;
         p.fill(window, 0, tx, title.chars().count(), panel);
@@ -587,24 +667,69 @@ impl SaveForm {
 
         let label = |window: &mut Window, cx: &mut App, y: usize, text: &str, on: bool| {
             let x = LABEL_W.saturating_sub(text.chars().count());
-            p.text(window, cx, y, x, text, TextStyle { fg: if on { t.title } else { muted }, bold: on, ..Default::default() });
+            p.text(
+                window,
+                cx,
+                y,
+                x,
+                text,
+                TextStyle {
+                    fg: if on { t.title } else { muted },
+                    bold: on,
+                    ..Default::default()
+                },
+            );
         };
         // name
         let on = self.row == SaveRow::Name;
         label(window, cx, 2, "name", on);
         p.fill(window, 2, FIELD_X, NAME_W + 2, t.bg);
-        outline(window, 2, FIELD_X, NAME_W + 2, if self.bad_name { t.error } else if on { t.title } else { edge });
+        outline(
+            window,
+            2,
+            FIELD_X,
+            NAME_W + 2,
+            if self.bad_name {
+                t.error
+            } else if on {
+                t.title
+            } else {
+                edge
+            },
+        );
         if self.field != Some(SaveField::Name) {
-            let (text, fg) = if self.name.is_empty() { ("what to call it", muted) } else { (self.name.as_str(), t.fg) };
-            p.text(window, cx, 2, FIELD_X + 1, &clip(text, NAME_W), TextStyle::fg(fg));
+            let (text, fg) = if self.name.is_empty() {
+                ("what to call it", muted)
+            } else {
+                (self.name.as_str(), t.fg)
+            };
+            p.text(
+                window,
+                cx,
+                2,
+                FIELD_X + 1,
+                &clip(text, NAME_W),
+                TextStyle::fg(fg),
+            );
         }
         if self.bad_name {
             let x = FIELD_X + NAME_W + 4;
-            p.text(window, cx, 2, x, &clip("a file name: no / or leading .", w.saturating_sub(x + 2)), TextStyle::fg(t.error));
+            p.text(
+                window,
+                cx,
+                2,
+                x,
+                &clip("a file name: no / or leading .", w.saturating_sub(x + 2)),
+                TextStyle::fg(t.error),
+            );
         }
         // for
         label(window, cx, 3, "for", false);
-        let who = if self.folder.is_empty() { "every connection".to_string() } else { self.folder.join(":") };
+        let who = if self.folder.is_empty() {
+            "every connection".to_string()
+        } else {
+            self.folder.join(":")
+        };
         p.text(window, cx, 3, FIELD_X + 1, &who, bold(t.fg));
 
         // the statement
@@ -614,7 +739,14 @@ impl SaveForm {
         } else {
             "click a value (or <Tab>, then <Space>) to make it a variable"
         };
-        p.text(window, cx, STMT_Y - 1, 3, &clip(hint, w.saturating_sub(6)), TextStyle::fg(if on { t.fg } else { muted }));
+        p.text(
+            window,
+            cx,
+            STMT_Y - 1,
+            3,
+            &clip(hint, w.saturating_sub(6)),
+            TextStyle::fg(if on { t.fg } else { muted }),
+        );
         for (row, line) in self.pieces().iter().enumerate() {
             let y = STMT_Y + row;
             p.fill(window, y, 2, w.saturating_sub(4), t.bg);
@@ -637,7 +769,18 @@ impl SaveForm {
                             outline(window, y, x, n, t.title);
                         }
                         let fg = if l.on { var_fg } else { t.diag[1] };
-                        p.text(window, cx, y, x, &text, TextStyle { fg, underline: !l.on && !picked, ..Default::default() });
+                        p.text(
+                            window,
+                            cx,
+                            y,
+                            x,
+                            &text,
+                            TextStyle {
+                                fg,
+                                underline: !l.on && !picked,
+                                ..Default::default()
+                            },
+                        );
                     }
                     None => p.text(window, cx, y, x, &text, TextStyle::fg(t.fg)),
                 }
@@ -650,7 +793,18 @@ impl SaveForm {
         label(window, cx, vy - 1, "variables", false);
         let vars = self.on_vars();
         if vars.is_empty() {
-            p.text(window, cx, vy, FIELD_X + 1, "none: it runs as is", TextStyle { fg: muted, italic: true, ..Default::default() });
+            p.text(
+                window,
+                cx,
+                vy,
+                FIELD_X + 1,
+                "none: it runs as is",
+                TextStyle {
+                    fg: muted,
+                    italic: true,
+                    ..Default::default()
+                },
+            );
         }
         for (row, &i) in vars.iter().enumerate() {
             let l = &self.lits[i];
@@ -658,28 +812,73 @@ impl SaveForm {
             let on = self.row == SaveRow::Var(i);
             label(window, cx, y, &clip(&l.text, LABEL_W - 1), on);
             p.fill(window, y, FIELD_X, VAR_NAME_W + 2, t.bg);
-            outline(window, y, FIELD_X, VAR_NAME_W + 2, if on { t.title } else { edge });
+            outline(
+                window,
+                y,
+                FIELD_X,
+                VAR_NAME_W + 2,
+                if on { t.title } else { edge },
+            );
             if self.field != Some(SaveField::Var(i)) {
-                p.text(window, cx, y, FIELD_X + 1, &clip(&l.name, VAR_NAME_W), TextStyle::fg(var_fg));
+                p.text(
+                    window,
+                    cx,
+                    y,
+                    FIELD_X + 1,
+                    &clip(&l.name, VAR_NAME_W),
+                    TextStyle::fg(var_fg),
+                );
             }
-            p.text(window, cx, y, Self::kind_x(), &format!("‹{}›", l.kind.name()), TextStyle::fg(t.fg));
+            p.text(
+                window,
+                cx,
+                y,
+                Self::kind_x(),
+                &format!("‹{}›", l.kind.name()),
+                TextStyle::fg(t.fg),
+            );
             let dx = Self::default_x();
             let (mark, note) = match (l.can_default(), l.default) {
                 (false, _) => ("   ", "asked each run".to_string()),
                 (true, true) => ("[x]", format!("default {}", l.bare())),
                 (true, false) => ("[ ]", format!("default {}  (asked each run)", l.bare())),
             };
-            p.text(window, cx, y, dx, mark, TextStyle::fg(if l.default { t.title } else { muted }));
-            p.text(window, cx, y, dx + 4, &clip(&note, w.saturating_sub(dx + 6)), TextStyle::fg(muted));
+            p.text(
+                window,
+                cx,
+                y,
+                dx,
+                mark,
+                TextStyle::fg(if l.default { t.title } else { muted }),
+            );
+            p.text(
+                window,
+                cx,
+                y,
+                dx + 4,
+                &clip(&note, w.saturating_sub(dx + 6)),
+                TextStyle::fg(muted),
+            );
         }
 
         // where it goes, and the buttons
         let by = self.buttons_y();
         let dir: String = self.folder.iter().map(|f| format!("{f}/")).collect();
-        let name = if self.name.is_empty() { "…" } else { self.name.as_str() };
+        let name = if self.name.is_empty() {
+            "…"
+        } else {
+            self.name.as_str()
+        };
         let path = format!("→ scripts/{dir}{name}.sql");
         let [(cancel_x, _, _), _] = self.buttons();
-        p.text(window, cx, by, 3, &clip(&path, cancel_x.saturating_sub(5)), TextStyle::fg(muted));
+        p.text(
+            window,
+            cx,
+            by,
+            3,
+            &clip(&path, cancel_x.saturating_sub(5)),
+            TextStyle::fg(muted),
+        );
         for (bx, bw, which) in self.buttons() {
             if which == "save" {
                 p.fill(window, by, bx, bw, t.title);
@@ -699,7 +898,10 @@ mod tests {
     const SQL: &str = "select o.id, o.total -- 99\n  from orders o\n where o.customer_id = 4821\n   and o.status = 'pending'\n   and o.created_at > '2026-11-01'\n   and o.note like 'it''s%'\n   and o.ref = \"t1\".x and o.v = $1 and o.n = {n:int}\n limit 50;";
 
     fn summary(s: &str) -> Vec<(String, String, &'static str)> {
-        literals(s).into_iter().map(|l| (l.text, l.name, l.kind.name())).collect()
+        literals(s)
+            .into_iter()
+            .map(|l| (l.text, l.name, l.kind.name()))
+            .collect()
     }
 
     #[test]
@@ -714,12 +916,18 @@ mod tests {
                 ("50".into(), "limit".into(), "int"),
             ]
         );
-        assert_eq!(summary("select 1.5, 2, abc2, t.x3 >= 7"), vec![
-            ("1.5".into(), "value".into(), "number"),
-            ("2".into(), "value_2".into(), "int"),
-            ("7".into(), "x3".into(), "int"),
-        ]);
-        assert_eq!(summary("where id = '123e4567-e89b-12d3-a456-426614174000'")[0].2, "uuid");
+        assert_eq!(
+            summary("select 1.5, 2, abc2, t.x3 >= 7"),
+            vec![
+                ("1.5".into(), "value".into(), "number"),
+                ("2".into(), "value_2".into(), "int"),
+                ("7".into(), "x3".into(), "int"),
+            ]
+        );
+        assert_eq!(
+            summary("where id = '123e4567-e89b-12d3-a456-426614174000'")[0].2,
+            "uuid"
+        );
     }
 
     #[test]
@@ -731,7 +939,10 @@ mod tests {
         f.lits[4].default = true;
         f.lits[2].name = "since".into();
         let text = f.text();
-        assert!(text.contains("o.customer_id = {customer_id:int}\n"), "{text}");
+        assert!(
+            text.contains("o.customer_id = {customer_id:int}\n"),
+            "{text}"
+        );
         assert!(text.contains("o.created_at > {since:date}\n"), "{text}");
         assert!(text.contains(" limit {limit:int=50};"), "{text}");
         assert!(text.contains("o.status = 'pending'"), "untouched: {text}");
@@ -751,7 +962,10 @@ mod tests {
 
     #[test]
     fn keys_pick_and_toggle_then_save() {
-        let mut f = SaveForm::new("select * from t where a = 1 and b = 'x' limit 5".into(), vec![]);
+        let mut f = SaveForm::new(
+            "select * from t where a = 1 and b = 'x' limit 5".into(),
+            vec![],
+        );
         f.rect = (0, 0, 80, f.height());
         assert!(matches!(f.start(), SaveOutcome::OpenField { ref id, .. } if id == "save:name"));
         f.field_done("save:name", "down", Some("by a".into()));
@@ -763,8 +977,16 @@ mod tests {
         assert_eq!(f.row, SaveRow::Var(1));
         f.key("t");
         assert_eq!(f.lits[1].kind, Kind::Int);
-        let SaveOutcome::Save { name, text, .. } = f.key("<D-CR>") else { panic!() };
-        assert_eq!((name.as_str(), text.as_str()), ("by a", "select * from t where a = 1 and b = {b:int} limit 5"));
+        let SaveOutcome::Save { name, text, .. } = f.key("<D-CR>") else {
+            panic!()
+        };
+        assert_eq!(
+            (name.as_str(), text.as_str()),
+            (
+                "by a",
+                "select * from t where a = 1 and b = {b:int} limit 5"
+            )
+        );
         // No name: back to it.
         let mut g = SaveForm::new("select 1".into(), vec![]);
         assert!(matches!(g.key("<D-CR>"), SaveOutcome::OpenField { .. }));
@@ -776,10 +998,20 @@ mod tests {
         let stmt = "update t\n  set v = json_set(v, '$.gold', coalesce(json_extract(v, '$.gold'), 0) + 500)\n where id = 7";
         let mut f = SaveForm::new(stmt.into(), vec![]);
         f.rect = (0, 0, 46, 0);
-        let rows: Vec<String> = f.pieces().iter().map(|r| r.iter().map(|p| p.text.as_str()).collect()).collect();
+        let rows: Vec<String> = f
+            .pieces()
+            .iter()
+            .map(|r| r.iter().map(|p| p.text.as_str()).collect())
+            .collect();
         assert!(rows.iter().all(|r| r.chars().count() <= 40), "{rows:#?}");
-        assert_eq!(rows.join(" ").split_whitespace().collect::<Vec<_>>(), stmt.split_whitespace().collect::<Vec<_>>());
-        assert!(rows[2].starts_with("    "), "hangs past its indent: {rows:#?}");
+        assert_eq!(
+            rows.join(" ").split_whitespace().collect::<Vec<_>>(),
+            stmt.split_whitespace().collect::<Vec<_>>()
+        );
+        assert!(
+            rows[2].starts_with("    "),
+            "hangs past its indent: {rows:#?}"
+        );
         // Every value is on screen, and a click on the last one picks it.
         let (y, x) = rows
             .iter()

@@ -428,7 +428,7 @@ fn a_tall_value_in_the_inspector_scrolls() {
     let mut v = view_of(s);
     keys(&mut v, &["K", "l"]);
     v.layout_inspector(40, 11); // 10 lines and a statusline
-    // On the tall field: it shows from its start.
+                                // On the tall field: it shows from its start.
     let start = v.inspect_lines(40).iter().position(|l| l.col == 1).unwrap();
     assert_eq!(v.inspect_top, start);
     // The wheel scrolls through it, and layout (every frame) keeps that.

@@ -272,7 +272,9 @@ impl NvimView {
         // The connection form is modal; its open field is nvim's, and so is
         // everything while its 1Password picker (or the variables form's
         // picker on a choice) is up.
-        if self.ws.form.as_ref().is_some_and(|f| f.picking) || self.ws.vars_form.as_ref().is_some_and(|f| f.picking) {
+        if self.ws.form.as_ref().is_some_and(|f| f.picking)
+            || self.ws.vars_form.as_ref().is_some_and(|f| f.picking)
+        {
             self.nvim.input(&input);
             return;
         }
@@ -998,11 +1000,7 @@ impl Render for NvimView {
             .bg(rgb(bg))
             .track_focus(&self.focus)
             // ⌘O opens the launcher, except in the form (`menu::bind_keys`).
-            .key_context(if self.ws.modal() {
-                "form"
-            } else {
-                "workspace"
-            })
+            .key_context(if self.ws.modal() { "form" } else { "workspace" })
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|v, a: &menu::OpenSettings, _, cx| v.menu_action(a, cx)))
             .on_action(cx.listener(|v, a: &menu::NewConnection, _, cx| v.menu_action(a, cx)))
@@ -1047,17 +1045,20 @@ impl Render for NvimView {
                                         let origin = bounds.origin + gpui::point(px(PAD), px(PAD));
                                         // Only in the editor's box: mid-resize nvim's grid is
                                         // still the old size, and would paint over the panes.
-                                        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                                            render::paint_grid(
-                                                &frame,
-                                                &font,
-                                                &metrics,
-                                                origin,
-                                                show_cursor,
-                                                window,
-                                                cx,
-                                            )
-                                        });
+                                        window.with_content_mask(
+                                            Some(gpui::ContentMask { bounds }),
+                                            |window| {
+                                                render::paint_grid(
+                                                    &frame,
+                                                    &font,
+                                                    &metrics,
+                                                    origin,
+                                                    show_cursor,
+                                                    window,
+                                                    cx,
+                                                )
+                                            },
+                                        );
                                         let mut l = lat.borrow_mut();
                                         l.on_paint(start, Instant::now());
                                         if hud {

@@ -250,7 +250,11 @@ impl App {
         set_completion(
             &self.nvim,
             "pane_subs",
-            &["toggle".to_string(), "window".to_string(), "hide".to_string()],
+            &[
+                "toggle".to_string(),
+                "window".to_string(),
+                "hide".to_string(),
+            ],
         );
         set_completion(&self.nvim, "inspector_subs", &["window".to_string()]);
         set_completion(

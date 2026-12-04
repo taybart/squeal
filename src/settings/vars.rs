@@ -43,7 +43,10 @@ pub struct Setting {
 
 impl From<&str> for Setting {
     fn from(v: &str) -> Self {
-        Setting { value: v.to_string(), choices: Vec::new() }
+        Setting {
+            value: v.to_string(),
+            choices: Vec::new(),
+        }
     }
 }
 
@@ -78,7 +81,11 @@ fn choice(v: &Value) -> Option<Choice> {
     let (value, description) = match v {
         Value::Array(a) => (a.first().and_then(scalar)?, a.get(1).and_then(scalar)),
         Value::Map(m) => {
-            let get = |k: &str| m.iter().find(|(key, _)| key.as_str() == Some(k)).and_then(|(_, v)| scalar(v));
+            let get = |k: &str| {
+                m.iter()
+                    .find(|(key, _)| key.as_str() == Some(k))
+                    .and_then(|(_, v)| scalar(v))
+            };
             (get("value")?, get("description"))
         }
         v => (scalar(v)?, None),
@@ -90,9 +97,15 @@ fn setting(v: &Value) -> Option<Setting> {
     match v {
         Value::Array(items) if !items.is_empty() => {
             let choices: Vec<Choice> = items.iter().map(choice).collect::<Option<_>>()?;
-            Some(Setting { value: choices[0].value.clone(), choices })
+            Some(Setting {
+                value: choices[0].value.clone(),
+                choices,
+            })
         }
-        v => scalar(v).map(|value| Setting { value, choices: Vec::new() }),
+        v => scalar(v).map(|value| Setting {
+            value,
+            choices: Vec::new(),
+        }),
     }
 }
 
@@ -129,8 +142,19 @@ impl Settings {
         let mut out = HashMap::new();
         for owner in owners {
             for (name, set) in self.vars.get(&owner).into_iter().flatten() {
-                let from = if owner.is_empty() { "every connection".to_string() } else { owner.clone() };
-                out.insert(name.clone(), ConnVar { value: set.value.clone(), from, choices: set.choices.clone() });
+                let from = if owner.is_empty() {
+                    "every connection".to_string()
+                } else {
+                    owner.clone()
+                };
+                out.insert(
+                    name.clone(),
+                    ConnVar {
+                        value: set.value.clone(),
+                        from,
+                        choices: set.choices.clone(),
+                    },
+                );
             }
         }
         out
@@ -154,12 +178,24 @@ mod tests {
             map(kv)
         };
         let tree = map(vec![
-            ("vars", map(vec![("limit", 50.into()), ("server_id", "top".into())])),
+            (
+                "vars",
+                map(vec![("limit", 50.into()), ("server_id", "top".into())]),
+            ),
             (
                 "harmony",
                 map(vec![
-                    ("vars", map(vec![("server_id", "VGdn".into()), ("debug", true.into())])),
-                    ("prod", conn(Some(map(vec![("channel", "general".into()), ("bad", map(vec![]))])))),
+                    (
+                        "vars",
+                        map(vec![("server_id", "VGdn".into()), ("debug", true.into())]),
+                    ),
+                    (
+                        "prod",
+                        conn(Some(map(vec![
+                            ("channel", "general".into()),
+                            ("bad", map(vec![])),
+                        ]))),
+                    ),
                     ("local", conn(None)),
                 ]),
             ),
@@ -169,7 +205,9 @@ mod tests {
             ("path", "/x/config.lua".into()),
             ("settings", map(vec![("connections", tree)])),
         ])];
-        let Loaded::Ok(s) = load(&payload) else { panic!() };
+        let Loaded::Ok(s) = load(&payload) else {
+            panic!()
+        };
         // `vars` is neither a connection nor a folder.
         assert_eq!(s.connections.len(), 3, "{:?}", s.warnings);
         let vars = |name: &str| {
@@ -192,8 +230,20 @@ mod tests {
             ]
         );
         assert_eq!(vars("harmony:local").len(), 3);
-        assert_eq!(vars("loose"), [t("limit", "50", "every connection"), t("server_id", "top", "every connection")]);
-        assert!(s.warnings.iter().any(|w| w.contains("bad should be a string")), "{:?}", s.warnings);
+        assert_eq!(
+            vars("loose"),
+            [
+                t("limit", "50", "every connection"),
+                t("server_id", "top", "every connection")
+            ]
+        );
+        assert!(
+            s.warnings
+                .iter()
+                .any(|w| w.contains("bad should be a string")),
+            "{:?}",
+            s.warnings
+        );
     }
 
     #[test]
@@ -205,20 +255,37 @@ mod tests {
                 "server_id",
                 arr(vec![
                     arr(vec!["VGdn".into(), "main".into()]),
-                    map(vec![("value", "abc".into()), ("description", "test".into())]),
+                    map(vec![
+                        ("value", "abc".into()),
+                        ("description", "test".into()),
+                    ]),
                     "xyz".into(),
                     7.into(),
                 ]),
             ),
-            ("bad", arr(vec![map(vec![("description", "no value".into())])])),
+            (
+                "bad",
+                arr(vec![map(vec![("description", "no value".into())])]),
+            ),
         ]);
         let got = super::parse("x", &vars, &mut warnings);
         assert_eq!(got.len(), 1);
         let set = &got[0].1;
         assert_eq!(set.value, "VGdn");
-        let items: Vec<(&str, Option<&str>)> =
-            set.choices.iter().map(|c| (c.value.as_str(), c.description.as_deref())).collect();
-        assert_eq!(items, [("VGdn", Some("main")), ("abc", Some("test")), ("xyz", None), ("7", None)]);
+        let items: Vec<(&str, Option<&str>)> = set
+            .choices
+            .iter()
+            .map(|c| (c.value.as_str(), c.description.as_deref()))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                ("VGdn", Some("main")),
+                ("abc", Some("test")),
+                ("xyz", None),
+                ("7", None)
+            ]
+        );
         assert!(warnings[0].contains("bad should be"), "{warnings:?}");
     }
 }

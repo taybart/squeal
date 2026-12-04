@@ -62,7 +62,14 @@ fn main() {
 
     Application::new().run(move |cx: &mut App| {
         menu::bind_keys(cx);
-        menu::set(cx, &settings::Settings::default(), &[], None, &Vec::new(), false);
+        menu::set(
+            cx,
+            &settings::Settings::default(),
+            &[],
+            None,
+            &Vec::new(),
+            false,
+        );
         cx.on_action(|_: &menu::NewWindow, cx| {
             open_workspace(cx, Vec::new(), None);
         });

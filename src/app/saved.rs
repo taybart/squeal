@@ -23,7 +23,11 @@ impl App {
     /// Quiet when there's none (or settings haven't loaded it yet): it's
     /// asked at startup, not by anything the user did.
     pub fn saved_list(&self) -> (Option<String>, Vec<String>, Vec<Saved>) {
-        let Some(conn) = self.active.as_deref().and_then(|a| self.settings.connection(a)) else {
+        let Some(conn) = self
+            .active
+            .as_deref()
+            .and_then(|a| self.settings.connection(a))
+        else {
             return (self.active.clone(), Vec::new(), Vec::new());
         };
         let folder = conn.folder.clone();
@@ -44,7 +48,9 @@ impl App {
     pub(super) fn watch_scripts(&self) {
         self.nvim.exec_lua(
             "require('squeal.scripts').watch(...)",
-            vec![Value::from(self.scripts.dir().to_string_lossy().into_owned())],
+            vec![Value::from(
+                self.scripts.dir().to_string_lossy().into_owned(),
+            )],
         );
     }
 
@@ -108,7 +114,8 @@ impl App {
         let name = cmd.args.join(" ");
         let text = stmts.join("\n\n");
         if name.trim().is_empty() {
-            self.save_form_request = Some(crate::vars::save::SaveForm::new(text, conn.folder.clone()));
+            self.save_form_request =
+                Some(crate::vars::save::SaveForm::new(text, conn.folder.clone()));
             return;
         }
         let p = PendingSave {
@@ -134,7 +141,10 @@ impl App {
         let name = p.name.clone().unwrap_or_default();
         let Some(path) = self.scripts.saved_path(&p.folder, &name) else {
             return self.nvim.echo(
-                &format!("squeal: '{}' can't be a query's name (no / or leading .)", name.trim()),
+                &format!(
+                    "squeal: '{}' can't be a query's name (no / or leading .)",
+                    name.trim()
+                ),
                 "ErrorMsg",
             );
         };
@@ -179,9 +189,7 @@ impl App {
     /// grid (production asks first, as for any run).
     pub fn run_saved(&mut self, path: &Path) {
         let Some(conn) = self.active_conn().cloned() else {
-            return self
-                .nvim
-                .echo("squeal: connect first (⌘O)", "WarningMsg");
+            return self.nvim.echo("squeal: connect first (⌘O)", "WarningMsg");
         };
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
@@ -261,14 +269,23 @@ impl App {
         }
         let name = name.trim().trim_end_matches(".sql");
         if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
-            return self.nvim.echo("squeal: a query's name is a file name: no / or leading .", "ErrorMsg");
+            return self.nvim.echo(
+                "squeal: a query's name is a file name: no / or leading .",
+                "ErrorMsg",
+            );
         }
         let new = old.with_file_name(format!("{name}.sql"));
         if new.exists() {
-            return self.nvim.echo(&format!("squeal: there's already a query called {name} there"), "ErrorMsg");
+            return self.nvim.echo(
+                &format!("squeal: there's already a query called {name} there"),
+                "ErrorMsg",
+            );
         }
         if let Err(e) = std::fs::rename(old, &new) {
-            return self.nvim.echo(&format!("squeal: couldn't rename {}: {e}", old.display()), "ErrorMsg");
+            return self.nvim.echo(
+                &format!("squeal: couldn't rename {}: {e}", old.display()),
+                "ErrorMsg",
+            );
         }
         self.nvim.exec_lua(
             "require('squeal.scripts').renamed(...)",

@@ -643,7 +643,11 @@ fn walk(
         // A folder's (or the top level's) values for queries' variables.
         if name == "vars" && get(entry, "type").is_none() {
             let owner = folder.join(":");
-            let label = if owner.is_empty() { format!("{file}connections") } else { format!("{file}'{owner}'") };
+            let label = if owner.is_empty() {
+                format!("{file}connections")
+            } else {
+                format!("{file}'{owner}'")
+            };
             cvars.insert(owner, vars::parse(&label, v, warnings));
             continue;
         }
@@ -656,7 +660,10 @@ fn walk(
         let name = &qualified(folder, name);
         if let Some(v) = get(entry, "vars") {
             if !out.iter().any(|o| o.name == *name) {
-                cvars.insert(name.clone(), vars::parse(&format!("{file}'{name}'"), v, warnings));
+                cvars.insert(
+                    name.clone(),
+                    vars::parse(&format!("{file}'{name}'"), v, warnings),
+                );
             }
         }
         match parse_connection(name, entry) {
@@ -800,7 +807,8 @@ pub fn parse(params: &[Value]) -> Loaded {
             None | Some(Value::Nil) => false,
             Some(Value::Boolean(b)) => !b,
             Some(other) => {
-                s.warnings.push(format!("ui.tabs: expected true or false, got {other}"));
+                s.warnings
+                    .push(format!("ui.tabs: expected true or false, got {other}"));
                 false
             }
         };
@@ -882,8 +890,9 @@ pub fn parse(params: &[Value]) -> Loaded {
     );
     if squeal_vars.values().any(|v| !v.is_empty()) {
         // The connection form rewrites that file whole: they'd be lost.
-        s.warnings
-            .push("connections.lua: vars there aren't used; put them in config.lua's connections".into());
+        s.warnings.push(
+            "connections.lua: vars there aren't used; put them in config.lua's connections".into(),
+        );
     }
     for c in squeal {
         if s.connection(&c.name).is_some() {

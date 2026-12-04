@@ -144,9 +144,14 @@ impl Splits {
                 self.right_cols = Some(l.cols.saturating_sub(col + 1).clamp(RIGHT_MIN, max));
             }
             Border::Saved => {
-                let (Some(s), Some(i)) = (l.saved, l.inspector) else { return };
+                let (Some(s), Some(i)) = (l.saved, l.inspector) else {
+                    return;
+                };
                 let total = s.rows + i.rows;
-                self.saved_rows = Some(row.saturating_sub(s.row).clamp(SAVED_MIN, total.saturating_sub(SAVED_MIN).max(SAVED_MIN)));
+                self.saved_rows = Some(
+                    row.saturating_sub(s.row)
+                        .clamp(SAVED_MIN, total.saturating_sub(SAVED_MIN).max(SAVED_MIN)),
+                );
             }
         }
     }
@@ -245,7 +250,10 @@ impl Layout {
     fn take_right(&mut self, cols: Option<usize>) -> Option<Rect> {
         let right = self.editor.cols;
         let w = match cols {
-            Some(c) => c.clamp(RIGHT_MIN, right.saturating_sub(EDITOR_KEEPS + 1).max(RIGHT_MIN)),
+            Some(c) => c.clamp(
+                RIGHT_MIN,
+                right.saturating_sub(EDITOR_KEEPS + 1).max(RIGHT_MIN),
+            ),
             None => (right / 3).clamp(INSPECTOR_MIN, INSPECTOR_MAX),
         };
         if right < w + 1 + EDITOR_KEEPS {
@@ -446,10 +454,21 @@ mod tests {
         assert_eq!((l.saved, l.inspector), (Some(right), None));
         assert_eq!(l.editor.cols, 84);
         // Over the inspector: as tall as it wants, up to half.
-        let l = base.with_inspector(&Splits::default()).with_saved(5, &Splits::default());
+        let l = base
+            .with_inspector(&Splits::default())
+            .with_saved(5, &Splits::default());
         assert_eq!(l.saved, Some(Rect { rows: 5, ..right }));
-        assert_eq!(l.inspector, Some(Rect { row: 5, rows: 35, ..right }));
-        let l = base.with_inspector(&Splits::default()).with_saved(99, &Splits::default());
+        assert_eq!(
+            l.inspector,
+            Some(Rect {
+                row: 5,
+                rows: 35,
+                ..right
+            })
+        );
+        let l = base
+            .with_inspector(&Splits::default())
+            .with_saved(99, &Splits::default());
         assert_eq!(l.saved.unwrap().rows, 20);
         assert_eq!(l.editor.cols, 84, "the editor gives up one column, not two");
     }
@@ -488,12 +507,22 @@ mod tests {
         let (sv, insp) = (l.saved.unwrap(), l.inspector.unwrap());
         // The gap column before the column, and the line between the two.
         assert_eq!(l.border_at(sv.col as f32 - 0.5, 10.0), Some(Border::Right));
-        assert_eq!(l.border_at(sv.col as f32 + 2.0, insp.row as f32 + 0.2), Some(Border::Saved));
+        assert_eq!(
+            l.border_at(sv.col as f32 + 2.0, insp.row as f32 + 0.2),
+            Some(Border::Saved)
+        );
         s.drag(Border::Right, &l, 100, 0);
         s.drag(Border::Saved, &l, sv.col + 2, 12);
         assert_eq!((s.right_cols, s.saved_rows), (Some(59), Some(12)));
         let l = at(&s).with_inspector(&s).with_saved(5, &s);
-        assert_eq!((l.saved.unwrap().col, l.saved.unwrap().cols, l.saved.unwrap().rows), (101, 59, 12));
+        assert_eq!(
+            (
+                l.saved.unwrap().col,
+                l.saved.unwrap().cols,
+                l.saved.unwrap().rows
+            ),
+            (101, 59, 12)
+        );
         assert_eq!(l.inspector.unwrap().row, 12);
         assert_eq!(l.editor.cols, 100);
         // Past the edges: the editor keeps its 40, each half its 3 rows.
@@ -505,7 +534,10 @@ mod tests {
         // Saved alone takes the dragged width too.
         let l = at(&s).with_saved(5, &s);
         assert_eq!(l.saved.unwrap().cols, 119);
-        assert_eq!(l.border_at(l.saved.unwrap().col as f32 - 0.5, 3.0), Some(Border::Right));
+        assert_eq!(
+            l.border_at(l.saved.unwrap().col as f32 - 0.5, 3.0),
+            Some(Border::Right)
+        );
         s.reset(Border::Right);
         s.reset(Border::Saved);
         assert_eq!(s, Splits::default());

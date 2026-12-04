@@ -606,10 +606,17 @@ fn run_and_select_end_to_end() {
         (set.sql.as_str(), set.tab),
         ("select * from \"things\"", Some(script))
     );
-    assert!(set.edit.is_ok(), "a table's grid is editable: {:?}", set.edit);
+    assert!(
+        set.edit.is_ok(),
+        "a table's grid is editable: {:?}",
+        set.edit
+    );
     ws.sync(&mut app);
     assert_eq!(
-        ws.results.as_ref().map(|r| r.set.sql.clone()).unwrap_or_default(),
+        ws.results
+            .as_ref()
+            .map(|r| r.set.sql.clone())
+            .unwrap_or_default(),
         "select * from \"things\""
     );
     assert_eq!(app.tabs.list.len(), 1, "no new tab");

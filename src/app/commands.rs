@@ -28,7 +28,11 @@ impl App {
                     (true, Some(b)) => format!("buffer {b}"),
                     (true, None) => String::new(),
                 };
-                let title = if stmts.len() > 1 { "Run script" } else { "Run statement" };
+                let title = if stmts.len() > 1 {
+                    "Run script"
+                } else {
+                    "Run statement"
+                };
                 self.run_checked(conn, stmts, cmd.buf, key, title.into());
             }
             // Internal: the production dialog's answer.
