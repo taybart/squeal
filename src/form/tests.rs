@@ -1,4 +1,5 @@
 use super::*;
+use crate::secrets::SecretRef;
 
 fn form() -> ConnForm {
     let mut f = ConnForm::new(vec![
