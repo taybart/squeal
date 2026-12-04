@@ -10,8 +10,8 @@
 //! forward; an edit started in the inspector's window opens there. nvim's cmdline and messages show in
 //! the window you're typing in (`prompt_pane`).
 
+use super::menu_bar::on_menu_actions;
 use super::{NvimView, PAD};
-use crate::menu;
 use crate::panes::{Focus, Painter, Pane};
 use crate::session::WinRect;
 use crate::theme::Theme;
@@ -683,19 +683,9 @@ impl Render for PaneWindow {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_scroll_wheel(cx.listener(Self::on_scroll))
-            // The menu bar acts on the window in front: hand its actions to the main view.
-            .on_action(cx.listener(|w, a: &menu::OpenSettings, _, cx| w.menu_action(a, cx)))
-            .on_action(cx.listener(|w, a: &menu::NewConnection, _, cx| w.menu_action(a, cx)))
-            .on_action(cx.listener(|w, a: &menu::EditConnection, _, cx| w.menu_action(a, cx)))
-            .on_action(cx.listener(|w, a: &menu::ReloadSettings, _, cx| w.menu_action(a, cx)))
-            .on_action(cx.listener(|w, a: &menu::ShowConnections, _, cx| w.menu_action(a, cx)))
-            .on_action(cx.listener(|w, a: &menu::Connect, _, cx| w.menu_action(a, cx)))
-            .on_action(cx.listener(|w, a: &menu::TogglePane, _, cx| w.menu_action(a, cx)))
-            .on_action(cx.listener(|w, a: &menu::TogglePaneWindow, _, cx| w.menu_action(a, cx)))
-            .on_action(cx.listener(|w, a: &menu::ToggleSaved, _, cx| w.menu_action(a, cx)))
-            .on_action(cx.listener(|w, a: &menu::AllConnections, _, cx| w.menu_action(a, cx)))
-            .on_action(cx.listener(|w, a: &menu::Quit, _, cx| w.menu_action(a, cx)));
+            .on_scroll_wheel(cx.listener(Self::on_scroll));
+        // The menu bar acts on the window in front: hand its actions to the main view.
+        let root = on_menu_actions(root, cx, Self::menu_action);
         let Some(main) = self.main.upgrade() else {
             return root;
         };

@@ -149,6 +149,43 @@ pub struct Painter<'a> {
     pub origin: Point<Pixels>,
 }
 
+/// A full-size canvas whose `paint` gets a `Painter` at the canvas origin
+/// plus `offset`, and the canvas bounds.
+pub fn painter_canvas(
+    font: &ResolvedFont,
+    m: CellMetrics,
+    offset: Point<Pixels>,
+    paint: impl FnOnce(&Painter, Bounds<Pixels>, &mut Window, &mut App) + 'static,
+) -> gpui::Canvas<()> {
+    use gpui::Styled;
+    let font = font.clone();
+    gpui::canvas(
+        |_, _, _| (),
+        move |b, (), window, cx| {
+            let p = Painter {
+                font: &font,
+                m,
+                origin: b.origin + offset,
+            };
+            paint(&p, b, window, cx);
+        },
+    )
+    .size_full()
+}
+
+/// `place` filled with a `painter_canvas` at its origin.
+pub fn painted(
+    place: gpui::Div,
+    font: &ResolvedFont,
+    m: CellMetrics,
+    paint: impl FnOnce(&Painter, Bounds<Pixels>, &mut Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    use gpui::{IntoElement, ParentElement};
+    place
+        .child(painter_canvas(font, m, Point::default(), paint))
+        .into_any_element()
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct TextStyle {
     pub fg: u32,

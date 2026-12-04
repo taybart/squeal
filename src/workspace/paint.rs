@@ -4,40 +4,12 @@
 
 use super::Workspace;
 use crate::layout::Rect;
-use crate::panes::{Focus, Painter};
+use crate::panes::{painted, Focus};
 use crate::render::{hsla, CellMetrics, ResolvedFont};
 use crate::theme::Theme;
 use gpui::{
-    canvas, div, fill, point, prelude::*, px, size, AnyElement, App, Bounds, CursorStyle, Div,
-    Pixels, Window,
+    div, fill, point, prelude::*, px, size, AnyElement, Bounds, CursorStyle, Pixels, Window,
 };
-
-/// `place` filled with a canvas whose `paint` gets a `Painter` at its origin
-/// (and its bounds).
-pub(super) fn painted(
-    place: Div,
-    font: &ResolvedFont,
-    m: CellMetrics,
-    paint: impl FnOnce(&Painter, Bounds<Pixels>, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let font = font.clone();
-    place
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |b, (), window, cx| {
-                    let p = Painter {
-                        font: &font,
-                        m,
-                        origin: b.origin,
-                    };
-                    paint(&p, b, window, cx);
-                },
-            )
-            .size_full(),
-        )
-        .into_any_element()
-}
 
 /// A 1px separator `h` tall from `top`, at `x` snapped to a device pixel.
 pub(super) fn rule(window: &mut Window, x: Pixels, top: Pixels, h: Pixels, t: &Theme) {

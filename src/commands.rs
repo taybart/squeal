@@ -54,7 +54,7 @@ pub const SUBS: &[Sub] = &[
     Sub { name: "copy", desc: "copy the selected rows (V) or all as tsv/csv/json/insert/markdown", arg: Some("formats"), buffer: false },
     Sub { name: "save", desc: "save the grid's pending edits", arg: None, buffer: false },
     Sub { name: "savequery", desc: "savequery [name]: save the statement under the cursor (or the selected lines) for this connection's folder, listed in the saved pane", arg: None, buffer: true },
-    Sub { name: "saved", desc: "focus the saved queries pane (q hides it); toggle: show/hide it; hide: hide it", arg: Some("saved_subs"), buffer: false },
+    Sub { name: "saved", desc: "focus the saved queries pane (q hides it); toggle: show/hide it (⌥⌘B); hide: hide it", arg: Some("saved_subs"), buffer: false },
     Sub { name: "log", desc: "open the query log (every statement run)", arg: None, buffer: false },
     Sub { name: "connect", desc: "switch connection (no name: the launcher, ⌘O), or connect to a postgres:// / sqlite: uri (unsaved)", arg: Some("connections"), buffer: false },
     Sub { name: "reconnect", desc: "reconnect (the active connection by default): close its pool and read its 1Password/Keychain secrets again", arg: Some("connections"), buffer: false },

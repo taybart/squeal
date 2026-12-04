@@ -7,11 +7,11 @@
 use super::{Action, Workspace};
 use crate::app::App;
 use crate::layout::Rect;
-use crate::panes::{Focus, Painter, Pane};
+use crate::panes::{painted, Focus, Painter, Pane};
 use crate::render::{hsla, CellMetrics, ResolvedFont};
 use crate::settings::WindowPicker;
 use crate::theme::Theme;
-use gpui::{canvas, div, fill, point, prelude::*, px, size, AnyElement, Bounds, TextRun};
+use gpui::{div, fill, point, prelude::*, px, size, AnyElement, Bounds, TextRun};
 
 /// Home row first, then the rows above and below.
 const LABELS: &str = "asdfghjklqwertyuiopzxcvbnm";
@@ -282,28 +282,15 @@ impl Workspace {
                 Place::Window(_) => None,
             })
             .map(|(c, r)| {
-                let font = font.clone();
-                div()
+                let place = div()
                     .absolute()
                     .left(px(pad) + m.cell_w * r.col as f32)
                     .top(px(pad) + m.cell_h * r.row as f32)
                     .w(m.cell_w * r.cols as f32)
-                    .h(m.cell_h * r.rows as f32)
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |b, (), window, cx| {
-                                let p = Painter {
-                                    font: &font,
-                                    m,
-                                    origin: b.origin,
-                                };
-                                paint_label(&p, window, cx, r.cols, r.rows, c, &t);
-                            },
-                        )
-                        .size_full(),
-                    )
-                    .into_any_element()
+                    .h(m.cell_h * r.rows as f32);
+                painted(place, font, m, move |p, _, window, cx| {
+                    paint_label(p, window, cx, r.cols, r.rows, c, &t);
+                })
             })
             .collect()
     }

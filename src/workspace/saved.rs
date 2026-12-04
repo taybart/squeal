@@ -2,11 +2,11 @@
 //! list current, what its keys and clicks ask for, and painting it at the
 //! top of the right column.
 
-use super::paint::{painted, rule};
+use super::paint::rule;
 use super::{Action, Workspace};
 use crate::app::App;
 use crate::layout::Rect;
-use crate::panes::{Focus, Outcome};
+use crate::panes::{painted, Focus, Outcome};
 use crate::render::{CellMetrics, ResolvedFont};
 use crate::theme::Theme;
 use gpui::{px, AnyElement, Div};

@@ -72,6 +72,37 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-shift-n", NewConnection, None),
         KeyBinding::new("cmd-o", ShowConnections, Some("workspace")),
+        // Here rather than nvim maps so the View menu shows them; not in
+        // the connection form.
+        KeyBinding::new(
+            "cmd-b",
+            TogglePane {
+                pane: Pane::Explorer,
+            },
+            Some("workspace"),
+        ),
+        KeyBinding::new(
+            "cmd-j",
+            TogglePane {
+                pane: Pane::Results,
+            },
+            Some("workspace"),
+        ),
+        KeyBinding::new(
+            "cmd-shift-b",
+            TogglePaneWindow {
+                pane: Pane::Explorer,
+            },
+            Some("workspace"),
+        ),
+        KeyBinding::new(
+            "cmd-shift-j",
+            TogglePaneWindow {
+                pane: Pane::Results,
+            },
+            Some("workspace"),
+        ),
+        KeyBinding::new("cmd-alt-b", ToggleSaved, Some("workspace")),
         KeyBinding::new("cmd-n", NewWindow, None),
         KeyBinding::new("cmd-q", Quit, None),
     ]);
