@@ -7,13 +7,20 @@
 //! and postgres would want each value typed to match its context
 //! (plans/query-variables.md).
 //!
-//! `[[ … ]]` around variables makes them optional: when one inside is left
-//! blank (and has no default), the whole block is left out, so
-//! `where true [[and c.name = {channel}]]` drops the condition. A `[[ … ]]`
-//! with no variable in it (postgres' `ARRAY[[1,2],[3,4]]`) is left as is.
+//! A connection's `vars` (config.lua, `settings/vars.rs`) fill in by name:
+//! `{name}` takes one as its default (what's typed, or remembered from the
+//! last run, still wins; the query's own default loses), and `{@name}` is
+//! filled from it without being asked.
+//!
+//! `[[ … ]]` around variables makes them optional, and `{else}` in one
+//! picks between two conditions (`blocks.rs`).
 
+mod blocks;
 pub mod form;
 pub mod save;
+
+pub use blocks::{check, fill};
+use blocks::parse;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -170,6 +177,8 @@ pub struct Var {
     pub default: Option<String>,
     /// Only used inside `[[ … ]]`: left blank, its blocks are left out.
     pub optional: bool,
+    /// Only used as `{@name}`: the connection's value, not asked for.
+    pub fixed: bool,
 }
 
 /// One `{…}` in the text: where it is, and what it says.
@@ -179,12 +188,8 @@ struct Spot {
     var: Var,
     /// The `[[ … ]]` it's in (an index into `Parsed::blocks`).
     block: Option<usize>,
-}
-
-/// The variables in a text and the `[[ … ]]` blocks around some of them.
-struct Parsed {
-    spots: Vec<Spot>,
-    blocks: Vec<Range<usize>>,
+    /// After that block's `{else}`.
+    otherwise: bool,
 }
 
 /// `'abc'` written as a default means abc: it's quoted when filled in.
@@ -211,12 +216,17 @@ fn spot_at(text: &str, i: usize) -> Result<Option<Spot>, String> {
         Some((n, k)) => (n, Some(k)),
         None => (head, None),
     };
+    let (name, fixed) = match name.strip_prefix('@') {
+        Some(n) => (n, true),
+        None => (name, false),
+    };
     let is_name = name
         .chars()
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !is_name || inner.contains('\n') {
+    // `{else}` is a block's, never a variable.
+    if !is_name || inner.contains('\n') || inner == "else" {
         return Ok(None);
     }
     let kind = match kind {
@@ -237,51 +247,11 @@ fn spot_at(text: &str, i: usize) -> Result<Option<Spot>, String> {
             kind,
             default,
             optional: false,
+            fixed,
         },
         block: None,
+        otherwise: false,
     }))
-}
-
-fn parse(text: &str) -> Result<Parsed, String> {
-    let b = text.as_bytes();
-    let mut spots: Vec<Spot> = Vec::new();
-    let mut blocks = Vec::new();
-    // The open `[[`: where it starts, and the first spot after it.
-    let mut open: Option<(usize, usize)> = None;
-    let mut i = 0;
-    while i < b.len() {
-        if let Some(end) = crate::sql::skip_quoted(b, i) {
-            i = end;
-            continue;
-        }
-        if b[i..].starts_with(b"[[") && open.is_none() {
-            open = Some((i, spots.len()));
-            i += 2;
-            continue;
-        }
-        if b[i..].starts_with(b"]]") {
-            if let Some((start, first)) = open.take() {
-                // Only a block when it holds a variable.
-                if spots.len() > first {
-                    for s in &mut spots[first..] {
-                        s.block = Some(blocks.len());
-                    }
-                    blocks.push(start..i + 2);
-                }
-                i += 2;
-                continue;
-            }
-        }
-        if b[i] == b'{' {
-            if let Some(s) = spot_at(text, i)? {
-                i = s.at.end;
-                spots.push(s);
-                continue;
-            }
-        }
-        i += 1;
-    }
-    Ok(Parsed { spots, blocks })
 }
 
 /// The variables in `text`, each once, in the order they first appear. A
@@ -294,8 +264,9 @@ pub fn find(text: &str) -> Result<Vec<Var>, String> {
         match out.iter_mut().find(|v| v.name == s.var.name) {
             None => out.push(Var { optional: in_block, ..s.var }),
             Some(v) => {
-                // Needed anywhere is needed.
+                // Needed anywhere is needed; asked anywhere is asked.
                 v.optional &= in_block;
+                v.fixed &= s.var.fixed;
                 let bare = s.var.kind == Kind::Text && s.var.default.is_none();
                 if !bare && s.var.kind != v.kind {
                     return Err(format!(
@@ -314,81 +285,49 @@ pub fn find(text: &str) -> Result<Vec<Var>, String> {
     Ok(out)
 }
 
-/// The value each variable gets: what was typed, else its default; or
-/// what's wrong with the first one that has neither or doesn't fit. An
-/// optional one with neither gets none (its blocks are left out).
-pub fn literals(vars: &[Var], values: &HashMap<String, String>) -> Result<HashMap<String, String>, String> {
+/// The value each variable gets, first of: what was typed (or remembered),
+/// the connection's value (`conn`, its vars), the query's default. Or
+/// what's wrong with the first one that has none or doesn't fit. An
+/// optional one with none gets none (its blocks are left out).
+pub fn literals(
+    vars: &[Var],
+    values: &HashMap<String, String>,
+    conn: &HashMap<String, String>,
+) -> Result<HashMap<String, String>, String> {
     let mut out = HashMap::new();
     for v in vars {
-        let typed = values.get(&v.name).map(String::as_str).unwrap_or("");
+        let typed = values.get(&v.name).map(String::as_str).filter(|_| !v.fixed).unwrap_or("");
         let blank = if v.kind == Kind::Text {
             typed.is_empty()
         } else {
             typed.trim().is_empty()
         };
-        let value = match (&v.default, blank) {
-            (Some(d), true) => d.as_str(),
-            (None, true) if v.optional => continue,
-            (None, true) => return Err(format!("{} is needed", v.name)),
-            (_, false) => typed,
+        let (value, whose) = match (blank, conn.get(&v.name), &v.default) {
+            (false, _, _) => (typed, ""),
+            (true, Some(c), _) => (c.as_str(), " (the connection's)"),
+            (true, None, Some(d)) => (d.as_str(), ""),
+            (true, None, None) if v.optional => continue,
+            (true, None, None) if v.fixed => {
+                return Err(format!("@{0}: the connection has no {0} in its vars", v.name))
+            }
+            (true, None, None) => return Err(format!("{} is needed", v.name)),
         };
         let lit = v
             .kind
             .literal(value)
-            .map_err(|why| format!("{} should be {why}", v.name))?;
+            .map_err(|why| format!("{}{whose} should be {why}", v.name))?;
         out.insert(v.name.clone(), lit);
     }
     Ok(out)
 }
 
-/// `text` with every variable replaced by its literal from `lits`
-/// (`literals`); ones missing from it are left as written, except inside
-/// `[[ … ]]`: a block missing one is left out, the others lose their
-/// brackets.
-pub fn fill(text: &str, lits: &HashMap<String, String>) -> String {
-    let Ok(Parsed { spots, blocks }) = parse(text) else {
-        return text.to_string();
-    };
-    let dropped: Vec<bool> = (0..blocks.len())
-        .map(|b| {
-            spots
-                .iter()
-                .any(|s| s.block == Some(b) && !lits.contains_key(&s.var.name))
-        })
-        .collect();
-    // What to put where, in order: they never overlap.
-    let mut edits: Vec<(Range<usize>, &str)> = Vec::new();
-    for (b, at) in blocks.iter().enumerate() {
-        if dropped[b] {
-            edits.push((at.clone(), ""));
-        } else {
-            edits.push((at.start..at.start + 2, ""));
-            edits.push((at.end - 2..at.end, ""));
-        }
-    }
-    for s in &spots {
-        if s.block.is_some_and(|b| dropped[b]) {
-            continue;
-        }
-        if let Some(l) = lits.get(&s.var.name) {
-            edits.push((s.at.clone(), l));
-        }
-    }
-    edits.sort_by_key(|(at, _)| at.start);
-    let mut out = String::with_capacity(text.len());
-    let mut last = 0;
-    for (at, with) in edits {
-        out.push_str(&text[last..at.start]);
-        out.push_str(with);
-        last = at.end;
-    }
-    out.push_str(&text[last..]);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn none() -> HashMap<String, String> {
+        HashMap::new()
+    }
 
     fn names(text: &str) -> Vec<(String, &'static str, Option<String>)> {
         find(text)
@@ -459,56 +398,43 @@ mod tests {
         let sql = "select * from o where id = {id:int} and since > {since:date} and n = '{id}' limit {limit:int=50}; -- {id}";
         let vars = find(sql).unwrap();
         let typed = HashMap::from([("id".to_string(), "7".to_string()), ("since".to_string(), "2026-11-01".to_string())]);
-        let lits = literals(&vars, &typed).unwrap();
+        let lits = literals(&vars, &typed, &none()).unwrap();
         assert_eq!(
             fill(sql, &lits),
             "select * from o where id = 7 and since > '2026-11-01' and n = '{id}' limit 50; -- {id}"
         );
         let missing = HashMap::from([("id".to_string(), "x".to_string())]);
-        assert_eq!(literals(&vars, &missing).unwrap_err(), "id should be a whole number");
+        assert_eq!(literals(&vars, &missing, &none()).unwrap_err(), "id should be a whole number");
         let missing = HashMap::from([("id".to_string(), "1".to_string())]);
-        assert_eq!(literals(&vars, &missing).unwrap_err(), "since is needed");
+        assert_eq!(literals(&vars, &missing, &none()).unwrap_err(), "since is needed");
     }
 
     #[test]
-    fn optional_blocks_drop_out_when_blank() {
-        let sql = "select * from messages m join channels c on c.id = m.channel_id\n\
-                   where [[c.name = {channel} and]] c.server_id = {server='VGdn''5'}\n\
-                   [[and m.user_id = {user:int} and m.kind = {kind=chat}]] limit 5";
+    fn connection_values_fill_in_by_name() {
+        let sql = "select * from c where server_id = {@server_id} and name = {name=general} and n < {limit:int=10}";
         let vars = find(sql).unwrap();
-        let optional: Vec<(&str, bool)> = vars.iter().map(|v| (v.name.as_str(), v.optional)).collect();
-        assert_eq!(optional, [("channel", true), ("server", false), ("user", true), ("kind", true)]);
-        // A quoted default is the value inside the quotes.
-        assert_eq!(vars[1].default.as_deref(), Some("VGdn'5"));
-
-        let blank = literals(&vars, &HashMap::new()).unwrap();
+        let fixed: Vec<(&str, bool)> = vars.iter().map(|v| (v.name.as_str(), v.fixed)).collect();
+        assert_eq!(fixed, [("server_id", true), ("name", false), ("limit", false)]);
+        let conn = HashMap::from([
+            ("server_id".to_string(), "VGdn".to_string()),
+            ("name".to_string(), "random".to_string()),
+        ]);
+        // The connection's value beats the query's default; typed beats both.
+        let lits = literals(&vars, &none(), &conn).unwrap();
+        assert_eq!(fill(sql, &lits), "select * from c where server_id = 'VGdn' and name = 'random' and n < 10");
+        // An @ one is never asked: what's typed for it doesn't count.
+        let typed = HashMap::from([("name".to_string(), "dev".to_string()), ("server_id".to_string(), "x".to_string())]);
+        let lits = literals(&vars, &typed, &conn).unwrap();
+        assert_eq!((lits["name"].as_str(), lits["server_id"].as_str()), ("'dev'", "'VGdn'"));
+        // Missing from the connection, or the wrong type there.
         assert_eq!(
-            fill(sql, &blank),
-            "select * from messages m join channels c on c.id = m.channel_id\n\
-             where  c.server_id = 'VGdn''5'\n limit 5"
+            literals(&vars, &none(), &none()).unwrap_err(),
+            "@server_id: the connection has no server_id in its vars"
         );
-        let typed = HashMap::from([("channel".to_string(), "general".to_string()), ("user".to_string(), "4".to_string())]);
-        assert_eq!(
-            fill(sql, &literals(&vars, &typed).unwrap()),
-            "select * from messages m join channels c on c.id = m.channel_id\n\
-             where c.name = 'general' and c.server_id = 'VGdn''5'\n\
-             and m.user_id = 4 and m.kind = 'chat' limit 5"
-        );
-        // A bad optional value is still an error.
-        let bad = HashMap::from([("user".to_string(), "x".to_string())]);
-        assert_eq!(literals(&vars, &bad).unwrap_err(), "user should be a whole number");
+        let bad = HashMap::from([("server_id".to_string(), "a".to_string()), ("limit".to_string(), "lots".to_string())]);
+        assert_eq!(literals(&vars, &none(), &bad).unwrap_err(), "limit (the connection's) should be a whole number");
+        // Asked in one place, so asked.
+        assert!(!find("{@a} {a}").unwrap()[0].fixed);
     }
 
-    #[test]
-    fn brackets_without_variables_are_sql() {
-        let sql = "select ARRAY[[1,2],[3,4]], {a} [[and b = {b}";
-        let vars = find(sql).unwrap();
-        // An unclosed [[ isn't a block: b is needed.
-        assert!(vars.iter().all(|v| !v.optional));
-        let lits = HashMap::from([("a".to_string(), "1".to_string()), ("b".to_string(), "2".to_string())]);
-        assert_eq!(fill(sql, &lits), "select ARRAY[[1,2],[3,4]], 1 [[and b = 2");
-        // Used outside a block too: needed.
-        let vars = find("select {a} [[where x = {a}]]").unwrap();
-        assert!(!vars[0].optional);
-    }
 }

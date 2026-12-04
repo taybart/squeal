@@ -112,6 +112,55 @@ fn asks_for_variables_then_runs() {
     assert!(ws.vars_form.is_none());
     assert_eq!(executed(&drx, Duration::from_millis(300)), None, "cancelled");
 
+    // `{@id}` comes from the connection's vars: no form, it just runs.
+    app.settings.vars.insert("lite".into(), vec![("id".into(), "3".into())]);
+    nv.set_lines(0, -1, &["select name from things where id = {@id:int};"], 1);
+    nv.nvim.input(":Squeal run<CR>");
+    until(&mut app, &mut ws, "run");
+    assert!(ws.vars_form.is_none(), "nothing to ask");
+    let (sql, ok) = executed(&drx, Duration::from_secs(10)).expect("ran");
+    assert_eq!((sql.as_str(), ok), ("select name from things where id = 3;", true));
+    // Not in its vars: nothing runs.
+    nv.set_lines(0, -1, &["select {@nope};"], 1);
+    nv.nvim.input(":Squeal run<CR>");
+    until(&mut app, &mut ws, "run");
+    assert!(ws.vars_form.is_none());
+    assert_eq!(executed(&drx, Duration::from_millis(300)), None, "missing var");
+
+    // A list is a choice: <CR> on its row asks nvim's picker, which picks
+    // the second here, and that's what runs.
+    nv.nvim.exec_lua(
+        "_G.shown = {}
+         vim.ui.select = function(items, opts, cb)
+           table.insert(_G.shown, opts.prompt .. ': ' .. table.concat(items, ' | '))
+           cb(items[2], 2)
+         end",
+        vec![],
+    );
+    nv.sync();
+    let choice = |v: &str, d: Option<&str>| crate::settings::vars::Choice { value: v.into(), description: d.map(Into::into) };
+    app.settings.vars.insert(
+        "lite".into(),
+        vec![(
+            "id".into(),
+            crate::settings::vars::Setting { value: "1".into(), choices: vec![choice("1", Some("first")), choice("2", None)] },
+        )],
+    );
+    // `{@id}` too: a list isn't settled, so it's asked.
+    nv.set_lines(0, -1, &["select name from things where id = {@id:int};"], 1);
+    nv.nvim.input(":Squeal run<CR>");
+    until(&mut app, &mut ws, "run");
+    assert!(ws.vars_form.is_some() && ws.field_id().is_none(), "no typing field on a choice");
+    ws.vars_key("<CR>", &mut app);
+    assert!(ws.vars_form.as_ref().unwrap().picking, "the form steps aside");
+    until(&mut app, &mut ws, "vars_choice");
+    let f = ws.vars_form.as_ref().unwrap();
+    assert!(!f.picking);
+    assert_eq!(f.values, ["2"]);
+    ws.vars_key("<D-CR>", &mut app);
+    let (sql, ok) = executed(&drx, Duration::from_secs(10)).expect("ran");
+    assert_eq!((sql.as_str(), ok), ("select name from things where id = 2;", true));
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -94,6 +94,9 @@ pub struct App {
     /// The 1Password picker's answer for the form: a reference, None if
     /// cancelled, or an error.
     pub op_picked: Option<Result<Option<String>, String>>,
+    /// nvim's picker answered for the variables form's choice row (the
+    /// 1-based item, None when cancelled); the workspace takes it.
+    pub vars_choice: Option<Option<usize>>,
     op_items: Vec<crate::secrets::picker::OpItem>,
     op_fields: Vec<crate::secrets::picker::OpField>,
     /// The form's typed password, while you pick where to store it.
@@ -205,6 +208,7 @@ impl App {
             scope: Vec::new(),
             form_request: None,
             op_picked: None,
+            vars_choice: None,
             op_items: Vec::new(),
             op_fields: Vec::new(),
             store_pending: None,

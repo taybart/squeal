@@ -79,7 +79,8 @@ impl NvimView {
             cx.notify();
             return;
         }
-        if let Some(f) = &self.ws.vars_form {
+        // While nvim's picker is up for a choice, clicks are nvim's.
+        if let Some(f) = self.ws.vars_form.as_ref().filter(|f| !f.picking) {
             if let Some((col, row)) = self.cell_at(ev.position) {
                 // Run while typing: the field's value has to arrive first.
                 if f.field.is_some() && f.on_run_button(col, row) {

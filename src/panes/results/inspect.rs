@@ -162,11 +162,23 @@ impl ResultsView {
         top.min(lines.len().saturating_sub(h))
     }
 
-    /// Called whenever the cursor moves: keep the cursor's field in view.
+    /// The first line shown: where it was scrolled to while the cursor
+    /// stays put, else where the cursor's field is in view.
+    fn inspect_view_top(&self, lines: &[Line], h: usize) -> usize {
+        if self.inspect_for == self.cursor {
+            self.inspect_top.min(lines.len().saturating_sub(h))
+        } else {
+            self.inspect_top_for(lines, h)
+        }
+    }
+
+    /// Called whenever the cursor moves (and on layout): bring the cursor's
+    /// field into view if the cursor moved since last time.
     pub(super) fn scroll_inspector(&mut self) {
         if let Some(w) = self.inspect_width() {
             let lines = self.inspect_lines(w);
-            self.inspect_top = self.inspect_top_for(&lines, self.inspect_size.1);
+            self.inspect_top = self.inspect_view_top(&lines, self.inspect_size.1);
+            self.inspect_for = self.cursor;
         }
     }
 
@@ -175,11 +187,12 @@ impl ResultsView {
         let Some(w) = self.inspect_width() else {
             return;
         };
-        let max = self
-            .inspect_lines(w)
-            .len()
-            .saturating_sub(self.inspect_size.1);
-        self.inspect_top = (self.inspect_top as isize + n).clamp(0, max as isize) as usize;
+        let lines = self.inspect_lines(w);
+        let h = self.inspect_size.1;
+        let max = lines.len().saturating_sub(h);
+        let top = self.inspect_view_top(&lines, h);
+        self.inspect_top = (top as isize + n).clamp(0, max as isize) as usize;
+        self.inspect_for = self.cursor;
     }
 
     /// The next edit (`i`, `<CR>`…) comes from the inspector: open it there.
@@ -199,7 +212,7 @@ impl ResultsView {
         let w = self.inspect_width()?;
         let h = self.inspect_size.1;
         let lines = self.inspect_lines(w);
-        let top = self.inspect_top_for(&lines, h);
+        let top = self.inspect_view_top(&lines, h);
         let start = lines.iter().position(|l| l.col == f.col)?;
         if start < top || start >= top + h {
             return None;
@@ -218,7 +231,8 @@ impl ResultsView {
             return;
         }
         let lines = self.inspect_lines(w);
-        if let Some(l) = lines.get(self.inspect_top + row) {
+        let top = self.inspect_view_top(&lines, self.inspect_size.1);
+        if let Some(l) = lines.get(top + row) {
             self.move_to(self.cursor.0, l.col);
         }
     }
@@ -273,7 +287,7 @@ impl ResultsView {
         }
 
         let lines = self.inspect_lines(w);
-        let top = self.inspect_top_for(&lines, h);
+        let top = self.inspect_view_top(&lines, h);
         let (nw, vw) = self.inspect_cols(w);
         let vx = 1 + nw + 2;
         let editing = self.field.as_ref().filter(|f| f.inspector).map(|f| f.col);

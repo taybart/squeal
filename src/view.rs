@@ -270,8 +270,9 @@ impl NvimView {
             return;
         }
         // The connection form is modal; its open field is nvim's, and so is
-        // everything while its 1Password picker is up.
-        if self.ws.form.as_ref().is_some_and(|f| f.picking) {
+        // everything while its 1Password picker (or the variables form's
+        // picker on a choice) is up.
+        if self.ws.form.as_ref().is_some_and(|f| f.picking) || self.ws.vars_form.as_ref().is_some_and(|f| f.picking) {
             self.nvim.input(&input);
             return;
         }

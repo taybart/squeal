@@ -74,6 +74,10 @@ pub struct ResultsView {
     inspect: bool,
     /// Its first visible line.
     inspect_top: usize,
+    /// The cursor `inspect_top` was last brought into view for: it only
+    /// moves to the cursor's field when the cursor moves, so the wheel's
+    /// scroll stays (through a field taller than the panel too).
+    inspect_for: (usize, usize),
     /// Its size in cells (width, value lines), set by the workspace.
     inspect_size: (usize, usize),
     /// The next edit started from the inspector: its field opens there.
@@ -137,6 +141,7 @@ impl ResultsView {
             press_row: None,
             inspect: false,
             inspect_top: 0,
+            inspect_for: (usize::MAX, usize::MAX),
             inspect_size: (0, 0),
             edit_from_inspector: false,
             fetching: false,

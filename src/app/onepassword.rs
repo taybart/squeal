@@ -84,7 +84,7 @@ impl App {
 
     /// `vim.ui.select` over `labels`; the answer comes back as
     /// `:Squeal <sub> <index>` (1-based), or with no index if cancelled.
-    fn ui_select(&self, prompt: &str, labels: Vec<String>, sub: &str) {
+    pub(super) fn ui_select(&self, prompt: &str, labels: Vec<String>, sub: &str) {
         self.nvim.exec_lua(
             "local prompt, labels, sub = ...
              vim.schedule(function()

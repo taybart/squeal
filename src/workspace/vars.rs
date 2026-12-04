@@ -77,6 +77,13 @@ impl Workspace {
 
     /// A run asked for values: show the form, on the first field to fill.
     pub(super) fn sync_vars(&mut self, app: &mut App) {
+        // nvim's picker answered for a choice row.
+        if let Some(answer) = app.vars_choice.take() {
+            if let Some(f) = self.vars_form.as_mut() {
+                f.picked(answer);
+            }
+            self.place_vars();
+        }
         let Some(f) = app.vars_request.take() else {
             return;
         };
@@ -127,6 +134,7 @@ impl Workspace {
         match out {
             VarsOutcome::None => {}
             VarsOutcome::OpenField { id, text, width, start } => app.open_field(&id, &text, width, start, 1),
+            VarsOutcome::Pick { prompt, labels } => app.vars_pick(&prompt, labels),
             VarsOutcome::Run(values) => {
                 self.vars_form = None;
                 app.vars_submit(values);

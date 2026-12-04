@@ -149,6 +149,8 @@ impl App {
                 let i = cmd.args.first().and_then(|a| a.parse().ok());
                 self.on_op_answer(&cmd.sub, i);
             }
+            // Internal: nvim's picker answering for a variables form choice.
+            "vars_choice" => self.vars_choice = Some(cmd.args.first().and_then(|a| a.parse().ok())),
             "store_secret" => self.on_store_answer(cmd.args.first().and_then(|a| a.parse().ok())),
             "connection" => match cmd.args.split_first() {
                 Some((save, name)) if save == "save" => {

@@ -1,9 +1,13 @@
 //! The form that asks for a statement's variables before it runs: one row
 //! per variable (an nvim field, like the connection form's), the SQL with
 //! the values filled in under them, Cancel / Run. It opens on the first
-//! field to fill; `<CR>` on the last one runs, as does `⌘↵`.
+//! field to fill; `<CR>` on the last one runs, as does `⌘↵`. A variable
+//! the connection gives a list for (`vars`, settings/vars.rs) is a choice:
+//! `<CR>`, `<Space>` or a click opens nvim's `vim.ui.select` on it (the
+//! form steps aside meanwhile), and `i`/`c` still type any value.
 
 use super::{literals, Var};
+use crate::settings::vars::{Choice, ConnVar};
 use crate::panes::{clip, Painter, TextStyle};
 use crate::render::hsla;
 use crate::theme::Theme;
@@ -25,7 +29,12 @@ pub struct VarsForm {
     pub title: String,
     pub conn: String,
     pub production: bool,
+    /// The ones asked for, a row each.
     pub vars: Vec<Var>,
+    /// `{@name}` ones: the connection's values, not asked (the preview).
+    fixed: Vec<Var>,
+    /// The connection's values (its `vars`), each with where it's set.
+    from_conn: HashMap<String, ConnVar>,
     /// What's typed in each row (empty: its default, if it has one).
     pub values: Vec<String>,
     /// The statements as written, for the preview.
@@ -35,6 +44,8 @@ pub struct VarsForm {
     pub field: Option<usize>,
     /// Run was asked for: show what's missing or wrong.
     tried: bool,
+    /// nvim's picker is up for a choice row: the form steps aside.
+    pub picking: bool,
     /// (col, row, width, height) in window cells; set by the workspace.
     pub rect: (usize, usize, usize, usize),
 }
@@ -48,23 +59,40 @@ pub enum VarsOutcome {
         width: usize,
         start: &'static str,
     },
+    /// Choose row `row`'s value from `labels` (nvim's `vim.ui.select`);
+    /// the answer comes back through `picked`.
+    Pick { prompt: String, labels: Vec<String> },
     /// Run with these typed values (by name).
     Run(HashMap<String, String>),
     Cancel,
 }
 
 impl VarsForm {
-    pub fn new(title: String, conn: String, production: bool, text: String, vars: Vec<Var>, values: Vec<String>) -> Self {
+    /// `vars` all of the statement's; `values` what each of the asked ones
+    /// (the ones not `{@name}`) starts with.
+    pub fn new(
+        title: String,
+        conn: String,
+        production: bool,
+        text: String,
+        vars: Vec<Var>,
+        values: Vec<String>,
+        from_conn: HashMap<String, ConnVar>,
+    ) -> Self {
+        let (fixed, vars): (Vec<Var>, Vec<Var>) = vars.into_iter().partition(|v| v.fixed);
         Self {
             title,
             conn,
             production,
             values: (0..vars.len()).map(|i| values.get(i).cloned().unwrap_or_default()).collect(),
             vars,
+            fixed,
+            from_conn,
             text,
             row: 0,
             field: None,
             tried: false,
+            picking: false,
             rect: (0, 0, 0, 0),
         }
     }
@@ -106,14 +134,72 @@ impl VarsForm {
             .collect()
     }
 
-    /// The literal for each variable that has a good value (typed or default).
+    /// Row `i`'s list to choose from (empty when it's typed).
+    fn choices(&self, i: usize) -> &[Choice] {
+        self.from_conn.get(&self.vars[i].name).map_or(&[], |c| &c.choices)
+    }
+
+    /// Row `i`'s value as it'll run: typed, else the connection's.
+    fn shown(&self, i: usize) -> Option<&str> {
+        let typed = self.values[i].as_str();
+        if !typed.trim().is_empty() {
+            return Some(typed);
+        }
+        self.from_conn.get(&self.vars[i].name).map(|c| c.value.as_str())
+    }
+
+    /// The description of row `i`'s value, when it's one of its choices.
+    fn description(&self, i: usize) -> Option<&str> {
+        let v = self.shown(i)?;
+        self.choices(i).iter().find(|c| c.value == v)?.description.as_deref()
+    }
+
+    /// Open nvim's picker on the current row's choices.
+    fn pick(&mut self) -> VarsOutcome {
+        let labels = self
+            .choices(self.row)
+            .iter()
+            .map(|c| match &c.description {
+                Some(d) => format!("{d}  ({})", c.value),
+                None => c.value.clone(),
+            })
+            .collect();
+        self.picking = true;
+        VarsOutcome::Pick { prompt: self.vars[self.row].name.clone(), labels }
+    }
+
+    /// nvim's picker answered: the 1-based item, or None when cancelled.
+    pub fn picked(&mut self, index: Option<usize>) {
+        self.picking = false;
+        let row = self.row;
+        if let Some(c) = index.and_then(|i| i.checked_sub(1)).and_then(|i| self.choices(row).get(i)) {
+            self.values[row] = c.value.clone();
+        }
+    }
+
+    /// Typing goes in a field; a choice row moves on without one.
+    fn open_or_stay(&mut self) -> VarsOutcome {
+        if self.vars.is_empty() || !self.choices(self.row).is_empty() {
+            return VarsOutcome::None;
+        }
+        self.open_field("a")
+    }
+
+    /// The connection's values by name.
+    fn conn_values(&self) -> HashMap<String, String> {
+        self.from_conn.iter().map(|(k, v)| (k.clone(), v.value.clone())).collect()
+    }
+
+    /// The literal for each variable that has a good value (typed, the
+    /// connection's, or its default).
     fn lits_so_far(&self) -> HashMap<String, String> {
-        let typed = self.by_name();
+        let (typed, conn) = (self.by_name(), self.conn_values());
         self.vars
             .iter()
+            .chain(&self.fixed)
             .filter_map(|v| {
                 let one = std::slice::from_ref(v);
-                literals(one, &typed).ok().and_then(|mut m| m.remove(&v.name)).map(|l| (v.name.clone(), l))
+                literals(one, &typed, &conn).ok().and_then(|mut m| m.remove(&v.name)).map(|l| (v.name.clone(), l))
             })
             .collect()
     }
@@ -121,7 +207,7 @@ impl VarsForm {
     /// What's wrong with row `i`'s value, if anything ("needed", a hint).
     fn problem(&self, i: usize) -> Option<String> {
         let typed = self.by_name();
-        literals(std::slice::from_ref(&self.vars[i]), &typed)
+        literals(std::slice::from_ref(&self.vars[i]), &typed, &self.conn_values())
             .err()
             .map(|e| e.strip_prefix(&format!("{} ", self.vars[i].name)).unwrap_or(&e).to_string())
     }
@@ -139,11 +225,18 @@ impl VarsForm {
         }
     }
 
-    /// The first field to fill: the first needed one without a value or default.
+    /// The first field to fill: the first needed one with no value from
+    /// anywhere (typed, the connection, a default).
     pub fn start(&mut self) -> VarsOutcome {
         self.row = (0..self.vars.len())
-            .find(|&i| self.values[i].is_empty() && self.vars[i].default.is_none() && !self.vars[i].optional)
+            .find(|&i| {
+                let v = &self.vars[i];
+                self.values[i].is_empty() && v.default.is_none() && !v.optional && !self.from_conn.contains_key(&v.name)
+            })
             .unwrap_or(0);
+        if !self.choices(self.row).is_empty() {
+            return VarsOutcome::None;
+        }
         self.open_field("a")
     }
 
@@ -175,6 +268,7 @@ impl VarsForm {
             "k" | "<Up>" | "<S-Tab>" | "<C-p>" => self.step(-1),
             "g" => self.row = 0,
             "G" => self.step(isize::MAX / 2),
+            "<CR>" | " " if !self.vars.is_empty() && !self.choices(self.row).is_empty() => return self.pick(),
             "i" | "I" => return self.open_field("i"),
             "a" | "A" | "<CR>" => return self.open_field("a"),
             "c" | "s" | "S" if !self.vars.is_empty() => {
@@ -210,11 +304,11 @@ impl VarsForm {
             "down" if last => return self.run(),
             "down" | "right" => {
                 self.step(1);
-                return self.open_field("a");
+                return self.open_or_stay();
             }
             "up" | "left" => {
                 self.step(-1);
-                return self.open_field("a");
+                return self.open_or_stay();
             }
             _ => {}
         }
@@ -268,6 +362,9 @@ impl VarsForm {
         }
         if (FIRST_ROW..FIRST_ROW + self.vars.len()).contains(&y) {
             self.row = y - FIRST_ROW;
+            if x >= FIELD_X && !self.choices(self.row).is_empty() {
+                return self.pick();
+            }
             if x >= FIELD_X {
                 return self.open_field("a");
             }
@@ -335,8 +432,15 @@ impl VarsForm {
             };
             outline(window, y, FIELD_X, fw + 2, color);
             if self.field != Some(i) {
-                if self.values[i].is_empty() {
-                    if let Some(d) = &v.default {
+                if !self.choices(i).is_empty() {
+                    // A choice: what's picked (or the first), and a ▾.
+                    let fg = if self.values[i].is_empty() { muted } else { t.fg };
+                    let val = self.shown(i).unwrap_or_default();
+                    p.text(window, cx, y, FIELD_X + 1, &clip(val, fw.saturating_sub(2)), TextStyle::fg(fg));
+                    p.text(window, cx, y, FIELD_X + fw, "▾", TextStyle::fg(if on { t.title } else { muted }));
+                } else if self.values[i].is_empty() {
+                    let shown = self.from_conn.get(&v.name).map(|c| &c.value).or(v.default.as_ref());
+                    if let Some(d) = shown {
                         p.text(window, cx, y, FIELD_X + 1, &clip(d, fw), TextStyle::fg(muted));
                     }
                 } else {
@@ -346,8 +450,12 @@ impl VarsForm {
             let mut x = FIELD_X + fw + 4;
             p.text(window, cx, y, x, v.kind.name(), TextStyle::fg(muted));
             x += 10;
+            let from_conn = self.from_conn.get(&v.name).filter(|_| self.values[i].trim().is_empty());
             let (note, fg) = match (show, &v.default) {
                 (Some(why), _) => (why.clone(), t.error),
+                (None, _) if self.description(i).is_some() => (self.description(i).unwrap().to_string(), t.fg),
+                (None, _) if !self.choices(i).is_empty() && on => ("↵ to choose".to_string(), muted),
+                (None, _) if from_conn.is_some() => (format!("from {}", from_conn.unwrap().from), muted),
                 (None, Some(d)) if self.values[i].is_empty() => (format!("default {d}"), muted),
                 (None, None) if v.optional && self.values[i].trim().is_empty() => {
                     ("optional: blank leaves its [[ ]] out".to_string(), muted)
@@ -393,9 +501,69 @@ mod tests {
             sql.into(),
             vars,
             values.iter().map(|s| s.to_string()).collect(),
+            HashMap::new(),
         );
         f.rect = (0, 0, 80, f.height());
         f
+    }
+
+    #[test]
+    fn connection_values_show_and_at_ones_stay_out() {
+        let sql = "select * from c where s = {@server_id} and n = {name} and id = {id:int}";
+        let from = |v: &str| ConnVar { value: v.into(), from: "harmony".into(), choices: vec![] };
+        let mut f = VarsForm::new(
+            "Run statement".into(),
+            "harmony:prod".into(),
+            false,
+            sql.into(),
+            find(sql).unwrap(),
+            vec![],
+            HashMap::from([("server_id".to_string(), from("VGdn")), ("name".to_string(), from("general"))]),
+        );
+        f.rect = (0, 0, 80, f.height());
+        // A row for each asked one; it opens on the one nothing fills.
+        let names: Vec<&str> = f.vars.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["name", "id"]);
+        assert!(matches!(f.start(), VarsOutcome::OpenField { ref id, .. } if id == "vars:1"));
+        assert_eq!(f.preview_lines(), ["select * from c where s = 'VGdn' and n = 'general' and id = {id:int}"]);
+    }
+
+    #[test]
+    fn a_list_is_a_choice() {
+        let sql = "select * from c where s = {server_id}";
+        let choice = |v: &str, d: Option<&str>| Choice { value: v.into(), description: d.map(Into::into) };
+        let conn = ConnVar {
+            value: "VGdn".into(),
+            from: "harmony".into(),
+            choices: vec![choice("VGdn", Some("main")), choice("xyz", None)],
+        };
+        let mut f = VarsForm::new(
+            "Run statement".into(),
+            "harmony:prod".into(),
+            false,
+            sql.into(),
+            find(sql).unwrap(),
+            vec![],
+            HashMap::from([("server_id".to_string(), conn)]),
+        );
+        f.rect = (0, 0, 80, f.height());
+        // No typing field for it; the first is the value, its description beside it.
+        assert_eq!(f.start(), VarsOutcome::None);
+        assert_eq!(f.description(0), Some("main"));
+        assert_eq!(
+            f.key("<CR>"),
+            VarsOutcome::Pick { prompt: "server_id".into(), labels: vec!["main  (VGdn)".into(), "xyz".into()] }
+        );
+        assert!(f.picking);
+        f.picked(Some(2));
+        assert!(!f.picking);
+        assert_eq!((f.values[0].as_str(), f.description(0)), ("xyz", None));
+        assert_eq!(f.preview_lines(), ["select * from c where s = 'xyz'"]);
+        // Cancelled: unchanged. `c` still types any value.
+        f.key(" ");
+        f.picked(None);
+        assert_eq!(f.values[0], "xyz");
+        assert!(matches!(f.key("c"), VarsOutcome::OpenField { .. }));
     }
 
     #[test]

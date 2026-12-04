@@ -79,6 +79,8 @@ local VARIABLES = table.concat({
   '{name} alone is text; {name:type=default} gives a default; a later {name} reuses the first one.',
   'Wrap a condition in [[ ]] to make its variables optional: left blank, the whole [[ ]] is dropped,',
   'e.g. WHERE c.server_id = {server} [[AND c.name = {channel}]].',
+  '{else} in a block picks one of two conditions: [[s.name = {server_name} {else} s.id = {server_id}]].',
+  '{@name} is filled from the connection\'s configured values without asking; keep any already in the query.',
   'A variable is one whole value and goes in already quoted, so never put quotes around it (name = {user}, not \'{user}\').',
   'Keep variables already in the query exactly as written. When asked for parameters, placeholders or',
   'values to fill in, use this form, never $1, ? or :name.',

@@ -421,6 +421,27 @@ fn inspector_follows_the_cursor_and_scrolls() {
 }
 
 #[test]
+fn a_tall_value_in_the_inspector_scrolls() {
+    let mut s = set(1, 3, true);
+    let long: String = (0..60).map(|i| format!("line {i}\n")).collect();
+    s.result.rows[0][1] = Cell::Text(long);
+    let mut v = view_of(s);
+    keys(&mut v, &["K", "l"]);
+    v.layout_inspector(40, 11); // 10 lines and a statusline
+    // On the tall field: it shows from its start.
+    let start = v.inspect_lines(40).iter().position(|l| l.col == 1).unwrap();
+    assert_eq!(v.inspect_top, start);
+    // The wheel scrolls through it, and layout (every frame) keeps that.
+    v.inspect_scroll(25);
+    v.layout_inspector(40, 11);
+    assert_eq!(v.inspect_top, start + 25);
+    // Moving the cursor brings its field back into view.
+    keys(&mut v, &["l"]);
+    let next = v.inspect_lines(40).iter().position(|l| l.col == 2).unwrap();
+    assert!(v.inspect_top <= next && next < v.inspect_top + 10);
+}
+
+#[test]
 fn inspector_shows_pending_values_and_long_text_wrapped() {
     let mut s = set(2, 2, true);
     s.result.rows[0][1] = Cell::Text("x".repeat(70));

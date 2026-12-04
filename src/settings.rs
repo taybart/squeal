@@ -36,6 +36,8 @@
 //!     },
 //!     work = {                              -- a folder: a table without `type` (nests);
 //!                                           -- this one is picked as 'work:api dev'
+//!       vars = { team_id = 7 },             -- values for queries' {team_id} / {@team_id}
+//!                                           -- (on a connection too; settings/vars.rs)
 //!       ['api dev'] = { type = 'postgres', url = 'postgres://me@localhost/api' },
 //!     },
 //!   },
@@ -44,6 +46,7 @@
 
 pub mod look;
 pub mod uri;
+pub mod vars;
 pub mod write;
 
 use crate::overlay::CmdlinePos;
@@ -72,6 +75,8 @@ return {
     -- ['local'] = { type = 'sqlite', path = '~/data/app.db' },
     -- ['pg dev'] = { type = 'postgres', url = 'postgres://me@localhost/dev', label = 'DEV', color = 'ok' },
     -- work = { ['api'] = { type = 'postgres', url = 'postgres://me@db/api' } }, -- a folder
+    -- work = { vars = { team_id = 7 } }, -- values queries' {team_id} (default) and {@team_id} (not asked) use
+    -- work = { vars = { team_id = { { 7, 'core' }, { 9, 'growth' } } } }, -- a list: a choice in the run form
   },
 }
 "#;
@@ -403,6 +408,8 @@ pub struct Settings {
     /// `ui = { tabs = false }`: no tab bar over the editor (for buffer
     /// pickers instead).
     pub hide_tabs: bool,
+    /// `vars = { … }` in `connections` (`vars.rs`): see `vars_for`.
+    pub vars: vars::ConnVars,
 }
 
 impl Settings {
@@ -626,19 +633,32 @@ fn walk(
     m: &[(Value, Value)],
     folder: &mut Vec<String>,
     out: &mut Vec<Connection>,
+    cvars: &mut vars::ConnVars,
     warnings: &mut Vec<String>,
     file: &str,
 ) {
     for (k, v) in m {
         let Some(name) = k.as_str() else { continue };
         let entry = as_map(v);
+        // A folder's (or the top level's) values for queries' variables.
+        if name == "vars" && get(entry, "type").is_none() {
+            let owner = folder.join(":");
+            let label = if owner.is_empty() { format!("{file}connections") } else { format!("{file}'{owner}'") };
+            cvars.insert(owner, vars::parse(&label, v, warnings));
+            continue;
+        }
         if matches!(v, Value::Map(_) | Value::Array(_)) && is_folder(entry) {
             folder.push(name.to_string());
-            walk(entry, folder, out, warnings, file);
+            walk(entry, folder, out, cvars, warnings, file);
             folder.pop();
             continue;
         }
         let name = &qualified(folder, name);
+        if let Some(v) = get(entry, "vars") {
+            if !out.iter().any(|o| o.name == *name) {
+                cvars.insert(name.clone(), vars::parse(&format!("{file}'{name}'"), v, warnings));
+            }
+        }
         match parse_connection(name, entry) {
             // Names are how connections are picked (default_connection,
             // :Squeal connect, scratch pads), so they stay unique. Only a `:`
@@ -841,6 +861,7 @@ pub fn parse(params: &[Value]) -> Loaded {
             as_map(conns),
             &mut Vec::new(),
             &mut s.connections,
+            &mut s.vars,
             &mut s.warnings,
             "",
         );
@@ -850,13 +871,20 @@ pub fn parse(params: &[Value]) -> Loaded {
         s.connections_broken = true;
     }
     let mut squeal = Vec::new();
+    let mut squeal_vars = vars::ConnVars::new();
     walk(
         squeal_conns.map(as_map).unwrap_or(&[]),
         &mut Vec::new(),
         &mut squeal,
+        &mut squeal_vars,
         &mut s.warnings,
         "connections.lua: ",
     );
+    if squeal_vars.values().any(|v| !v.is_empty()) {
+        // The connection form rewrites that file whole: they'd be lost.
+        s.warnings
+            .push("connections.lua: vars there aren't used; put them in config.lua's connections".into());
+    }
     for c in squeal {
         if s.connection(&c.name).is_some() {
             s.warnings.push(format!(

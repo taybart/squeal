@@ -17,6 +17,8 @@ pub(super) struct PendingVars {
     /// What the values are remembered under.
     key: String,
     vars: Vec<Var>,
+    /// The connection's values (its `vars` in config.lua) by name.
+    conn_values: HashMap<String, String>,
 }
 
 /// Remembered values: "<connection>\u{1f}<query>" → name → value.
@@ -54,6 +56,31 @@ impl App {
         if found.is_empty() {
             return self.run_now(conn, stmts, tab);
         }
+        let from_conn = self.settings.vars_for(&conn);
+        // `{@name}` with a list: the connection doesn't settle it, so it's asked.
+        let found: Vec<Var> = found
+            .into_iter()
+            .map(|v| match from_conn.get(&v.name) {
+                Some(c) if v.fixed && !c.choices.is_empty() => Var { fixed: false, ..v },
+                _ => v,
+            })
+            .collect();
+        let conn_values: HashMap<String, String> =
+            from_conn.iter().map(|(k, v)| (k.clone(), v.value.clone())).collect();
+        // `{@name}` ones come from the connection: missing there, don't ask the rest.
+        let fixed: Vec<Var> = found.iter().filter(|v| v.fixed).cloned().collect();
+        let lits = match vars::literals(&fixed, &HashMap::new(), &conn_values) {
+            Ok(l) => l,
+            Err(e) => return self.nvim.echo(&format!("squeal: {e} ({})", conn.name), "ErrorMsg"),
+        };
+        if fixed.len() == found.len() {
+            // Nothing to ask: fill them in and run.
+            if let Err(e) = vars::check(&text, &lits) {
+                return self.nvim.echo(&format!("squeal: {e} ({})", conn.name), "ErrorMsg");
+            }
+            let stmts = stmts.iter().map(|s| vars::fill(s, &lits)).collect();
+            return self.run_now(conn, stmts, tab);
+        }
         let mem_key = format!("{}\u{1f}{key}", conn.name);
         let mem = self
             .remembered
@@ -63,6 +90,7 @@ impl App {
             .unwrap_or_default();
         let values = found
             .iter()
+            .filter(|v| !v.fixed)
             .map(|v| mem.get(&v.name).cloned().unwrap_or_default())
             .collect();
         self.vars_request = Some(VarsForm::new(
@@ -72,6 +100,7 @@ impl App {
             text,
             found.clone(),
             values,
+            from_conn,
         ));
         self.pending_vars = Some(PendingVars {
             conn,
@@ -79,6 +108,7 @@ impl App {
             tab,
             key: mem_key,
             vars: found,
+            conn_values,
         });
     }
 
@@ -95,7 +125,9 @@ impl App {
         let Some(p) = self.pending_vars.take() else {
             return;
         };
-        let lits = match vars::literals(&p.vars, &values) {
+        let checked = vars::literals(&p.vars, &values, &p.conn_values)
+            .and_then(|l| p.stmts.iter().try_for_each(|s| vars::check(s, &l)).map(|_| l));
+        let lits = match checked {
             Ok(l) => l,
             Err(e) => return self.nvim.echo(&format!("squeal: {e}"), "ErrorMsg"),
         };
@@ -135,6 +167,11 @@ impl App {
         {
             eprintln!("squeal: couldn't remember values in {}: {e}", path.display());
         }
+    }
+
+    /// A choice row of the form: nvim's picker on its list.
+    pub fn vars_pick(&self, prompt: &str, labels: Vec<String>) {
+        self.ui_select(prompt, labels, "vars_choice");
     }
 
     /// The form's Cancel.

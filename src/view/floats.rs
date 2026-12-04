@@ -88,7 +88,8 @@ impl NvimView {
             _ => None,
         };
         let vars = match (&self.ws.vars_form, &self.frame) {
-            (Some(f), Some(fr)) => {
+            // Out of the way of nvim's picker on a choice.
+            (Some(f), Some(fr)) if !f.picking => {
                 let (f, font, t) = (f.clone(), font.clone(), theme::Theme::from_frame(fr));
                 Some(
                     div().absolute().left(px(0.0)).top(px(0.0)).size_full().child(
