@@ -202,6 +202,14 @@ impl TextStyle {
             ..Default::default()
         }
     }
+
+    pub fn bold(fg: u32) -> Self {
+        Self {
+            fg,
+            bold: true,
+            ..Default::default()
+        }
+    }
 }
 
 impl Painter<'_> {
