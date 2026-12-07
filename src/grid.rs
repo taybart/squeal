@@ -96,6 +96,9 @@ pub struct Frame {
     pub title: Option<String>,
     pub ext: ExtState,
     pub field: Option<FieldGrid>,
+    /// Screen row below nvim's lowest window (`Grids::windows_bottom`): the
+    /// bottom statusline and cmdline sit from here down.
+    pub windows_bottom: Option<usize>,
     /// When the reader thread saw the `flush` event.
     pub flushed_at: Instant,
 }
@@ -287,6 +290,7 @@ impl UiState {
             title: self.title.clone(),
             ext,
             field,
+            windows_bottom: self.grids.windows_bottom(),
             flushed_at: Instant::now(),
         }
     }

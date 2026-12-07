@@ -266,6 +266,17 @@ impl Grids {
             .max()
     }
 
+    /// The screen row just below the lowest split window's text: where the
+    /// bottom statusline (if any) and then the cmdline start. None until
+    /// nvim places a window (or without ext_multigrid).
+    pub fn windows_bottom(&self) -> Option<usize> {
+        self.placed
+            .values()
+            .filter(|p| !p.hidden && !p.external && p.compindex.is_none())
+            .filter_map(|p| p.size.map(|(_, h)| p.row + h))
+            .max()
+    }
+
     /// Layers in drawing order: (grid id, placement), grid 1 excluded.
     fn layers(&self) -> Vec<(u64, Placement)> {
         let mut v: Vec<(u64, Placement)> = self

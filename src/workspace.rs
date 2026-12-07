@@ -118,6 +118,18 @@ pub struct Workspace {
     fuzzy: Option<picker::Fuzzy>,
     /// Bring this window forward (None: the main one): the view takes it.
     pub raise: Option<Option<Pane>>,
+    /// The grid has focus by way of the docked inspector (`K` opened it, or a
+    /// click on it): its statusline shows focus, and `<C-w>T` pops the
+    /// inspector out, not the grid. Any other focus change clears it.
+    pub inspector_focus: bool,
+    /// Editor row below nvim's lowest window (`Frame::windows_bottom`): its
+    /// statusline and the cmdline. A press there grabs the results border,
+    /// since that statusline is what reads as the editor/results separator
+    /// (and nvim would only grow 'cmdheight' from it).
+    pub nvim_bottom: Option<usize>,
+    /// Rows from the press to the results' top edge while dragging that
+    /// border from nvim's statusline, so the pane doesn't jump to the mouse.
+    grab_dy: usize,
 }
 
 impl Workspace {
@@ -160,6 +172,9 @@ impl Workspace {
             picker: None,
             fuzzy: None,
             raise: None,
+            inspector_focus: false,
+            nvim_bottom: None,
+            grab_dy: 0,
         }
     }
 
@@ -174,6 +189,7 @@ impl Workspace {
             Focus::Saved => self.saved_open = true,
             Focus::Editor => {}
         }
+        self.inspector_focus = false;
         self.focus = f;
     }
 

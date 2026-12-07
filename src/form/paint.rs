@@ -43,12 +43,18 @@ pub fn row_y(r: Row) -> usize {
 }
 
 /// The buttons on the last row: (x, width, action), right-aligned.
-pub fn buttons(w: usize) -> Vec<(usize, usize, &'static str)> {
+/// `new`: a new connection, which can also connect without saving.
+pub fn buttons(w: usize, new: bool) -> Vec<(usize, usize, &'static str)> {
     let labels = [
         (" Test ⌘T ", "test"),
         (" Cancel esc ", "cancel"),
+        (" Connect ⇧⌘↵ ", "connect"),
         (" Save ⌘↵ ", "save"),
     ];
+    let labels: Vec<_> = labels
+        .into_iter()
+        .filter(|(_, a)| new || *a != "connect")
+        .collect();
     let total: usize = labels.iter().map(|(l, _)| l.chars().count() + 1).sum();
     let mut x = w.saturating_sub(total + 2);
     labels
@@ -85,6 +91,7 @@ fn button_label(action: &str) -> &'static str {
     match action {
         "test" => " Test ⌘T ",
         "cancel" => " Cancel esc ",
+        "connect" => " Connect ⇧⌘↵ ",
         _ => " Save ⌘↵ ",
     }
 }

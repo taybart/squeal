@@ -82,6 +82,7 @@ impl Workspace {
     pub fn inspector_goto(&mut self, row: usize) {
         self.end_drag();
         self.set_focus(Focus::Results);
+        self.inspector_focus = true;
         if let Some(r) = self.results.as_mut() {
             r.inspect_click(row);
         }
@@ -136,12 +137,35 @@ impl Workspace {
     }
 
     /// The pane border under a window point (in fractional cells).
-    pub fn border_at(&self, col: f32, row: f32) -> Option<Border> {
-        self.layout.border_at(col, row)
+    pub fn border_at(&mut self, col: f32, row: f32) -> Option<Border> {
+        self.grab_dy = 0;
+        if let Some(b) = self.layout.border_at(col, row) {
+            return Some(b);
+        }
+        let band = self.statusline_band()?;
+        if !band.contains(col as usize, row as usize) {
+            return None;
+        }
+        self.grab_dy = band.row + band.rows - row as usize;
+        Some(Border::Results)
+    }
+
+    /// nvim's bottom statusline and cmdline, right above the docked results:
+    /// they drag the results border too.
+    pub fn statusline_band(&self) -> Option<Rect> {
+        let (e, r) = (self.layout.editor, self.layout.results?);
+        let top = e.row + self.nvim_bottom.filter(|b| *b < e.rows)?;
+        (r.row == e.row + e.rows).then_some(Rect {
+            col: e.col,
+            row: top,
+            cols: e.cols,
+            rows: r.row - top,
+        })
     }
 
     /// Dragging a border to grid cell (col, row); the next layout applies it.
     pub fn drag_border(&mut self, b: Border, col: usize, row: usize) {
+        let row = if b == Border::Results { row + self.grab_dy } else { row };
         self.splits.drag(b, &self.layout, col, row);
     }
 

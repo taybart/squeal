@@ -120,6 +120,15 @@ impl App {
                     self.field_events.push((id.clone(), action.clone(), text));
                 }
             }
+            // Internal: an open field's text changed (field.lua). Queued
+            // with the closes, as action "change", to keep their order.
+            "field_change" => {
+                if let Some(id) = cmd.args.first() {
+                    let text = cmd.lines.join("\n");
+                    self.field_events
+                        .push((id.clone(), "change".into(), Some(text)));
+                }
+            }
             "results" => match self.results {
                 Some(_) => self.focus_request = Some(Focus::Results),
                 None => nvim.echo("squeal: no results yet", "WarningMsg"),

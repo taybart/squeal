@@ -119,6 +119,7 @@ impl ConnForm {
             "l" | "<Right>" | "<CR>" | "<Space>" => self.shift(1),
             "<D-t>" => return self.start_test(),
             "<D-CR>" => return self.save(),
+            "<D-S-CR>" => return self.connect(),
             "<D-o>" => return self.start_pick(),
             "x" if self.row == Row::Type || self.row.is_target() => return self.toggle_parts(),
             "<Esc>" | "q" => return FormOutcome::Cancel,
@@ -155,6 +156,7 @@ impl ConnForm {
             "down" | "right" => self.step(1),
             "up" | "left" => self.step(-1),
             "save" => return self.save(),
+            "connect" => return self.connect(),
             "test" => return self.start_test(),
             "pick" => return self.start_pick(),
             _ => {}
@@ -175,11 +177,12 @@ impl ConnForm {
         }
         let (x, y) = (col - x0, row - y0);
         if y == paint::BUTTONS_Y {
-            for (bx, bw, action) in paint::buttons(w) {
+            for (bx, bw, action) in paint::buttons(w, self.editing.is_none()) {
                 if (bx..bx + bw).contains(&x) {
                     return match action {
                         "test" => self.start_test(),
                         "cancel" => FormOutcome::Cancel,
+                        "connect" => self.connect(),
                         _ => self.save(),
                     };
                 }

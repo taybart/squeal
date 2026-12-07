@@ -80,6 +80,9 @@ impl Workspace {
                 .h(m.cell_h * 0.7);
             out.push(line.cursor(CursorStyle::ResizeUpDown).into_any_element());
         }
+        if let Some(band) = self.statusline_band() {
+            out.push(place(band).cursor(CursorStyle::ResizeUpDown).into_any_element());
+        }
         if let Some(c) = self.layout.inspector.or(self.layout.saved) {
             let gap = Rect {
                 col: c.col - 1,
@@ -101,10 +104,11 @@ impl Workspace {
         }
         if let (Some(r), Some(v)) = (self.layout.inspector, self.results.as_ref()) {
             let (view, focused) = (v.clone(), self.focus == Focus::Results);
+            let active = focused && self.inspector_focus;
             let badge = badge(Some(&view.set.conn));
             let h = total_h(r);
             out.push(painted(place(r), font, m, move |p, b, window, cx| {
-                view.paint_inspector(p, window, cx, r.cols, r.rows, focused, &t, badge.as_ref());
+                view.paint_inspector(p, window, cx, r.cols, r.rows, focused, active, &t, badge.as_ref());
                 // Down the middle of the gap column before it.
                 let x = b.origin.x - m.cell_w * 0.5;
                 rule(window, x, b.origin.y - px(pad), h, &t);
@@ -114,7 +118,9 @@ impl Workspace {
             out.push(self.saved_element(r, place(r), font, m, pad, t));
         }
         if let (Some(r), Some(v)) = (self.layout.results, self.results.as_ref()) {
-            let (view, focused) = (v.clone(), self.focus == Focus::Results);
+            // The docked inspector has focus, not the grid.
+            let docked_inspector = self.inspector_focus && self.layout.inspector.is_some();
+            let (view, focused) = (v.clone(), self.focus == Focus::Results && !docked_inspector);
             let badge = badge(Some(&view.set.conn));
             out.push(painted(place(r), font, m, move |p, _, window, cx| {
                 view.paint(p, window, cx, r.cols, r.rows, focused, &t, badge.as_ref());

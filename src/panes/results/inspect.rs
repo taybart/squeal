@@ -7,11 +7,12 @@
 //! from it (a double-click, its menu, keys in its window) open the nvim field
 //! over the value, wrapping and growing with it.
 
-use super::{display, ResultsView, Shown};
+use super::{display, json, ResultsView, Shown};
 use crate::db::Cell;
 use crate::panes::{clip, Badge, Painter, TextStyle};
 use crate::theme::Theme;
 use gpui::{App, Window};
+use std::borrow::Cow;
 
 /// Lines one value may take before it's cut (`E` shows all of it).
 const MAX_VALUE_LINES: usize = 200;
@@ -24,34 +25,41 @@ pub(super) struct Line {
     pub text: String,
 }
 
-/// JSON objects and arrays, pretty-printed; anything else as is.
-pub(super) fn pretty(text: String, type_name: &str) -> String {
-    let looks = matches!(text.trim_start().chars().next(), Some('{' | '['));
-    if !(looks || type_name.to_lowercase().contains("json")) {
-        return text;
-    }
-    match serde_json::from_str::<serde_json::Value>(&text) {
-        Ok(v @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) => {
-            serde_json::to_string_pretty(&v).unwrap_or(text)
+/// JSON objects and arrays pretty-printed, anything else as is; no more
+/// than `max_lines` lines of either. `true`: there was more. Runs on every
+/// paint, so a megabyte value must cost only what's shown.
+pub(super) fn pretty<'a>(text: &'a str, type_name: &str, max_lines: usize) -> (Cow<'a, str>, bool) {
+    if json::looks_json(text) || type_name.to_lowercase().contains("json") {
+        if let Some((s, cut)) = json::pretty_upto(text, max_lines) {
+            return (s.into(), cut);
         }
-        _ => text,
     }
+    (text.into(), false)
 }
 
 /// `text` broken into lines of at most `w` cells: at newlines, then hard.
-fn wrap(text: &str, w: usize) -> Vec<String> {
+/// Stops after `max` lines.
+fn wrap(text: &str, w: usize, max: usize) -> Vec<String> {
     let w = w.max(1);
     let mut out = Vec::new();
     for line in text.split('\n') {
-        let chars: Vec<char> = line
+        let mut chars = line
             .chars()
             .filter(|&c| c != '\r')
             .map(|c| if c == '\t' { ' ' } else { c })
-            .collect();
-        if chars.is_empty() {
+            .peekable();
+        if chars.peek().is_none() {
             out.push(String::new());
         }
-        out.extend(chars.chunks(w).map(|c| c.iter().collect()));
+        while chars.peek().is_some() {
+            if out.len() >= max {
+                return out;
+            }
+            out.push(chars.by_ref().take(w).collect());
+        }
+        if out.len() >= max {
+            return out;
+        }
     }
     out
 }
@@ -121,18 +129,19 @@ impl ResultsView {
                 }));
                 continue;
             }
-            let text = match self.shown(row, c) {
-                Some(Shown::Clean(v) | Shown::Changed(v)) => pretty(display(v), &meta.type_name),
-                Some(Shown::Default) => "DEFAULT".into(),
-                None => String::new(),
+            let (text, cut) = match self.shown(row, c) {
+                Some(Shown::Clean(v) | Shown::Changed(v)) => {
+                    let v = display(v);
+                    let (t, cut) = pretty(&v, &meta.type_name, MAX_VALUE_LINES + 1);
+                    (t.into_owned(), cut)
+                }
+                Some(Shown::Default) => ("DEFAULT".into(), false),
+                None => (String::new(), false),
             };
-            let mut lines = wrap(&text, vw);
-            if lines.len() > MAX_VALUE_LINES {
+            let mut lines = wrap(&text, vw, MAX_VALUE_LINES + 1);
+            if lines.len() > MAX_VALUE_LINES || cut {
                 lines.truncate(MAX_VALUE_LINES);
-                lines.push(format!(
-                    "… {} more lines (E)",
-                    wrap(&text, vw).len() - MAX_VALUE_LINES
-                ));
+                lines.push("… more (E shows all of it)".into());
             }
             out.extend(lines.into_iter().enumerate().map(|(i, text)| Line {
                 col: c,
@@ -238,7 +247,8 @@ impl ResultsView {
     }
 
     /// Paint the inspector, `cols` × `rows` cells with its statusline last.
-    /// `focused`: the grid has focus.
+    /// `focused`: the grid has focus; `active`: by way of the inspector (its
+    /// statusline shows focus).
     #[allow(clippy::too_many_arguments)]
     pub fn paint_inspector(
         &self,
@@ -248,6 +258,7 @@ impl ResultsView {
         w: usize,
         rows: usize,
         focused: bool,
+        active: bool,
         t: &Theme,
         badge: Option<&Badge>,
     ) {
@@ -281,7 +292,7 @@ impl ResultsView {
             };
             format!("{state}{}/{}{more}", row + 1, self.set.result.rows.len())
         };
-        p.status(window, cx, h, w, "", badge, &left, &right, false, t);
+        p.status(window, cx, h, w, "", badge, &left, &right, active, t);
         if self.rows() == 0 {
             return;
         }
@@ -388,23 +399,23 @@ mod tests {
 
     #[test]
     fn wrapping() {
-        assert_eq!(wrap("abcdef", 4), ["abcd", "ef"]);
-        assert_eq!(wrap("a\n\nb\tc", 4), ["a", "", "b c"]);
-        assert_eq!(wrap("", 4), [""]);
+        assert_eq!(wrap("abcdef", 4, 9), ["abcd", "ef"]);
+        assert_eq!(wrap("a\n\nb\tc", 4, 9), ["a", "", "b c"]);
+        assert_eq!(wrap("", 4, 9), [""]);
+        assert_eq!(wrap("abcdefghij", 2, 3), ["ab", "cd", "ef"]);
+        assert_eq!(wrap("a\nb\nc\nd", 2, 2), ["a", "b"]);
     }
 
     #[test]
     fn json_is_pretty_printed() {
+        let p = |s, ty| pretty(s, ty, 99).0.into_owned();
         assert_eq!(
-            pretty(r#"{"a":[1,2]}"#.into(), "jsonb"),
+            p(r#"{"a":[1,2]}"#, "jsonb"),
             "{\n  \"a\": [\n    1,\n    2\n  ]\n}"
         );
-        assert_eq!(pretty("[not json".into(), "text"), "[not json");
-        assert_eq!(
-            pretty("42".into(), "json"),
-            "42",
-            "scalars stay as they are"
-        );
-        assert_eq!(pretty("plain".into(), "text"), "plain");
+        assert_eq!(p("[not json", "text"), "[not json");
+        assert_eq!(p("42", "json"), "42", "scalars stay as they are");
+        assert_eq!(p("plain", "text"), "plain");
+        assert_eq!(pretty("[1,2,3]", "json", 2), ("[\n  1,".into(), true));
     }
 }

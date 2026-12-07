@@ -246,6 +246,64 @@ impl ConnForm {
         self.start_test()
     }
 
+    /// ⇧⌘↵: connect for this session without saving. The name is optional
+    /// (the file or host stands in) and a typed password stays in memory.
+    pub fn connect(&mut self) -> FormOutcome {
+        if self.editing.is_some() {
+            return FormOutcome::Notify("it's saved already: ⌘↵ saves the changes".into());
+        }
+        let blocking: Vec<Problem> = self
+            .problems()
+            .into_iter()
+            .filter(|p| p.row != Row::Name)
+            .collect();
+        if let Some(p) = blocking.first() {
+            self.row = p.row;
+            return FormOutcome::Notify(p.text.clone());
+        }
+        let mut conn = self.connection(true);
+        conn.source = Source::Temp;
+        conn.name = if self.name.is_empty() {
+            self.default_name()
+        } else {
+            self.full_name()
+        };
+        FormOutcome::Connect(conn)
+    }
+
+    /// A name for an unnamed connection: the file (`app.db @prod` over ssh),
+    /// or `host/database`.
+    fn default_name(&self) -> String {
+        let at = settings::uri::parse_ssh(&self.ssh)
+            .map(|s| format!(" @{}", s.host))
+            .unwrap_or_default();
+        let base = match self.kind {
+            DbKind::Sqlite => std::path::Path::new(&self.path)
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_else(|| self.path.clone()),
+            DbKind::Postgres if self.by_parts() => [self.host.as_str(), self.database.as_str()]
+                .iter()
+                .filter(|s| !s.is_empty() && !Self::is_op(s))
+                .copied()
+                .collect::<Vec<_>>()
+                .join("/"),
+            DbKind::Postgres => match split_url(&self.url) {
+                Some(p) => match p.database {
+                    Some(db) => format!("{}/{db}", p.host),
+                    None => p.host,
+                },
+                None => String::new(),
+            },
+        };
+        let base = if base.is_empty() {
+            "unsaved".into()
+        } else {
+            base
+        };
+        format!("{base}{at}")
+    }
+
     /// Where the typed password went: its reference (then saving carries on),
     /// None if the choice was cancelled, or why storing failed.
     pub fn stored(&mut self, result: Result<Option<String>, String>) -> FormOutcome {

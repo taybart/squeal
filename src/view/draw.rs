@@ -263,6 +263,7 @@ impl Render for NvimView {
         // Everything sits below squeal's titlebar (`titlebar.rs`).
         let win = window.viewport_size();
         let body_h = win.height - px(crate::titlebar::HEIGHT);
+        self.ws.nvim_bottom = self.frame.as_ref().and_then(|f| f.windows_bottom);
         let (layout, total_cols, bar) = grid_layout(&mut self.ws, metrics, win.width, body_h);
         self.after_layout(window, cx);
         let (cols, rows) = (

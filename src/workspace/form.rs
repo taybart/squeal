@@ -106,6 +106,11 @@ impl Workspace {
                     Err(e) => app.nvim.echo(&format!("squeal: {e}"), "ErrorMsg"),
                 }
             }
+            FormOutcome::Connect(conn) => {
+                self.form = None;
+                app.connect_unsaved(conn);
+                self.set_focus(Focus::Editor);
+            }
             FormOutcome::Cancel => self.form = None,
             FormOutcome::Notify(m) => app.nvim.echo(&format!("squeal: {m}"), "WarningMsg"),
             FormOutcome::PickSecret => app.pick_op(),

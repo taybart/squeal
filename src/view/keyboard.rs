@@ -155,6 +155,7 @@ impl NvimView {
             }
             "<D-t>" if form => self.app.commit_field_as("test"),
             "<D-CR>" if form || vars => self.app.commit_field_as("save"),
+            "<D-S-CR>" if form => self.app.commit_field_as("connect"),
             "<D-o>" if form => self.app.commit_field_as("pick"),
             "<D-s>" => self.app.commit_field_as("save"),
             k if k.starts_with("<D-") => {}

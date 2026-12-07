@@ -89,6 +89,8 @@ pub struct NvimView {
     /// The last key brought a window forward itself (the window picker):
     /// the pane window it was typed in doesn't follow focus after it.
     raised: bool,
+    /// `<C-w>T` popped this pane out: bring its window forward once it opens.
+    raise_on_open: Option<panes::Pane>,
     _activation: Option<gpui::Subscription>,
     /// This window's slot in `Sessions` (`view/session.rs`); None until attached.
     session_id: Option<u64>,
@@ -210,6 +212,7 @@ impl NvimView {
             last_focus: Focus::Editor,
             key_window: None,
             raised: false,
+            raise_on_open: None,
             _activation: None,
             session_id: None,
             restore,
@@ -265,12 +268,22 @@ impl NvimView {
             Action::Yank(text) => self.yank(text, cx),
             Action::Feed(keys) => self.nvim.input(&keys),
             Action::ToggleWindow => {
-                self.app.window_request = match (self.key_window, self.ws.focus) {
-                    (Some(panes::Pane::Inspector), Focus::Results) => Some(panes::Pane::Inspector),
+                let inspector = self.key_window == Some(panes::Pane::Inspector)
+                    || (self.key_window.is_none() && self.ws.inspector_focus);
+                let p = match (inspector, self.ws.focus) {
+                    (true, Focus::Results) => Some(panes::Pane::Inspector),
                     (_, Focus::Results) => Some(panes::Pane::Results),
                     (_, Focus::Explorer) => Some(panes::Pane::Explorer),
                     (_, Focus::Editor | Focus::Saved) => None,
                 };
+                if let Some(p) = p {
+                    let docking = self.ws.is_detached(p);
+                    // Docked back, the inspector keeps focus; popped out, its
+                    // window comes forward with it.
+                    self.ws.inspector_focus = docking && p == panes::Pane::Inspector;
+                    self.raise_on_open = (!docking).then_some(p);
+                }
+                self.app.window_request = p;
             }
             Action::Paste => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {

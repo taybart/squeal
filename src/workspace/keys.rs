@@ -35,9 +35,14 @@ impl Workspace {
                 Some(r) => {
                     let was = r.inspecting();
                     let out = r.key(key);
-                    // `K` hides the inspector wherever it is, its window too.
+                    // `K` opens the inspector focused, and hides it wherever
+                    // it is, its window too.
+                    if !was && r.inspecting() {
+                        self.inspector_focus = true;
+                    }
                     if was && !r.inspecting() {
                         self.detached.remove(&Pane::Inspector);
+                        self.inspector_focus = false;
                     }
                     out
                 }

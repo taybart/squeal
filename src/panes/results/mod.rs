@@ -11,6 +11,7 @@ mod editing;
 mod edits;
 mod export;
 mod inspect;
+mod json;
 mod paint;
 #[cfg(test)]
 mod tests;
@@ -86,10 +87,10 @@ pub struct ResultsView {
     fetching: bool,
 }
 
-fn display(c: &Cell) -> String {
+fn display(c: &Cell) -> std::borrow::Cow<'_, str> {
     match c {
         Cell::Null => "NULL".into(),
-        c => c.display(),
+        c => c.text(),
     }
 }
 

@@ -97,6 +97,16 @@ impl Workspace {
     /// id prefix it carries.
     fn take_field_events(&mut self, app: &mut App) {
         for (id, action, text) in std::mem::take(&mut app.field_events) {
+            // An edit in a field that's still open: only the run form
+            // follows along (its preview); the rest wait for the close.
+            if action == "change" {
+                if let (Some(f), Some(t)) = (self.vars_form.as_mut(), text) {
+                    if f.field_changed(&id, t) {
+                        self.place_vars();
+                    }
+                }
+                continue;
+            }
             if id.starts_with("vars:") {
                 self.vars_field_done(&id, &action, text, app);
             } else if id.starts_with("save:") {

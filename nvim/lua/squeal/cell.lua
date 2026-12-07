@@ -59,6 +59,14 @@ function M.open(id, text, ft, title)
     border = 'rounded', title = ' ' .. title .. ' ', title_pos = 'center',
     footer = id == '' and ' esc close ' or ' esc done · :q! discard ', footer_pos = 'right',
   })
+  -- JSON (squeal pretty-prints it) folds by structure: `zc`/`zo`, `zM`/`zR`.
+  -- A long value starts folded one level down, one line per element.
+  if ft == 'json' and pcall(vim.treesitter.start, buf, 'json') then
+    vim.wo[win].foldmethod = 'expr'
+    vim.wo[win].foldexpr = 'v:lua.vim.treesitter.foldexpr()'
+    vim.wo[win].foldenable = true
+    vim.wo[win].foldlevel = #lines > height and 1 or 99
+  end
   local c = { win = win, buf = buf, id = id }
   cur = c
   vim.keymap.set('n', '<Esc>', M.close, { buffer = buf, nowait = true, desc = 'squeal: done with the value' })

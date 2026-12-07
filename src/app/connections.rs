@@ -36,6 +36,13 @@ impl App {
         }
     }
 
+    /// Connect to `c` for this session without saving it (the form's
+    /// Connect): a temporary connection, as `:Squeal connect <uri>` makes.
+    pub fn connect_unsaved(&mut self, c: Connection) {
+        let name = self.add_temp(c);
+        self.connect(&name);
+    }
+
     /// Start `name` (default: the active connection) over: drop its pool and
     /// cached secrets so they're read again, then connect as picking it
     /// would. For a connection that failed, or one whose password changed.

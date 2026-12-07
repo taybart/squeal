@@ -3,7 +3,9 @@
 //! (nvim/lua/squeal/field.lua) drawn over the field boxes, so your own vim
 //! setup edits them; the form itself is driven like a normal-mode buffer:
 //! `j`/`k` rows, `i`/`a`/`<CR>` edit, `h`/`l` toggles and swatches, `⌘t`
-//! test, `⌘↵` save (tests first), `<Esc>`/`q` cancel.
+//! test, `⌘↵` save (tests first), `⇧⌘↵` connect without saving (a new
+//! connection only; it lasts the session, and needs no name), `<Esc>`/`q`
+//! cancel.
 //!
 //! Saved connections go to connections.lua, which never holds a password: a
 //! typed one is stored in the Keychain or 1Password when you save (you pick),
@@ -70,6 +72,8 @@ pub enum FormOutcome {
         conn: Connection,
         token: u64,
     },
+    /// ⇧⌘↵: use it this session without saving, like `:Squeal connect <uri>`.
+    Connect(Connection),
     /// Tested fine while saving: write it (replacing `replacing`).
     Write {
         conn: Connection,

@@ -85,7 +85,8 @@ pub fn from_uri(arg: &str) -> Option<Connection> {
     })
 }
 
-/// The same database as `c`, ignoring names and any password in the url.
+/// The same database as `c`, ignoring names and any password in the url
+/// (and through the same ssh host: a path there isn't a local one).
 pub fn same_target(a: &Connection, b: &Connection) -> bool {
     let strip = |c: &Connection| -> Option<String> {
         match c.kind {
@@ -93,7 +94,12 @@ pub fn same_target(a: &Connection, b: &Connection) -> bool {
             DbKind::Postgres => c.url.as_deref().map(strip_password),
         }
     };
-    a.kind == b.kind && strip(a).is_some() && strip(a) == strip(b)
+    let host = |c: &Connection| {
+        c.ssh
+            .as_ref()
+            .map(|s| (s.host.clone(), s.user.clone(), s.port))
+    };
+    a.kind == b.kind && strip(a).is_some() && strip(a) == strip(b) && host(a) == host(b)
 }
 
 /// `postgres://u:pw@h/db` → (`postgres://u@h/db`, Some(pw)).
@@ -233,5 +239,16 @@ mod tests {
         let b = from_uri("postgres://u@h/d").unwrap();
         assert!(same_target(&a, &b));
         assert!(!same_target(&a, &from_uri("postgres://u@h/e").unwrap()));
+        // The same path on another machine isn't the same file.
+        let local = from_uri("sqlite:/srv/app.db").unwrap();
+        let remote = Connection {
+            ssh: Some(Ssh {
+                host: "prod".into(),
+                ..Default::default()
+            }),
+            ..local.clone()
+        };
+        assert!(!same_target(&local, &remote));
+        assert!(same_target(&remote, &remote.clone()));
     }
 }

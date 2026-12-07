@@ -34,6 +34,14 @@ pub enum Cell {
 }
 
 impl Cell {
+    /// [`Cell::display`] without copying text, for drawing big values.
+    pub fn text(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Cell::Text(s) | Cell::Other(s) | Cell::Unsupported(s) => s.as_str().into(),
+            c => c.display().into(),
+        }
+    }
+
     pub fn display(&self) -> String {
         match self {
             Cell::Null => "NULL".into(),

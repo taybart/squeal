@@ -1,9 +1,13 @@
 //! Editing the grid: one-line nvim fields over cells, `E` round trips,
 //! paste, save.
 
-use super::{display, parse_like, EditInfo, ResultsView};
+use super::{display, json, parse_like, EditInfo, ResultsView};
 use crate::db::{Cell, Edit};
 use crate::panes::{Focus, Outcome};
+
+/// Bytes a value may have to be edited in a field over its cell; a bigger
+/// one opens in the floating editor (`E`).
+const FIELD_MAX: usize = 4096;
 
 /// A cell being edited in an nvim field (nvim/lua/squeal/field.lua).
 #[derive(Clone, Debug)]
@@ -75,11 +79,15 @@ impl ResultsView {
                 return Outcome::Notify(format!("can't edit {t} values yet"))
             }
             Some(Cell::Null) | None => String::new(),
+            // Too big for a field over the cell: the floating editor.
+            Some(c) if c.text().len() > FIELD_MAX => return self.edit_in_nvim(),
             Some(c) if in_inspector => {
                 let ty = &self.set.result.columns[self.cursor.1].type_name;
-                super::inspect::pretty(c.display(), ty)
+                super::inspect::pretty(&c.text(), ty, usize::MAX)
+                    .0
+                    .into_owned()
             }
-            Some(c) if c.display().contains('\n') => return self.edit_in_nvim(),
+            Some(c) if c.text().contains('\n') => return self.edit_in_nvim(),
             Some(c) => c.display(),
         };
         let (row, col) = self.cursor;
@@ -245,20 +253,19 @@ impl ResultsView {
     }
 
     pub(super) fn edit_in_nvim(&mut self) -> Outcome {
+        let (row, col) = self.cursor;
         let Ok(info) = self.editable() else {
             // Read-only results can still be viewed in nvim.
-            let text = self
-                .value(self.cursor.0, self.cursor.1)
-                .map(display)
-                .unwrap_or_default();
+            let text = self.value(row, col).map(display).unwrap_or_default();
+            let text = text.into_owned();
+            let (text, filetype) = for_nvim(&text, &self.set.result.columns[col].type_name);
             return Outcome::EditInNvim {
                 id: String::new(),
                 text,
-                filetype: String::new(),
+                filetype,
             };
         };
-        let (row, col) = self.cursor;
-        let ty = info.types[col].to_lowercase();
+        let ty = info.types[col].clone();
         let text = match self.value(row, col) {
             Some(Cell::Null) | None => String::new(),
             Some(Cell::Bytes(_)) => return Outcome::Notify("binary values can't be edited".into()),
@@ -267,13 +274,7 @@ impl ResultsView {
             }
             Some(c) => c.display(),
         };
-        let looks_json = matches!(text.trim_start().chars().next(), Some('{' | '['));
-        let filetype = if ty.contains("json") || looks_json {
-            "json"
-        } else {
-            ""
-        }
-        .to_string();
+        let (text, filetype) = for_nvim(&text, &ty);
         Outcome::EditInNvim {
             id: format!("{}:{row}:{col}", self.seq),
             text,
@@ -292,7 +293,17 @@ impl ResultsView {
         if seq as u64 != self.seq || row >= self.rows() || col >= self.cols() {
             return false;
         }
-        self.put_text(row, col, text.to_string());
+        // A one-line JSON value went out pretty-printed (`for_nvim`):
+        // store it compact again, so only what was edited changes.
+        let was_compact = self
+            .value(row, col)
+            .map(display)
+            .is_some_and(|v| json::looks_json(&v) && !v.contains('\n'));
+        let text = was_compact
+            .then(|| json::compact(text))
+            .flatten()
+            .unwrap_or_else(|| text.to_string());
+        self.put_text(row, col, text);
         true
     }
 
@@ -371,4 +382,16 @@ impl ResultsView {
     pub fn save_failed(&mut self) {
         self.saving = false;
     }
+}
+
+/// A value for nvim's cell editor and its filetype: JSON objects and arrays
+/// pretty-printed, since one megabyte line stalls nvim and plugins that scan
+/// whole lines on every redraw.
+fn for_nvim(text: &str, type_name: &str) -> (String, String) {
+    let ty = type_name.to_lowercase();
+    if !(ty.contains("json") || json::looks_json(text)) {
+        return (text.to_string(), String::new());
+    }
+    let text = json::pretty(text).unwrap_or_else(|| text.to_string());
+    (text, "json".into())
 }

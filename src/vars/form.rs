@@ -356,6 +356,21 @@ impl VarsForm {
         VarsOutcome::None
     }
 
+    /// The open field's text changed (`id` is `vars:<row>`): the preview
+    /// follows it. False if it isn't this form's open field.
+    pub fn field_changed(&mut self, id: &str, text: String) -> bool {
+        let i = id
+            .strip_prefix("vars:")
+            .and_then(|n| n.parse::<usize>().ok());
+        match i {
+            Some(i) if self.field == Some(i) && i < self.values.len() => {
+                self.values[i] = text;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn field_id(&self) -> Option<String> {
         self.field.map(|r| format!("vars:{r}"))
     }
@@ -784,6 +799,18 @@ mod tests {
             f.preview_lines(),
             ["select * from m where name = 'bob' and id = 3"]
         );
+    }
+
+    #[test]
+    fn preview_follows_the_open_field() {
+        let mut f = form("select * from s where [[id={id}]] ;", &[""]);
+        // Not open yet: nvim's edits for it are ignored.
+        assert!(!f.field_changed("vars:0", "x".into()));
+        f.start();
+        assert!(f.field_changed("vars:0", "asdf".into()));
+        assert_eq!(f.preview_lines(), ["select * from s where id='asdf' ;"]);
+        assert_eq!(f.field, Some(0), "still open");
+        assert!(!f.field_changed("vars:3", "x".into()));
     }
 
     #[test]

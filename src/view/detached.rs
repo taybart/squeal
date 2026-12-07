@@ -58,7 +58,13 @@ impl NvimView {
                         main.update(cx, |v, cx| {
                             let state = v.windows.entry(p).or_default();
                             match h {
-                                Some(h) if v.ws.is_detached(p) => *state = WinState::Open(h),
+                                Some(h) if v.ws.is_detached(p) => {
+                                    *state = WinState::Open(h);
+                                    if v.raise_on_open == Some(p) {
+                                        v.raise_on_open = None;
+                                        activate(h.into(), cx);
+                                    }
+                                }
                                 // Docked again before it opened.
                                 Some(h) => {
                                     *state = WinState::Closed;
@@ -767,6 +773,7 @@ impl Render for PaneWindow {
                                 cx,
                                 cols,
                                 rows,
+                                focused,
                                 focused,
                                 &p.t,
                                 badge.as_ref(),

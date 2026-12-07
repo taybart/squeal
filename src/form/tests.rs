@@ -324,7 +324,7 @@ fn keys_and_clicks() {
         FormOutcome::OpenField { .. }
     ));
     f.field = None;
-    let (bx, _, _) = paint::buttons(70)[1];
+    let (bx, _, _) = paint::buttons(70, true)[1];
     assert_eq!(
         f.click(10 + bx + 1, 2 + paint::BUTTONS_Y),
         FormOutcome::Cancel
@@ -533,4 +533,61 @@ fn editing_keeps_a_references_account() {
     // A different reference doesn't inherit it.
     f.password = "op://P/other/pw".into();
     assert_eq!(f.connection(false).secrets[0].account, None);
+}
+
+#[test]
+fn connect_without_saving() {
+    // No name needed: over ssh the file and host stand in.
+    let mut f = form();
+    f.row = Row::Type;
+    f.key("l"); // sqlite
+    type_in(&mut f, Row::Target, "~/data/dirtyinter.db");
+    type_in(&mut f, Row::Ssh, "prod");
+    let FormOutcome::Connect(c) = f.key("<D-S-CR>") else {
+        panic!()
+    };
+    assert_eq!(
+        (c.name.as_str(), c.source, c.path.as_deref()),
+        (
+            "dirtyinter.db @prod",
+            Source::Temp,
+            Some("~/data/dirtyinter.db")
+        )
+    );
+    assert_eq!(c.ssh.unwrap().host, "prod");
+
+    // A typed name is kept; a typed password stays in memory, not stored.
+    let mut f = form();
+    type_in(&mut f, Row::Target, "postgres://me@db.internal/app");
+    type_in(&mut f, Row::Password, "hunter2");
+    let FormOutcome::Connect(c) = f.key("<D-S-CR>") else {
+        panic!()
+    };
+    assert_eq!(
+        (c.name.as_str(), c.password.as_deref()),
+        ("db.internal/app", Some("hunter2"))
+    );
+    type_in(&mut f, Row::Name, "pg dev"); // taken, but not saved: fine
+    assert!(matches!(f.key("<D-S-CR>"), FormOutcome::Connect(c) if c.name == "pg dev"));
+
+    // Other problems still block it, and the button is there too.
+    let mut f = form();
+    f.row = Row::Type;
+    f.key("l");
+    assert!(matches!(f.key("<D-S-CR>"), FormOutcome::Notify(_)));
+    assert_eq!(f.row, Row::Target);
+    type_in(&mut f, Row::Target, "/tmp/x.db");
+    let (bx, _, a) = paint::buttons(70, true)[2];
+    assert_eq!(a, "connect");
+    assert!(matches!(
+        f.click(10 + bx + 1, 2 + paint::BUTTONS_Y),
+        FormOutcome::Connect(c) if c.name == "x.db"
+    ));
+
+    // Editing a saved one: no Connect.
+    let mut e = ConnForm::edit(&f.connection(false), vec![]);
+    assert!(paint::buttons(70, e.editing.is_none())
+        .iter()
+        .all(|b| b.2 != "connect"));
+    assert!(matches!(e.key("<D-S-CR>"), FormOutcome::Notify(_)));
 }

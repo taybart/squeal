@@ -12,6 +12,7 @@
 -- goes to the next field; <Up>/<Down> move through the lines, then to the
 -- field above or below.
 -- (squeal also commits with 'test' / 'save' for ⌘t / ⌘↵ in a form.)
+-- While it's open each edit is sent too, as `{ sub = 'field_change', args = { id } }`.
 
 local M = {}
 
@@ -89,6 +90,15 @@ function M.open(id, text, width, start, max_height)
   cur = f
   -- Which window is this field's, so squeal never draws another one over it.
   require('squeal').notify({ sub = 'field_open', args = { id, tostring(win) } })
+  -- Each edit, as `field_change` (the field stays open), so squeal can
+  -- follow along: the run form's SQL preview fills in as you type.
+  vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
+    buffer = buf,
+    callback = function()
+      if cur ~= f then return true end
+      require('squeal').notify({ sub = 'field_change', args = { id }, lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false) })
+    end,
+  })
 
   local function map(modes, lhs, fn)
     vim.keymap.set(modes, lhs, fn, { buffer = buf, nowait = true, desc = 'squeal field' })

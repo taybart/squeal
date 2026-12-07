@@ -345,22 +345,20 @@ pub struct Badge {
 
 /// Fit to `w` cells, ending in `…` when cut. Newlines and tabs become one cell.
 pub fn clip(s: &str, w: usize) -> String {
-    let s: String = s
-        .chars()
-        .map(|c| match c {
-            '\n' => '↵',
-            '\t' | '\r' => ' ',
-            c => c,
-        })
-        .collect();
-    if s.chars().count() <= w {
-        return s;
+    // Only the first `w + 1` chars matter: a cell may hold megabytes.
+    let mut chars = s.chars().map(|c| match c {
+        '\n' => '↵',
+        '\t' | '\r' => ' ',
+        c => c,
+    });
+    let mut out: String = chars.by_ref().take(w).collect();
+    if chars.next().is_some() {
+        if w == 0 {
+            return String::new();
+        }
+        out.pop();
+        out.push('…');
     }
-    if w == 0 {
-        return String::new();
-    }
-    let mut out: String = s.chars().take(w - 1).collect();
-    out.push('…');
     out
 }
 

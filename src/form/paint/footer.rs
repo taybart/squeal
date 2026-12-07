@@ -125,7 +125,7 @@ impl Ctx<'_, '_> {
     /// The current row's (or first) problem, and the buttons.
     pub(super) fn actions(&self, window: &mut Window, cx: &mut App) {
         let (f, p, t, w) = (self.f, self.p, self.t, self.w);
-        let btns = buttons(w);
+        let btns = buttons(w, f.editing.is_none());
         let left_room = btns.first().map_or(w, |b| b.0).saturating_sub(3);
         let problems = &self.problems;
         if let Some(pr) = self.problem(f.row).or(problems.first()) {

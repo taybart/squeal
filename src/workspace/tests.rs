@@ -54,8 +54,8 @@ fn focus_reporting() {
     assert_eq!(ws.focus, Focus::Explorer);
 }
 
-#[test]
-fn inspector_column_follows_the_results() {
+/// A workspace showing a one-row result.
+fn with_results() -> Workspace {
     use crate::db::{Cell, ColumnMeta, QueryResult};
     use crate::panes::results::ResultSet;
     let mut ws = Workspace::new();
@@ -77,6 +77,12 @@ fn inspector_column_follows_the_results() {
     };
     ws.results = Some(ResultsView::new(std::sync::Arc::new(set), 1));
     ws.results_open = true;
+    ws
+}
+
+#[test]
+fn inspector_column_follows_the_results() {
+    let mut ws = with_results();
     assert_eq!(ws.compute(160, 40).inspector, None);
     ws.focus = Focus::Results;
     ws.results.as_mut().unwrap().key("K");
@@ -87,4 +93,22 @@ fn inspector_column_follows_the_results() {
     // Hiding the results hides it too.
     ws.results_open = false;
     assert_eq!(ws.compute(160, 40).inspector, None);
+}
+
+#[test]
+fn nvim_statusline_drags_the_results_border() {
+    use crate::layout::Border;
+    let mut ws = with_results();
+    let l = ws.compute(160, 40);
+    let r = l.results.expect("results laid out");
+    // No windows placed yet: only the edge itself grabs.
+    assert_eq!(ws.border_at(l.editor.col as f32 + 5.0, r.row as f32 - 1.5), None);
+    // nvim's window ends 2 rows above the results: statusline, cmdline.
+    ws.nvim_bottom = Some(l.editor.rows - 2);
+    let (col, statusline) = (l.editor.col as f32 + 5.0, r.row as f32 - 1.5);
+    assert_eq!(ws.border_at(col, r.row as f32 - 2.5), None, "window text");
+    assert_eq!(ws.border_at(col, statusline), Some(Border::Results));
+    // Dragged from the statusline, the edge keeps its distance from the mouse.
+    ws.drag_border(Border::Results, col as usize, r.row - 2 - 10);
+    assert_eq!(ws.compute(160, 40).results.unwrap().row, r.row - 10);
 }
