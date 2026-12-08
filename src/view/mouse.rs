@@ -57,6 +57,18 @@ impl NvimView {
             cx.notify();
             return;
         }
+        if self.ws.splash.is_some() && !self.ws.modal() {
+            if let Some((col, row)) = self.cell_at(ev.position) {
+                if let Some(action) = self.ws.splash_click(col, row, &mut self.app) {
+                    if let crate::workspace::Action::Feed(keys) = action {
+                        self.nvim.input(&keys);
+                    }
+                    self.report_focus();
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         if self.ws.form.is_some() {
             // Modal: clicks go to the form (or its open field).
             if let Some((col, row)) = self.cell_at(ev.position) {

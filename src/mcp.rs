@@ -15,6 +15,7 @@
 //! pools of their own, so they never wait behind a window's queries.
 //! plans/mcp.md has the rest (approvals, the splash screen).
 
+mod activity;
 mod guard;
 mod render;
 mod saved;
@@ -23,6 +24,7 @@ pub mod shim;
 mod tests;
 mod tools;
 
+pub use activity::{watch, Activity};
 use crate::db::worker::Pools;
 use crate::settings::Settings;
 use serde_json::{json, Value};
@@ -42,13 +44,73 @@ struct State {
     /// `:Squeal mcp on|off`, over config.lua's `enabled` for the session.
     forced: Option<bool>,
     listening: Option<tokio::task::AbortHandle>,
+    /// Why it couldn't start, last time it tried.
+    error: Option<String>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
     settings: None,
     forced: None,
     listening: None,
+    error: None,
 });
+
+/// What the splash screen shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Snapshot {
+    pub on: bool,
+    /// The socket, `~/`-shortened.
+    pub socket: String,
+    pub error: Option<String>,
+    pub exposed: Vec<Exposed>,
+    /// (client, last seen), most recent first.
+    pub clients: Vec<(String, String)>,
+    /// Newest first.
+    pub recent: Vec<Activity>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exposed {
+    pub name: String,
+    pub access: &'static str,
+    pub production: bool,
+    pub label: Option<String>,
+    pub color: Option<String>,
+}
+
+pub fn snapshot() -> Snapshot {
+    let st = STATE.lock().unwrap();
+    let mut exposed: Vec<Exposed> = st
+        .settings
+        .iter()
+        .flat_map(|s| {
+            s.connections.iter().filter_map(|c| {
+                Some(Exposed {
+                    name: c.name.clone(),
+                    access: s.mcp.access.get(&c.name)?.name(),
+                    production: c.production,
+                    label: c.label.clone(),
+                    color: c.color.clone(),
+                })
+            })
+        })
+        .collect();
+    exposed.sort_by(|a, b| a.name.cmp(&b.name));
+    let socket = socket_path().to_string_lossy().into_owned();
+    let home = std::env::var("HOME").unwrap_or_default();
+    let socket = match socket.strip_prefix(&home).filter(|_| !home.is_empty()) {
+        Some(rest) => format!("~{rest}"),
+        None => socket,
+    };
+    Snapshot {
+        on: st.listening.is_some(),
+        socket,
+        error: st.error.clone(),
+        exposed,
+        clients: activity::clients(),
+        recent: activity::recent(12),
+    }
+}
 
 fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -116,23 +178,31 @@ fn reconcile(st: &mut State) -> Option<String> {
     let want = st
         .forced
         .unwrap_or_else(|| st.settings.as_ref().is_some_and(|s| s.mcp.enabled));
-    match (want, st.listening.is_some()) {
+    let msg = match (want, st.listening.is_some()) {
         (true, false) => match listen(&socket_path()) {
             Ok(h) => {
                 st.listening = Some(h);
+                st.error = None;
                 Some(format!("{} · {}", status_of(st), socket_path().display()))
             }
-            Err(e) => Some(format!("mcp: {e}")),
+            Err(e) => {
+                st.error = Some(e.clone());
+                Some(format!("mcp: {e}"))
+            }
         },
         (false, true) => {
             if let Some(h) = st.listening.take() {
                 h.abort();
             }
             let _ = std::fs::remove_file(socket_path());
+            st.error = None;
             Some("mcp: off".into())
         }
         _ => None,
-    }
+    };
+    // Exposed connections may have changed even when nothing started.
+    activity::changed();
+    msg
 }
 
 fn listen(path: &std::path::Path) -> Result<tokio::task::AbortHandle, String> {
@@ -198,6 +268,24 @@ fn text_of(v: Value) -> String {
 async fn handle(line: &str) -> Result<Value, String> {
     let req: Value = serde_json::from_str(line).map_err(|e| format!("bad request: {e}"))?;
     let tool = req["tool"].as_str().ok_or("bad request: no tool")?;
+    let client = req["client"].as_str().unwrap_or("unknown").to_string();
+    let empty = json!({});
+    let args = req.get("arguments").filter(|a| a.is_object()).unwrap_or(&empty);
+    let start = std::time::Instant::now();
+    let result = call(tool, &client, args).await;
+    activity::record(Activity {
+        when: crate::log::now().split(' ').nth(1).unwrap_or("").to_string(),
+        client,
+        tool: tool.to_string(),
+        conn: args["connection"].as_str().unwrap_or("").to_string(),
+        what: activity::what(tool, args),
+        outcome: activity::outcome(&result, start.elapsed().as_millis()),
+        ok: result.is_ok(),
+    });
+    result
+}
+
+async fn call(tool: &str, client: &str, args: &Value) -> Result<Value, String> {
     let settings = STATE
         .lock()
         .unwrap()
@@ -208,9 +296,7 @@ async fn handle(line: &str) -> Result<Value, String> {
         settings,
         pools: pools(),
         scripts: crate::commands::Scripts::from_env(),
-        client: req["client"].as_str().unwrap_or("unknown").to_string(),
+        client: client.to_string(),
     };
-    let empty = json!({});
-    let args = req.get("arguments").filter(|a| a.is_object()).unwrap_or(&empty);
     tools::call(&ctx, tool, args).await
 }

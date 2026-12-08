@@ -46,8 +46,11 @@ pub struct App {
     pub tabs_seq: u64,
     /// A pane the last command asked to focus (`:Squeal explorer`).
     pub focus_request: Option<Focus>,
-    /// Open the connection launcher (startup, `:Squeal connect` with no name).
+    /// Open the connection launcher (`:Squeal connect` with no name, the
+    /// splash's connect).
     pub launcher_request: bool,
+    /// Show the splash screen (startup, `:Squeal home`).
+    pub splash_request: bool,
     /// A pane to show/hide without focusing it (`:Squeal explorer toggle`).
     pub toggle_request: Option<Focus>,
     /// `:Squeal inspector`: show/hide the row inspector.
@@ -186,6 +189,7 @@ impl App {
             tabs_seq: 0,
             focus_request: None,
             launcher_request: false,
+            splash_request: false,
             session: None,
             toggle_request: None,
             inspector_toggle: false,
@@ -314,8 +318,8 @@ impl App {
                     );
                 }
                 // Keep the active connection if it still exists. squeal never
-                // connects on its own: at startup the launcher shows the
-                // connections with `default_connection` under the cursor.
+                // connects on its own: at startup the splash's connect opens
+                // the launcher with `default_connection` under the cursor.
                 let keep = self
                     .active
                     .as_ref()
@@ -331,9 +335,13 @@ impl App {
                 self.send_connection_names();
                 self.setup_scratch();
                 self.apply_look();
-                // A window opened for a connection connects to it instead.
-                if first && !self.restore_session() && self.pending_connect.is_none() {
-                    self.launcher_request = true;
+                // The splash, unless the window comes back connected (a
+                // restored session) or was opened for a connection.
+                if first {
+                    self.restore_session();
+                    if self.active.is_none() && self.pending_connect.is_none() {
+                        self.splash_request = true;
+                    }
                 }
                 if !keep && self.active.is_some() {
                     self.active = None;
@@ -358,8 +366,11 @@ impl App {
                 self.settings_loaded = true;
                 self.settings_seq += 1;
                 self.mcp_settings_changed();
-                if first && !self.restore_session() {
-                    self.launcher_request = true;
+                if first {
+                    self.restore_session();
+                    if self.active.is_none() && self.pending_connect.is_none() {
+                        self.splash_request = true;
+                    }
                 }
             }
             Loaded::Error(e) => self.nvim.echo(&format!("config.lua: {e}"), "ErrorMsg"),

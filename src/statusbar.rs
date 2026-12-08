@@ -1,7 +1,8 @@
 //! The status bar along the bottom of the window: the active connection
 //! (a state dot, its name with its folders, badge and what it points at, or why it
 //! failed) on the left; pending grid edits and the running query's time,
-//! or the last result's rows and time, on the right. Painted on the cell
+//! or the last result's rows and time, on the right, then `mcp ●` while
+//! the MCP server is on (`mcp.rs`). Painted on the cell
 //! grid like the panes; clicking it opens the launcher, or retries a
 //! connection that failed.
 
@@ -37,7 +38,11 @@ pub struct StatusBar {
     pub dirty: usize,
     /// Unsaved grid edits in other buffers: (edits, buffers).
     pub other_dirty: (usize, usize),
+    /// The MCP server is listening.
+    pub mcp: bool,
 }
+
+const MCP: &str = "mcp ●";
 
 impl StatusBar {
     pub fn new(app: &App, ws: &Workspace) -> Self {
@@ -81,6 +86,7 @@ impl StatusBar {
             last,
             dirty: ws.results.as_ref().map_or(0, |r| r.dirty()),
             other_dirty: ws.other_dirty(),
+            mcp: !cfg!(test) && crate::mcp::snapshot().on,
         }
     }
 
@@ -111,6 +117,9 @@ impl StatusBar {
             (Some(d), _) => parts.push(format!("running {}", duration(d))),
             (None, Some(l)) => parts.push(l.clone()),
             _ => {}
+        }
+        if self.mcp {
+            parts.push(MCP.into());
         }
         parts.join("   ")
     }
@@ -159,6 +168,10 @@ impl StatusBar {
                 );
             } else {
                 p.text(window, cx, 0, x, &right, TextStyle::fg(fg));
+            }
+            if self.mcp {
+                // Its dot in the ok color.
+                p.text(window, cx, 0, x + rw - 1, "●", TextStyle::fg(t.badge_color(Some("ok"))));
             }
         }
         let end = if rw > 0 && rw + 20 < cols {
@@ -302,6 +315,7 @@ mod tests {
             last: None,
             dirty: 0,
             other_dirty: (0, 0),
+            mcp: false,
         }
     }
 
@@ -344,6 +358,10 @@ mod tests {
             ..b
         };
         assert_eq!(b.right(), "3 unsaved edits   running 2.3 s");
+        // The MCP server on: last.
+        let b = StatusBar { mcp: true, ..b };
+        assert_eq!(b.right(), "3 unsaved edits   running 2.3 s   mcp ●");
+        assert_eq!(StatusBar { mcp: true, ..bar() }.right(), "mcp ●");
     }
 
     #[test]

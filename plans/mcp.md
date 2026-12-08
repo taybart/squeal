@@ -176,8 +176,9 @@ The write preview:
    `mcp = …` gating, `:Squeal mcp on|off`, calls in `log.sql`.
    Until approvals exist: production is capped at `'read'` (config warns
    on `'write'`), and `execute` on a `'write'` connection runs unattended.
-2. Splash screen (connect / mcp toggle, status + activity), statusbar
-   `mcp ●`, `:Squeal mcp on|off`.
+2. **Done.** Splash screen (connect / mcp toggle, status + activity),
+   statusbar `mcp ●`, `:Squeal home`. Not yet: the splash coming back
+   when the last connected tab closes, and a menu item for the toggle.
 3. Approval window + connect approvals.
 4. `execute` and saved writes through approvals, with dry run.
 

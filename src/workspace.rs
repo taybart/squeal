@@ -17,6 +17,7 @@ mod paint;
 mod panes;
 mod picker;
 mod saved;
+mod splash;
 mod sync;
 mod tabs;
 mod vars;
@@ -96,6 +97,8 @@ pub struct Workspace {
     pub save_form: Option<crate::vars::save::SaveForm>,
     /// The connection launcher, when open (modal too).
     pub launcher: Option<crate::launcher::Launcher>,
+    /// The splash screen over the editor, until connected (`splash.rs`).
+    pub splash: Option<crate::splash::Splash>,
     /// The right-click menu, when open (modal: keys and clicks go to it).
     pub menu: Option<crate::context_menu::ContextMenu>,
     /// `?` in a pane: its keys, until the next key or click.
@@ -166,6 +169,7 @@ impl Workspace {
             vars_form: None,
             save_form: None,
             launcher: None,
+            splash: None,
             menu: None,
             help: None,
             detached: HashMap::new(),

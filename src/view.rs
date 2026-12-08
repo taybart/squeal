@@ -36,6 +36,8 @@ pub enum UiMsg {
     Command(commands::AppCommand),
     Settings(settings::Loaded),
     Db(db::worker::JobResult),
+    /// The MCP server's status changed (the splash shows it).
+    Mcp,
     Exit,
 }
 
@@ -137,6 +139,8 @@ impl NvimView {
                             UiMsg::Command(c) => cmds.push(c),
                             UiMsg::Settings(s) => loaded.push(s),
                             UiMsg::Db(r) => db_results.push(r),
+                            // Nothing to hand over: `sync` reads it fresh.
+                            UiMsg::Mcp => {}
                             UiMsg::Exit => exit = true,
                         }
                         next = rx.try_recv().ok();

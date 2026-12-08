@@ -545,14 +545,19 @@ fn run_and_select_end_to_end() {
     app.on_db(tables);
 
     let mut ws = crate::workspace::Workspace::new();
-    // Startup opens the launcher; <Esc> goes to the editor.
+    // Startup shows the splash; `c` opens the launcher, <Esc> there goes
+    // back to the splash, and <Esc> again to the editor.
     ws.sync(&mut app);
+    assert!(ws.splash.is_some() && ws.launcher.is_none());
+    ws.splash_key("c", &mut app);
     assert!(ws.launcher.is_some());
     assert!(matches!(
         ws.launcher_key("<Esc>", &mut app),
         crate::workspace::Action::None
     ));
-    assert!(ws.launcher.is_none());
+    assert!(ws.launcher.is_none() && ws.splash.is_some());
+    ws.splash_key("<Esc>", &mut app);
+    assert!(ws.splash.is_none());
     assert_eq!(ws.focus, crate::panes::Focus::Editor);
     let run = |app: &mut app::App, keys: &str| {
         nv.nvim.input(keys);

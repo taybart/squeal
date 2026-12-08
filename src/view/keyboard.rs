@@ -104,6 +104,16 @@ impl NvimView {
             cx.notify();
             return;
         }
+        // The splash over the editor takes the editor's keys, but not ⌘ ones
+        // (⌘O, ⌘N… are the app's) or a cmdline nvim has up.
+        if self.ws.splash_takes_keys() && !input.starts_with("<D-") && !self.nvim_waiting() {
+            if let Action::Feed(keys) = self.ws.splash_key(&input, &mut self.app) {
+                self.nvim.input(&keys);
+            }
+            self.report_focus();
+            cx.notify();
+            return;
+        }
         // A grid cell open in an nvim field: it's nvim's key (⌘v pastes there).
         if self.ws.focus == Focus::Results && self.ws.field_open() {
             self.field_key(&input, cx);

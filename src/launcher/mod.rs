@@ -1,5 +1,5 @@
-//! The connection launcher: a fuzzy finder over your connections, shown at
-//! startup and on ⌘O (or Connection → Show Connections, `:Squeal connect`
+//! The connection launcher: a fuzzy finder over your connections, shown
+//! from the splash's connect (`splash.rs`) and on ⌘O (or Connection → Show Connections, `:Squeal connect`
 //! with no name). Typing filters by name, folder, badge and what it points
 //! at (host, database, path); ↵ connects and opens its scratch pad. `:` closes
 //! it into nvim's cmdline (editing a file, the settings), `<Esc>` closes it

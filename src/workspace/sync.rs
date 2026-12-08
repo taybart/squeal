@@ -20,6 +20,10 @@ impl Workspace {
         if settings_changed {
             self.settings_seq = app.settings_seq;
         }
+        if std::mem::take(&mut app.splash_request) && !self.modal() {
+            self.open_splash(app);
+        }
+        self.sync_splash(app);
         if std::mem::take(&mut app.launcher_request) && !self.modal() {
             self.open_launcher(app);
         } else {

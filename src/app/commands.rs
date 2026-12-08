@@ -154,6 +154,7 @@ impl App {
             }
             "connect" => self.connect(&cmd.args.join(" ")),
             "folder" => self.set_scope(&cmd.args.join(" ")),
+            "home" => self.splash_request = true,
             "mcp" => {
                 let msg = match cmd.args.first().map(String::as_str) {
                     Some("on") => crate::mcp::force(true),
@@ -197,6 +198,12 @@ impl App {
             "tabs" => match cmd.args.first().map(|a| crate::tabs::Tabs::parse(a)) {
                 Some(Ok(t)) => {
                     if t != self.tabs {
+                        // Closing the last tab on a connection disconnects
+                        // (so the session comes back unconnected), and the
+                        // splash shows again.
+                        if self.tabs.last_connected_closed(&t) && self.active.is_some() {
+                            self.disconnect();
+                        }
                         self.tabs = t;
                         self.tabs_seq += 1;
                     }

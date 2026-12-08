@@ -40,6 +40,7 @@ mod rpc;
 mod secrets;
 mod session;
 mod settings;
+mod splash;
 mod sql;
 mod statusbar;
 mod tabs;
@@ -146,6 +147,11 @@ pub fn open_workspace(
             let _ = tx.try_send(UiMsg::Db(r));
         })
     };
+    // MCP status changed: an open splash repaints.
+    {
+        let tx = tx.clone();
+        mcp::watch(move || tx.try_send(UiMsg::Mcp).is_ok());
+    }
     {
         let nvim = nvim.clone();
         std::thread::Builder::new()

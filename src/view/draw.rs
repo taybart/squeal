@@ -182,6 +182,7 @@ impl NvimView {
         let show_cursor = self.ws.focus == Focus::Editor
             && !self.ws.modal()
             && self.ws.launcher.is_none()
+            && self.ws.splash.is_none()
             && self.ws.menu.is_none()
             && !frame.as_ref().is_some_and(|f| overlay::cmdline_active(f));
         canvas(
@@ -303,6 +304,7 @@ impl Render for NvimView {
         };
         let (form, field) = self.floats(&font, metrics);
         let editor = self.editor_canvas(&font, metrics);
+        let splash = theme.and_then(|t| self.ws.splash_element(&font, metrics, PAD, t));
         let editor_hidden = layout.editor_hidden();
         let titlebar = self.titlebar(&font, win.width, window);
         let bg = self.frame.as_ref().map_or(0x1c1c1c, |f| f.default_bg);
@@ -343,6 +345,7 @@ impl Render for NvimView {
                     // A zoomed pane hides the editor, and its statusline and
                     // messages (`:` unzooms, for the cmdline).
                     .children((!editor_hidden).then(|| editor_box().child(editor)))
+                    .children(splash.map(|s| editor_box().child(s)))
                     .children(status_bar)
                     .children(form)
                     .children(field)

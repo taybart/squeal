@@ -140,6 +140,14 @@ impl App {
         Ok(())
     }
 
+    /// No connection: the explorer empties, and the splash shows.
+    pub(super) fn disconnect(&mut self) {
+        self.active = None;
+        self.conn_state = super::ConnState::Idle;
+        self.set_tables(Vec::new());
+        self.splash_request = true;
+    }
+
     /// Remove a connection from connections.lua (config.lua is yours).
     pub fn delete_connection(&mut self, name: &str) -> Result<(), String> {
         match self.settings.connection(name).map(|c| c.source) {
