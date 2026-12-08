@@ -24,6 +24,7 @@ const SAVED: Keys = &[
     ("", "windows"),
     ("^w h  ^w j", "editor, results"),
     ("^w T", "pop out, or dock"),
+    ("^w z", "zoom, or unzoom"),
     ("^w space", "pick a window"),
     ("q", "close"),
 ];
@@ -44,6 +45,7 @@ const EXPLORER: Keys = &[
     ("", "windows"),
     ("^w l  ^w j", "editor, results"),
     ("^w T", "pop out, or dock"),
+    ("^w z", "zoom, or unzoom"),
     ("^w space", "pick a window"),
     ("q", "close"),
 ];
@@ -71,6 +73,7 @@ const RESULTS: Keys = &[
     ("", "windows"),
     ("^w k  ^w h", "editor, explorer"),
     ("^w T", "pop out, or dock"),
+    ("^w z", "zoom, or unzoom"),
     ("q", "close"),
 ];
 
@@ -176,6 +179,7 @@ mod tests {
             tabs: None,
             cols: 160,
             rows: 42,
+            zoomed: None,
         }
     }
 

@@ -130,6 +130,9 @@ pub struct Workspace {
     /// Rows from the press to the results' top edge while dragging that
     /// border from nvim's statusline, so the pane doesn't jump to the mouse.
     grab_dy: usize,
+    /// `<C-w>z`: this pane fills the main window until it's toggled back,
+    /// focus moves elsewhere, or it closes.
+    pub zoom: Option<Focus>,
 }
 
 impl Workspace {
@@ -175,6 +178,7 @@ impl Workspace {
             inspector_focus: false,
             nvim_bottom: None,
             grab_dy: 0,
+            zoom: None,
         }
     }
 
@@ -189,8 +193,27 @@ impl Workspace {
             Focus::Saved => self.saved_open = true,
             Focus::Editor => {}
         }
+        // Like tmux: going to another pane unzooms.
+        if self.zoom.is_some_and(|z| z != f) {
+            self.zoom = None;
+        }
         self.inspector_focus = false;
         self.focus = f;
+    }
+
+    /// `<C-w>z`: the focused pane fills the main window, or goes back. A
+    /// pane in its own window has nothing to fill.
+    pub fn toggle_zoom(&mut self) {
+        let detached = match self.focus {
+            Focus::Explorer => self.is_detached(Pane::Explorer),
+            Focus::Results => self.is_detached(Pane::Results),
+            Focus::Editor | Focus::Saved => false,
+        };
+        self.zoom = match self.zoom {
+            Some(_) => None,
+            None if detached => None,
+            None => Some(self.focus),
+        };
     }
 
     /// `Some(gained)` when the editor's focus changed since last asked.

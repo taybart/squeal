@@ -142,6 +142,9 @@ impl Workspace {
         if let Some(b) = self.layout.border_at(col, row) {
             return Some(b);
         }
+        if self.layout.zoomed.is_some() {
+            return None;
+        }
         let band = self.statusline_band()?;
         if !band.contains(col as usize, row as usize) {
             return None;

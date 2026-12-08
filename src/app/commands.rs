@@ -203,6 +203,8 @@ impl App {
                 Some("l") => self.focus_right = true,
                 _ => {}
             },
+            // Internal: <C-w>z (squeal/init.lua).
+            "zoom" => self.zoom_request = true,
             // Internal: <C-w><Space> (squeal/init.lua), with nvim's windows.
             "pick_window" => {
                 let wins = cmd

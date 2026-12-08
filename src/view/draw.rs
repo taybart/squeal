@@ -303,6 +303,7 @@ impl Render for NvimView {
         };
         let (form, field) = self.floats(&font, metrics);
         let editor = self.editor_canvas(&font, metrics);
+        let editor_hidden = layout.editor_hidden();
         let titlebar = self.titlebar(&font, win.width, window);
         let bg = self.frame.as_ref().map_or(0x1c1c1c, |f| f.default_bg);
         let editor_box = || {
@@ -339,11 +340,13 @@ impl Render for NvimView {
                     .w(win.width)
                     .h(body_h)
                     .children(panes)
-                    .child(editor_box().child(editor))
+                    // A zoomed pane hides the editor, and its statusline and
+                    // messages (`:` unzooms, for the cmdline).
+                    .children((!editor_hidden).then(|| editor_box().child(editor)))
                     .children(status_bar)
                     .children(form)
                     .children(field)
-                    .child(editor_box().children(overlays))
+                    .children((!editor_hidden).then(|| editor_box().children(overlays)))
                     .children(labels),
             )
             .children(titlebar)

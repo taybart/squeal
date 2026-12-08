@@ -37,6 +37,8 @@ pub struct Layout {
     /// The whole grid, in cells.
     pub cols: usize,
     pub rows: usize,
+    /// `<C-w>z`: this pane fills the grid (`Layout::zoom`), borders don't drag.
+    pub zoomed: Option<crate::panes::Focus>,
 }
 
 /// A draggable border.
@@ -116,6 +118,7 @@ impl Splits {
             tabs: None,
             cols,
             rows,
+            zoomed: None,
         }
     }
 
@@ -288,6 +291,9 @@ impl Layout {
 
     /// The border under a point given in fractional cells, if any.
     pub fn border_at(&self, col: f32, row: f32) -> Option<Border> {
+        if self.zoomed.is_some() {
+            return None;
+        }
         if let Some(e) = self.explorer {
             if col >= e.cols as f32 && col < (e.cols + 1) as f32 {
                 return Some(Border::Explorer);

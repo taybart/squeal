@@ -58,6 +58,8 @@ pub struct App {
     pub saved_show: Option<bool>,
     /// <C-w>l past nvim's last window: the saved pane, if it's showing.
     pub focus_right: bool,
+    /// `<C-w>z` in nvim: zoom the editor, or unzoom.
+    pub zoom_request: bool,
     /// `:Squeal <pane> window`: move a pane into its own window, or back.
     pub window_request: Option<crate::panes::Pane>,
     /// `:Squeal <pane> hide` (and `:bd` from a pane): hide it.
@@ -190,6 +192,7 @@ impl App {
             pending_vars: None,
             remembered: None,
             vars_request: None,
+            zoom_request: false,
             save_form_request: None,
             window_request: None,
             hide_request: None,

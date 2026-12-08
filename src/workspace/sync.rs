@@ -65,6 +65,10 @@ impl Workspace {
         if let Some(f) = app.focus_request.take() {
             self.set_focus(f);
         }
+        if std::mem::take(&mut app.zoom_request) {
+            self.set_focus(Focus::Editor);
+            self.toggle_zoom();
+        }
         if let Some(p) = app.toggle_request.take() {
             self.toggle_pane(p, app);
         }

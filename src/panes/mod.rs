@@ -75,6 +75,8 @@ pub enum Outcome {
     Close,
     /// `<C-w>T`: pop the pane out into its own window, or dock it back.
     ToggleWindow,
+    /// `<C-w>z`: fill the main window with the pane, or put it back.
+    Zoom,
     /// `<C-w><Space>`: label the windows and panes to jump to one.
     PickWindow,
     /// Wants the clipboard's text (`p`).
@@ -115,11 +117,12 @@ pub enum Outcome {
 }
 
 /// The key after `<C-w>` in a pane: `T` pops it out (or docks it, like
-/// vim's "break out into a tab"), `<Space>` picks a window, the rest are
-/// window motions.
+/// vim's "break out into a tab"), `z` zooms it (like tmux), `<Space>`
+/// picks a window, the rest are window motions.
 pub fn window_key(key: &str, from: Focus) -> Outcome {
     match key {
         "T" => return Outcome::ToggleWindow,
+        "z" => return Outcome::Zoom,
         " " | "<C-Space>" => return Outcome::PickWindow,
         _ => {}
     }

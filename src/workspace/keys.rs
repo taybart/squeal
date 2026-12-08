@@ -76,6 +76,10 @@ impl Workspace {
                 // From the grid, `:w` saves its edits, and from a pane `:bd`
                 // hides it (init.lua's CmdlineLeave).
                 let from = self.cmdline_from();
+                // nvim's cmdline is drawn in the editor, which a zoomed pane hides.
+                if self.zoom.is_some_and(|z| z != Focus::Editor) {
+                    self.zoom = None;
+                }
                 // Focus stays: like vim's cmdline, it hands back to where you
                 // were (the grid, after `:w`). Keys go to nvim while it's up.
                 self.cmdline_pending = Some(std::time::Instant::now());
@@ -134,6 +138,7 @@ impl Workspace {
             | Outcome::RenameSaved(_)
             | Outcome::SaveQuery => return self.apply_saved(&out, app),
             Outcome::ToggleWindow => return Action::ToggleWindow,
+            Outcome::Zoom => self.toggle_zoom(),
             // nvim knows where its windows are; it hands them back (`pick_window`).
             Outcome::PickWindow => return Action::Feed("<Cmd>lua squeal.pick_window()<CR>".into()),
             Outcome::Close => {

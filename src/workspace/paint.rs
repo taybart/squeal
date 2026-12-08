@@ -60,8 +60,9 @@ impl Workspace {
             }));
         }
         // Invisible handles over the borders, just for the resize cursor; the
-        // view does the dragging (`border_at`).
-        if let Some(r) = self.layout.explorer {
+        // view does the dragging (`border_at`). None while a pane is zoomed.
+        let borders = self.layout.zoomed.is_none();
+        if let Some(r) = self.layout.explorer.filter(|_| borders) {
             let gap = Rect {
                 col: r.cols,
                 row: 0,
@@ -74,16 +75,25 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        if let Some(r) = self.layout.results {
+        if let Some(r) = self.layout.results.filter(|_| borders) {
             let line = place(r)
                 .top(px(pad) + m.cell_h * (r.row as f32 - 0.35))
                 .h(m.cell_h * 0.7);
             out.push(line.cursor(CursorStyle::ResizeUpDown).into_any_element());
         }
-        if let Some(band) = self.statusline_band() {
-            out.push(place(band).cursor(CursorStyle::ResizeUpDown).into_any_element());
+        if let Some(band) = self.statusline_band().filter(|_| borders) {
+            out.push(
+                place(band)
+                    .cursor(CursorStyle::ResizeUpDown)
+                    .into_any_element(),
+            );
         }
-        if let Some(c) = self.layout.inspector.or(self.layout.saved) {
+        if let Some(c) = self
+            .layout
+            .inspector
+            .or(self.layout.saved)
+            .filter(|_| borders)
+        {
             let gap = Rect {
                 col: c.col - 1,
                 row: 0,

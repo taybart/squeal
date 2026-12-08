@@ -279,6 +279,9 @@ function M.setup(subs)
     map({ 'n' }, '<C-w>' .. d, wincmd_or_pane(d), desc)
     map({ 'n' }, '<C-w><C-' .. d .. '>', wincmd_or_pane(d), desc)
   end
+  -- Like tmux's prefix-z: the editor fills the window, or goes back
+  -- (nvim's own <C-w>z closes the preview window).
+  map({ 'n' }, '<C-w>z', function() M.notify({ sub = 'zoom' }) end, 'squeal: zoom the editor')
   for _, k in ipairs({ '<C-w><Space>', '<C-w><C-Space>' }) do
     map({ 'n' }, k, M.pick_window, 'squeal: pick a window or pane')
   end
