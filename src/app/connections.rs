@@ -58,7 +58,10 @@ impl App {
                 .nvim
                 .echo(&format!("squeal: no connection '{name}'"), "ErrorMsg");
         };
-        self.worker.submit(Job::Forget { conn: conn.clone() });
+        // Its `vars` secrets too (`apply` passes over them).
+        let mut forget = conn.clone();
+        forget.secrets.extend(self.forget_var_secrets(&conn));
+        self.worker.submit(Job::Forget { conn: forget });
         if self.active.as_deref() == Some(conn.name.as_str()) {
             self.table_cache.remove(&conn.name);
             self.nvim.echo(

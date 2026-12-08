@@ -357,6 +357,17 @@ pub trait Driver: Send + Sync {
         max_rows: Option<usize>,
         each: &Each<'_>,
     ) -> DbResult<bool>;
+    /// Run statements so the database itself refuses any write: postgres
+    /// in a `read only` transaction (with `timeout` as its statement
+    /// timeout), sqlite with `query_only` on. Always rolled back after.
+    /// The MCP server's reads (`mcp/tools.rs`). Statements that could
+    /// undo that (`commit`, `set`, `pragma`…) are refused before this.
+    async fn read_only(
+        &self,
+        statements: &[String],
+        max_rows: Option<usize>,
+        timeout: Duration,
+    ) -> DbResult<Vec<QueryResult>>;
     async fn tables(&self) -> DbResult<Vec<TableRef>>;
     async fn columns(&self, table: &TableRef) -> DbResult<Vec<ColumnInfo>>;
     /// All tables' columns in one go (for completion; `columns` is per table).

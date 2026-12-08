@@ -273,6 +273,42 @@ impl Driver for SqliteDriver {
         r
     }
 
+    async fn read_only(
+        &self,
+        statements: &[String],
+        max_rows: Option<usize>,
+        // No statement timeout in sqlite: the caller times the whole call.
+        _timeout: std::time::Duration,
+    ) -> DbResult<Vec<QueryResult>> {
+        let mut c = self.pool.acquire().await.map_err(err)?;
+        execute_raw(&mut c, "pragma query_only = on")
+            .await
+            .map_err(err)?;
+        let mut out = Vec::new();
+        let mut failed = None;
+        if let Err(e) = execute_raw(&mut c, "begin").await {
+            failed = Some(err(e));
+        }
+        for sql in statements {
+            if failed.is_some() {
+                break;
+            }
+            match query_on(&mut c, sql, max_rows).await {
+                Ok(r) => out.push(r),
+                Err(e) => failed = Some(e),
+            }
+        }
+        let _ = execute_raw(&mut c, "rollback").await;
+        if execute_raw(&mut c, "pragma query_only = off").await.is_err() {
+            // Stuck read-only: never hand this connection out again.
+            drop(c.detach());
+        }
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(out),
+        }
+    }
+
     async fn tables(&self) -> DbResult<Vec<TableRef>> {
         let rows: Vec<(String,)> = sqlx::query_as(
             "select name from sqlite_master where type in ('table', 'view') \

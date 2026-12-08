@@ -154,6 +154,14 @@ impl App {
             }
             "connect" => self.connect(&cmd.args.join(" ")),
             "folder" => self.set_scope(&cmd.args.join(" ")),
+            "mcp" => {
+                let msg = match cmd.args.first().map(String::as_str) {
+                    Some("on") => crate::mcp::force(true),
+                    Some("off") => crate::mcp::force(false),
+                    _ => crate::mcp::status(),
+                };
+                nvim.echo(&msg, "Normal");
+            }
             "reconnect" => {
                 self.reconnect(Some(cmd.args.join(" ")).filter(|n| !n.trim().is_empty()))
             }

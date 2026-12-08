@@ -270,6 +270,16 @@ pub fn changes_data(sql: &str) -> bool {
     }
 }
 
+/// A statement's first word, lowercased, when it's a bare keyword (not a
+/// quoted identifier). None for an empty statement or one that doesn't
+/// tokenize (an unterminated string).
+pub fn first_keyword(sql: &str) -> Option<String> {
+    match tokens(sql)?.first() {
+        Some(Tok::Ident(first)) if !first.quoted => Some(first.text.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
 /// Whether a statement changes what tables or columns exist (create, alter,
 /// drop, rename…), so completion and the explorer should list them again.
 pub fn changes_schema(sql: &str) -> bool {

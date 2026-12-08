@@ -18,11 +18,16 @@
 //! value (for opaque ids). `{@name}` with a list is asked too, as a
 //! choice: the connection doesn't settle it.
 //!
+//! A value can be a secret, `squeal.op(…)` or `squeal.keychain(…)`: it's
+//! read when a query that uses it runs (once a session, like a
+//! connection's), and the run form shows its reference, not the value.
+//!
 //! The most specific wins: the connection's own, then its folder's, the
 //! folders above, then the top level's. Only config.lua's count:
 //! connections.lua is rewritten whole by the connection form.
 
 use super::{Connection, Settings};
+use crate::secrets::{self, SecretRef};
 use rmpv::Value;
 use std::collections::HashMap;
 
@@ -39,6 +44,9 @@ pub struct Setting {
     pub value: String,
     /// Empty for a plain value.
     pub choices: Vec<Choice>,
+    /// `squeal.op(…)`/`squeal.keychain(…)`: `value` is its reference, and
+    /// this is read when it's used.
+    pub secret: Option<SecretRef>,
 }
 
 impl From<&str> for Setting {
@@ -46,6 +54,7 @@ impl From<&str> for Setting {
         Setting {
             value: v.to_string(),
             choices: Vec::new(),
+            secret: None,
         }
     }
 }
@@ -62,6 +71,8 @@ pub struct ConnVar {
     pub from: String,
     /// A list var's items (empty for a plain value).
     pub choices: Vec<Choice>,
+    /// A secret: `value` is its reference.
+    pub secret: Option<SecretRef>,
 }
 
 fn scalar(v: &Value) -> Option<String> {
@@ -94,17 +105,30 @@ fn choice(v: &Value) -> Option<Choice> {
 }
 
 fn setting(v: &Value) -> Option<Setting> {
+    if let Some((reference, account)) = secrets::marker(v) {
+        return Some(Setting {
+            value: reference.clone(),
+            choices: Vec::new(),
+            secret: Some(SecretRef {
+                field: "vars",
+                reference,
+                account,
+            }),
+        });
+    }
     match v {
         Value::Array(items) if !items.is_empty() => {
             let choices: Vec<Choice> = items.iter().map(choice).collect::<Option<_>>()?;
             Some(Setting {
                 value: choices[0].value.clone(),
                 choices,
+                secret: None,
             })
         }
         v => scalar(v).map(|value| Setting {
             value,
             choices: Vec::new(),
+            secret: None,
         }),
     }
 }
@@ -125,7 +149,7 @@ pub(super) fn parse(owner: &str, v: &Value, warnings: &mut Vec<String>) -> Vec<(
         match setting(v) {
             Some(t) => out.push((name.to_string(), t)),
             None => warnings.push(format!(
-                "{owner} vars: {name} should be a string, number, bool, or a list of them (or of {{ value, description }})"
+                "{owner} vars: {name} should be a string, number, bool, squeal.op/keychain(…), or a list of them (or of {{ value, description }})"
             )),
         }
     }
@@ -153,6 +177,7 @@ impl Settings {
                         value: set.value.clone(),
                         from,
                         choices: set.choices.clone(),
+                        secret: set.secret.clone(),
                     },
                 );
             }
@@ -287,5 +312,37 @@ mod tests {
             ]
         );
         assert!(warnings[0].contains("bad should be"), "{warnings:?}");
+    }
+
+    #[test]
+    fn secrets_hold_their_reference() {
+        use crate::secrets::SecretRef;
+        let mut warnings = Vec::new();
+        let vars = map(vec![
+            (
+                "puuid",
+                map(vec![
+                    ("__op", "op://Private/gary/puuid".into()),
+                    ("account", "my.1password.com".into()),
+                ]),
+            ),
+            ("token", map(vec![("__keychain", "svc".into())])),
+        ]);
+        let got = super::parse("x", &vars, &mut warnings);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(got[0].0, "puuid");
+        assert_eq!(got[0].1.value, "op://Private/gary/puuid", "never the secret");
+        assert_eq!(
+            got[0].1.secret,
+            Some(SecretRef {
+                field: "vars",
+                reference: "op://Private/gary/puuid".into(),
+                account: Some("my.1password.com".into()),
+            })
+        );
+        assert_eq!(
+            got[1].1.secret.as_ref().map(|s| s.reference.as_str()),
+            Some("keychain:svc")
+        );
     }
 }

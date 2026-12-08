@@ -29,6 +29,8 @@
 //!       type = 'postgres', host = 'db.internal', user = 'me', database = 'app',
 //!       label = 'PROD', color = 'error',     -- badge by the name; error/warn/ok/info/hint or '#hex'
 //!       production = true,                    -- confirm before anything that changes data
+//!       mcp = 'saved',                        -- LLM clients (squeal --mcp) may run its saved
+//!                                             -- queries; 'read'/'write' allow more (settings/mcp.rs)
 //!       password = squeal.op('op://prod/db/pw'), -- read with 1Password's `op` on first connect
 //!                                                 -- (url/host/port/user/database/path work too)
 //!                                                 -- squeal.op(ref, 'my.1password.com'): from that account
@@ -46,6 +48,7 @@
 
 pub mod connection;
 pub mod look;
+pub mod mcp;
 pub mod uri;
 pub mod vars;
 pub mod write;
@@ -189,6 +192,8 @@ pub struct Settings {
     pub hide_tabs: bool,
     /// `vars = { … }` in `connections` (`vars.rs`): see `vars_for`.
     pub vars: vars::ConnVars,
+    /// `mcp = { … }`, and each connection's `mcp = …` (`mcp.rs`).
+    pub mcp: mcp::McpSettings,
 }
 
 impl Settings {
@@ -477,12 +482,16 @@ pub fn parse(params: &[Value]) -> Loaded {
         }
         s.keys.sort();
     }
+    if let Some(v) = get(root, "mcp") {
+        mcp::parse_top(v, &mut s.mcp, &mut s.warnings);
+    }
     if let Some(conns) = get(root, "connections") {
         walk(
             as_map(conns),
             &mut Vec::new(),
             &mut s.connections,
             &mut s.vars,
+            &mut s.mcp.access,
             &mut s.warnings,
             "",
         );
@@ -498,6 +507,8 @@ pub fn parse(params: &[Value]) -> Loaded {
         &mut Vec::new(),
         &mut squeal,
         &mut squeal_vars,
+        // Only config.lua says what's exposed (the form rewrites connections.lua).
+        &mut Default::default(),
         &mut s.warnings,
         "connections.lua: ",
     );

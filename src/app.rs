@@ -111,6 +111,10 @@ pub struct App {
     /// (read from the state dir on first use).
     pending_vars: Option<ask::PendingVars>,
     remembered: Option<ask::Remembered>,
+    /// A run waiting on secrets in its connection's `vars`, and the ones
+    /// read so far (by `SecretRef::key`; never written or logged).
+    waiting_secrets: Option<ask::WaitingSecrets>,
+    var_secrets: HashMap<String, String>,
     /// The form to ask for them (the workspace takes it).
     pub vars_request: Option<crate::vars::form::VarsForm>,
     /// ⌘⇧S's form, for the workspace to show.
@@ -188,11 +192,13 @@ impl App {
             saved_seq: 0,
             saved_show: None,
             focus_right: false,
+            zoom_request: false,
             pending_save: None,
             pending_vars: None,
             remembered: None,
+            waiting_secrets: None,
+            var_secrets: HashMap::new(),
             vars_request: None,
-            zoom_request: false,
             save_form_request: None,
             window_request: None,
             hide_request: None,
@@ -262,6 +268,11 @@ impl App {
         set_completion(&self.nvim, "inspector_subs", &["window".to_string()]);
         set_completion(
             &self.nvim,
+            "mcp_subs",
+            &["on".to_string(), "off".to_string(), "status".to_string()],
+        );
+        set_completion(
+            &self.nvim,
             "saved_subs",
             &["toggle".to_string(), "hide".to_string()],
         );
@@ -316,6 +327,7 @@ impl App {
                 self.settings = s;
                 self.settings_loaded = true;
                 self.settings_seq += 1;
+                self.mcp_settings_changed();
                 self.send_connection_names();
                 self.setup_scratch();
                 self.apply_look();
@@ -345,11 +357,22 @@ impl App {
                 self.settings = s;
                 self.settings_loaded = true;
                 self.settings_seq += 1;
+                self.mcp_settings_changed();
                 if first && !self.restore_session() {
                     self.launcher_request = true;
                 }
             }
             Loaded::Error(e) => self.nvim.echo(&format!("config.lua: {e}"), "ErrorMsg"),
+        }
+    }
+
+    /// Hand the MCP server the settings (it may start or stop with them).
+    fn mcp_settings_changed(&self) {
+        if cfg!(test) {
+            return;
+        }
+        if let Some(msg) = crate::mcp::settings_changed(&self.settings) {
+            self.nvim.echo(&msg, "Normal");
         }
     }
 

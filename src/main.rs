@@ -12,7 +12,8 @@
 //!   SQUEAL_STATE_DIR=~/.local/state/squeal  scratch pads, session.json (default $XDG_STATE_HOME/squeal)
 //!   SQUEAL_EXT=0                      let nvim draw cmdline/pum/messages in the grid
 //!   SQUEAL_NVIM=/path/to/nvim         nvim binary
-//! Any CLI args are passed through to nvim (files, -u, ...).
+//! Any CLI args are passed through to nvim (files, -u, ...), except
+//! `squeal --mcp`: the MCP server for an LLM client, over stdio (`mcp.rs`).
 
 mod app;
 mod bundle;
@@ -29,6 +30,7 @@ mod layout;
 #[cfg(test)]
 mod live_tests;
 mod log;
+mod mcp;
 mod menu;
 mod overlay;
 mod panes;
@@ -53,6 +55,9 @@ use rpc::Incoming;
 use view::{NvimView, UiMsg};
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        std::process::exit(mcp::shim::run());
+    }
     bundle::fix_env();
     // Old macOS passes `-psn_…` to apps started from Finder.
     let args: Vec<String> = std::env::args()

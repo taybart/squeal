@@ -180,6 +180,7 @@ fn asks_for_variables_then_runs() {
             crate::settings::vars::Setting {
                 value: "1".into(),
                 choices: vec![choice("1", Some("first")), choice("2", None)],
+                secret: None,
             },
         )],
     );

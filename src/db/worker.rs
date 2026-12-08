@@ -142,6 +142,11 @@ pub enum Job {
         host: Option<String>,
         password: String,
     },
+    /// Secrets in a connection's `vars` that a query uses; `SecretsRead`
+    /// answers. Read through the same cache as connections' secrets.
+    ReadSecrets {
+        refs: Vec<crate::secrets::SecretRef>,
+    },
 }
 
 #[derive(Debug)]
@@ -199,6 +204,8 @@ pub enum JobResult {
     },
     /// The reference for a stored password.
     Stored(Result<String, String>),
+    /// `ReadSecrets`' values, by `SecretRef::key`.
+    SecretsRead(Result<HashMap<String, String>, String>),
     /// Rows for `Job::More`.
     Page {
         id: u64,
@@ -385,6 +392,28 @@ impl Worker {
     }
 }
 
+/// Pools for code that runs its own async tasks (the MCP server): opened
+/// on first use and cached by connection like a worker's, with the same
+/// shared secrets (so 1Password isn't asked twice), but pools of their own.
+/// Use them from one long-lived runtime: a pool belongs to the one it
+/// opened on.
+#[derive(Clone, Default)]
+pub struct Pools(Cache);
+
+impl Pools {
+    pub async fn driver(&self, conn: &Connection) -> Result<Arc<dyn Driver>, String> {
+        driver(conn, &self.0).await
+    }
+
+    /// Secrets (a connection's `vars`), through the shared cache.
+    pub async fn read_secrets(
+        &self,
+        refs: &[crate::secrets::SecretRef],
+    ) -> Result<HashMap<String, String>, String> {
+        crate::secrets::read_all(refs, &self.0.secrets).await
+    }
+}
+
 async fn forget(conn: &Connection, cache: &Cache) {
     cache.close_streams(&conn.name);
     cache.drivers.lock().await.remove(&conn.name);
@@ -511,6 +540,9 @@ async fn run_one(job: Job, cache: &Cache) -> JobResult {
     match job {
         Job::Script { .. } => unreachable!("handled by run"),
         Job::Forget { .. } | Job::Close { .. } => unreachable!("handled by the receive loop"),
+        Job::ReadSecrets { refs } => {
+            JobResult::SecretsRead(crate::secrets::read_all(&refs, &cache.secrets).await)
+        }
         Job::More { id } => JobResult::Page {
             id,
             result: cache.more(id).await,

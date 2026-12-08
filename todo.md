@@ -37,6 +37,7 @@
 - [x] scratch pads should live in ~/.local/state or somewhere (probably not ~/.cache because they are long lived session scripts) that isn't XDG_CONFIG
     - [x] maybe add config entry for where it is with a default (`scratch = { dir = … }`)
 - [x] prefix folder name for connections so acme { local, prod } becomes acme:local, acme:prod in the connection picker and makes it so you can name "prod" connections "prod" without conflicting each other
+- [ ] connection form, copy to clipboard and open settings
 
 # UI
 - [x] put status in title bar or in a new bottom most bar (gpui status bar: connection state, edits, query time; title starts with the connection)
@@ -44,6 +45,7 @@
 - [x] a row inspector panel
 - [x] organize connections into folders (nested tables; launcher folder column, menu submenus, form folder row)
 - [x] checkbox to toggle between uri and connection by parts (username, database, host, port, etc)
+
 - [x] instead of starting on neovim with connection as a sidebar. fuzzy search connections with conn info aside from the name in the results. hitting `:` would start how we currently start (the user is likely trying to edit a file or the settings)
 - [x] maybe allow panels to be their own windows (`:Squeal <pane> window`, "Pop out" on right-click, View menu)
     - [x] row inspector
@@ -57,6 +59,7 @@
 - [x] remember previous session conenctions scratch pads etc
 - [x] <c-w><space> to fuzzy find pane/window you want to nav to
 - [x] :bd to close pane/window you are on (if not main window)
+- [ ] title bar should reflect zoomed state so its obvious you are zoomed
 
 # bugs
 - [x] when the results table is saved, it scrolls to the bottom right instead of staying where it is

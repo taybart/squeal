@@ -630,6 +630,41 @@ impl Driver for PgDriver {
         r
     }
 
+    async fn read_only(
+        &self,
+        statements: &[String],
+        max_rows: Option<usize>,
+        timeout: std::time::Duration,
+    ) -> DbResult<Vec<QueryResult>> {
+        let mut c = self.pool.acquire().await.map_err(|e| e.to_string())?;
+        let begin = format!(
+            "begin read only; set local statement_timeout = {}",
+            timeout.as_millis()
+        );
+        execute_raw(&mut c, &begin)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let mut failed = None;
+        for sql in statements {
+            match query_on(&mut c, sql, max_rows).await {
+                Ok(r) => out.push(r),
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        if execute_raw(&mut c, "rollback").await.is_err() {
+            // Couldn't end the transaction: never hand this connection out again.
+            drop(c.detach());
+        }
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(out),
+        }
+    }
+
     async fn tables(&self) -> DbResult<Vec<TableRef>> {
         let rows: Vec<(String, String)> = sqlx::query_as(
             "select table_schema::text, table_name::text from information_schema.tables \
