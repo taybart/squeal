@@ -5,7 +5,9 @@
 //! - connect: `y` allow for the session, `n` deny.
 //! - write: the SQL (highlighted, `j`/`k` scroll), what it changes, and the
 //!   saved query it came from. `y` run, `n` deny, `e` deny and open it in
-//!   a tab to look at (and run yourself, if you want).
+//!   a tab to look at (and run yourself, if you want), `d` dry run: run it
+//!   in a transaction and roll back, to see what it would change
+//!   (`mcp/dry.rs`).
 //! - raise: config.lua gave a connection more access than you confirmed.
 //!   `y` allow, `n` keep the old level.
 //!
@@ -15,7 +17,7 @@ mod paint;
 #[cfg(test)]
 mod tests;
 
-use crate::mcp::approvals::{Answer, Ask, Request};
+use crate::mcp::approvals::{Answer, Ask, Dry, Request};
 use crate::settings::Connection;
 use crate::splash::{Line, Tone};
 
@@ -31,6 +33,13 @@ pub struct ApprovalView {
     pub production: bool,
     pub label: Option<String>,
     pub color: Option<String>,
+}
+
+/// What a key in the dialog does.
+#[derive(Debug, PartialEq)]
+pub enum Press {
+    Answer(Answer),
+    DryRun,
 }
 
 /// Rows that aren't the body: border+title, blank, …, blank, hints, border.
@@ -50,11 +59,13 @@ impl ApprovalView {
         }
     }
 
-    pub fn key(&mut self, key: &str) -> Option<Answer> {
+    pub fn key(&mut self, key: &str) -> Option<Press> {
+        let write = matches!(self.req.ask, Ask::Write { .. });
         match key {
-            "y" | "Y" => Some(Answer::Allow),
-            "n" | "N" | "<Esc>" => Some(Answer::Deny),
-            "e" if matches!(self.req.ask, Ask::Write { .. }) => Some(Answer::Edit),
+            "y" | "Y" => Some(Press::Answer(Answer::Allow)),
+            "n" | "N" | "<Esc>" => Some(Press::Answer(Answer::Deny)),
+            "e" if write => Some(Press::Answer(Answer::Edit)),
+            "d" if write && self.req.dry != Some(Dry::Running) => Some(Press::DryRun),
             "j" | "<Down>" | "<C-e>" => {
                 self.scroll = (self.scroll + 1).min(self.max_scroll());
                 None
@@ -140,6 +151,18 @@ impl ApprovalView {
                 if let Some(name) = saved {
                     out.push(vec![muted("saved query  "), (name.clone(), Tone::Fg)]);
                 }
+                match &self.req.dry {
+                    None => {}
+                    Some(Dry::Running) => out.push(vec![muted("dry run      running…")]),
+                    Some(Dry::Done(Ok(s))) => out.push(vec![
+                        muted("dry run      "),
+                        (s.clone(), Tone::Ok),
+                        muted("  (rolled back)"),
+                    ]),
+                    Some(Dry::Done(Err(e))) => {
+                        out.push(vec![muted("dry run      "), (e.clone(), Tone::Error)])
+                    }
+                }
                 out.push(Vec::new());
                 out
             }
@@ -178,6 +201,9 @@ impl ApprovalView {
                     ("n", "deny".into()),
                     ("e", "open in a tab".into()),
                 ];
+                if self.req.dry != Some(Dry::Running) {
+                    h.push(("d", "dry run".into()));
+                }
                 if self.sql_lines().len() > self.sql_rows() {
                     h.push(("j/k", "scroll".into()));
                 }

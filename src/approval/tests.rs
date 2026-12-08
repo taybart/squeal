@@ -8,6 +8,7 @@ fn req(ask: Ask) -> Request {
         client: "claude-code".into(),
         ask,
         when: "14:03:12".into(),
+        dry: None,
     }
 }
 
@@ -56,11 +57,15 @@ fn a_write_shows_what_it_changes_and_its_sql() {
 #[test]
 fn keys_answer_and_esc_is_no() {
     let mut v = write(&["delete from t"]);
-    assert_eq!(v.key("y"), Some(Answer::Allow));
-    assert_eq!(v.key("n"), Some(Answer::Deny));
-    assert_eq!(v.key("<Esc>"), Some(Answer::Deny));
-    assert_eq!(v.key("e"), Some(Answer::Edit));
+    assert_eq!(v.key("y"), Some(Press::Answer(Answer::Allow)));
+    assert_eq!(v.key("n"), Some(Press::Answer(Answer::Deny)));
+    assert_eq!(v.key("<Esc>"), Some(Press::Answer(Answer::Deny)));
+    assert_eq!(v.key("e"), Some(Press::Answer(Answer::Edit)));
+    assert_eq!(v.key("d"), Some(Press::DryRun));
     assert_eq!(v.key("x"), None);
+    // Not again while one's running.
+    v.req.dry = Some(crate::mcp::approvals::Dry::Running);
+    assert_eq!(v.key("d"), None);
     // `e` is only for writes.
     let mut c = ApprovalView::new(
         req(Ask::Connect {
@@ -71,6 +76,7 @@ fn keys_answer_and_esc_is_no() {
         None,
     );
     assert_eq!(c.key("e"), None);
+    assert_eq!(c.key("d"), None);
 }
 
 #[test]
@@ -122,4 +128,21 @@ fn highlighting() {
     assert!(tones.contains(&("'it''s'", &Tone::Ok)));
     assert_eq!(tones.last().unwrap(), &("-- why", &Tone::Muted));
     assert_eq!(text(&l), "update t set note = 'it''s' -- why");
+}
+
+#[test]
+fn the_dry_run_shows_under_the_summary() {
+    use crate::mcp::approvals::Dry;
+    let mut v = write(&["delete from t"]);
+    let line = |v: &ApprovalView| v.head().iter().map(text).find(|l| l.starts_with("dry run"));
+    assert_eq!(line(&v), None);
+    v.req.dry = Some(Dry::Running);
+    assert_eq!(line(&v).unwrap(), "dry run      running…");
+    assert!(!v.hints().iter().any(|(k, _)| *k == "d"));
+    v.req.dry = Some(Dry::Done(Ok("delete · t: 3 rows".into())));
+    assert_eq!(
+        line(&v).unwrap(),
+        "dry run      delete · t: 3 rows  (rolled back)"
+    );
+    assert!(v.hints().iter().any(|(k, _)| *k == "d"), "can run again");
 }

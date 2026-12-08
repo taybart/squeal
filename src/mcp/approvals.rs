@@ -54,6 +54,15 @@ pub struct Request {
     pub ask: Ask,
     /// `HH:MM:SS`.
     pub when: String,
+    /// A write's dry run (`dry.rs`), once you've asked for one.
+    pub dry: Option<Dry>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Dry {
+    Running,
+    /// What it would change, or why it couldn't run.
+    Done(Result<String, String>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,6 +126,7 @@ fn push(client: &str, ask: Ask, wait: bool) -> (u64, Option<oneshot::Receiver<An
             client: client.to_string(),
             ask,
             when: now(),
+            dry: None,
         },
         replies: if wait { vec![tx] } else { Vec::new() },
     });
@@ -169,6 +179,22 @@ pub(super) fn drop_raises(keep: impl Fn(&str, Access) -> bool) {
         Ask::Raise { conn, to, .. } => keep(conn, *to),
         _ => true,
     });
+}
+
+/// Set request `id`'s dry run; false if it's not waiting any more.
+pub(super) fn set_dry(id: u64, dry: Dry) -> bool {
+    let found = {
+        let mut q = QUEUE.lock().unwrap();
+        match q.waiting.iter_mut().find(|w| w.req.id == id) {
+            Some(w) => {
+                w.req.dry = Some(dry);
+                true
+            }
+            None => false,
+        }
+    };
+    super::activity::changed();
+    found
 }
 
 /// Every request waiting, oldest first.

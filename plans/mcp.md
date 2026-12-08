@@ -185,7 +185,10 @@ The write preview:
    every write (`execute`, saved writes: `y` run, `n` deny, `e` open in a
    tab), and access raises checked against `<state dir>/mcp/access.json`.
    Production stays locked at read even with approvals.
-4. Dry run (postgres: run in a transaction, report rows, roll back).
+4. **Done.** Dry run, `d` on a write waiting on you: `begin`, the
+   statements, `rollback`, on postgres and sqlite (both undo schema
+   changes too). Statements that end a transaction are refused for it.
+   Not undone: sequences, and anything outside the database.
 
 ## Open questions
 

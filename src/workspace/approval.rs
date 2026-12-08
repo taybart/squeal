@@ -4,7 +4,7 @@
 
 use super::{Action, Workspace};
 use crate::app::App;
-use crate::approval::ApprovalView;
+use crate::approval::{ApprovalView, Press};
 use crate::mcp::approvals::{self, Answer, Ask};
 
 impl Workspace {
@@ -20,9 +20,13 @@ impl Workspace {
             self.approval = None;
             return;
         };
-        if self.approval.as_ref().is_none_or(|a| a.req.id != first.id) {
-            let conn = app.settings.connection(first.ask.conn());
-            self.approval = Some(ApprovalView::new(first.clone(), pending.len(), conn));
+        match self.approval.as_mut() {
+            // Still the same one: take its news (a dry run's result), keep the scroll.
+            Some(a) if a.req.id == first.id => a.req = first.clone(),
+            _ => {
+                let conn = app.settings.connection(first.ask.conn());
+                self.approval = Some(ApprovalView::new(first.clone(), pending.len(), conn));
+            }
         }
         if pending.iter().any(|r| r.id > self.approval_seen) {
             self.approval_seen = pending.iter().map(|r| r.id).max().unwrap_or(0);
@@ -45,8 +49,13 @@ impl Workspace {
         let Some(a) = self.approval.as_mut() else {
             return Action::None;
         };
-        let Some(answer) = a.key(key) else {
-            return Action::None;
+        let answer = match a.key(key) {
+            None => return Action::None,
+            Some(Press::DryRun) => {
+                crate::mcp::dry_run(a.req.id);
+                return Action::None;
+            }
+            Some(Press::Answer(answer)) => answer,
         };
         let id = a.req.id;
         self.approval = None;

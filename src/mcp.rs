@@ -18,6 +18,7 @@
 mod activity;
 pub mod approvals;
 mod confirmed;
+mod dry;
 mod guard;
 mod render;
 mod saved;
@@ -158,6 +159,38 @@ fn apply_confirmed(st: &mut State) {
     let mut s = raw;
     s.mcp.access = c.effective(&s.mcp.access, on);
     st.settings = Some(Arc::new(s));
+}
+
+/// `d` on a write waiting on you: run it and roll back (`dry.rs`); the
+/// result lands on the request, and the dialog shows it.
+pub fn dry_run(id: u64) {
+    let Some(req) = approvals::pending().into_iter().find(|r| r.id == id) else {
+        return;
+    };
+    let approvals::Ask::Write {
+        conn, statements, ..
+    } = req.ask
+    else {
+        return;
+    };
+    if req.dry == Some(approvals::Dry::Running) {
+        return;
+    }
+    let settings = STATE.lock().unwrap().settings.clone();
+    approvals::set_dry(id, approvals::Dry::Running);
+    runtime().spawn(async move {
+        let result = match settings.as_ref().and_then(|s| s.connection(&conn).cloned()) {
+            None => Err(format!("no connection '{conn}' any more")),
+            Some(c) if c.production => Err("production: no writes, dry or not".into()),
+            Some(c) => {
+                let t = std::time::Duration::from_secs(
+                    settings.as_ref().map_or(30, |s| s.mcp.timeout_secs),
+                );
+                dry::run(&pools(), &c, &statements, t).await
+            }
+        };
+        approvals::set_dry(id, approvals::Dry::Done(result));
+    });
 }
 
 /// You answered a raise (`approvals::answer`).
