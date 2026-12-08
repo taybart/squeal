@@ -53,7 +53,14 @@ pub(super) fn changed() {
 
 /// Newest first.
 pub fn recent(n: usize) -> Vec<Activity> {
-    LOG.lock().unwrap().calls.iter().rev().take(n).cloned().collect()
+    LOG.lock()
+        .unwrap()
+        .calls
+        .iter()
+        .rev()
+        .take(n)
+        .cloned()
+        .collect()
 }
 
 /// (client, last seen), most recent first.
@@ -105,7 +112,11 @@ pub(super) fn outcome(result: &Result<Value, String>, ms: u128) -> String {
             return Some(format!("{n} affected"));
         }
         let n = v.get("row_count").and_then(Value::as_u64)?;
-        let more = if v["truncated"] == Value::Bool(true) { "+" } else { "" };
+        let more = if v["truncated"] == Value::Bool(true) {
+            "+"
+        } else {
+            ""
+        };
         Some(format!("{n}{more} row{}", if n == 1 { "" } else { "s" }))
     };
     let body = match v {
@@ -113,7 +124,11 @@ pub(super) fn outcome(result: &Result<Value, String>, ms: u128) -> String {
         Value::Array(items) => match items.first().and_then(one) {
             Some(first) if items.len() > 1 => format!("{} results, first {first}", items.len()),
             Some(first) => first,
-            None => format!("{} item{}", items.len(), if items.len() == 1 { "" } else { "s" }),
+            None => format!(
+                "{} item{}",
+                items.len(),
+                if items.len() == 1 { "" } else { "s" }
+            ),
         },
         v => one(v)
             .or_else(|| v.get("results").and_then(one))
@@ -129,12 +144,18 @@ mod tests {
 
     #[test]
     fn summaries() {
-        assert_eq!(what("query", &json!({ "sql": "\n  select *\n from t" })), "select *");
+        assert_eq!(
+            what("query", &json!({ "sql": "\n  select *\n from t" })),
+            "select *"
+        );
         assert_eq!(what("describe", &json!({})), "tables");
         assert_eq!(what("run_saved", &json!({ "name": "orders" })), "orders");
         let rows = json!({ "row_count": 5, "truncated": true });
         assert_eq!(outcome(&Ok(rows), 3), "5+ rows · 3 ms");
-        assert_eq!(outcome(&Ok(json!({ "rows_affected": 1 })), 2), "1 affected · 2 ms");
+        assert_eq!(
+            outcome(&Ok(json!({ "rows_affected": 1 })), 2),
+            "1 affected · 2 ms"
+        );
         assert_eq!(outcome(&Ok(json!(["a", "b"])), 1), "2 items · 1 ms");
         assert_eq!(outcome(&Err("refused: no\nmore".into()), 1), "refused: no");
     }

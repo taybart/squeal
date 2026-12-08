@@ -26,6 +26,10 @@ impl NvimView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // An MCP request waiting on you: answered with keys, clicks do nothing.
+        if self.ws.approval.is_some() {
+            return;
+        }
         // A click takes <C-w><Space>'s labels and the key help down (and
         // does what it does).
         self.ws.picker = None;

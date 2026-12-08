@@ -171,7 +171,14 @@ impl StatusBar {
             }
             if self.mcp {
                 // Its dot in the ok color.
-                p.text(window, cx, 0, x + rw - 1, "●", TextStyle::fg(t.badge_color(Some("ok"))));
+                p.text(
+                    window,
+                    cx,
+                    0,
+                    x + rw - 1,
+                    "●",
+                    TextStyle::fg(t.badge_color(Some("ok"))),
+                );
             }
         }
         let end = if rw > 0 && rw + 20 < cols {

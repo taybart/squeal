@@ -346,7 +346,10 @@ mod tests {
         both.list[0].conn = Some("lite".into());
         let mut notes = tabs(&["notes.md"], 1);
         assert!(both.last_connected_closed(&notes));
-        assert!(!notes.last_connected_closed(&tabs(&[], 1)), "none were connected");
+        assert!(
+            !notes.last_connected_closed(&tabs(&[], 1)),
+            "none were connected"
+        );
         // Another tab on a connection is still there.
         notes.list[0].conn = Some("pg".into());
         assert!(!both.last_connected_closed(&notes));

@@ -16,6 +16,8 @@
 //! plans/mcp.md has the rest (approvals, the splash screen).
 
 mod activity;
+pub mod approvals;
+mod confirmed;
 mod guard;
 mod render;
 mod saved;
@@ -24,9 +26,9 @@ pub mod shim;
 mod tests;
 mod tools;
 
-pub use activity::{watch, Activity};
 use crate::db::worker::Pools;
 use crate::settings::Settings;
+pub use activity::{watch, Activity};
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -40,7 +42,12 @@ pub fn socket_path() -> PathBuf {
 const MAX_REQUEST: u64 = 1 << 20;
 
 struct State {
+    /// What calls use: config.lua's, with each connection's access held
+    /// to what you've confirmed (`confirmed.rs`).
     settings: Option<Arc<Settings>>,
+    /// config.lua's as loaded.
+    raw: Option<Settings>,
+    confirmed: Option<confirmed::Confirmed>,
     /// `:Squeal mcp on|off`, over config.lua's `enabled` for the session.
     forced: Option<bool>,
     listening: Option<tokio::task::AbortHandle>,
@@ -50,6 +57,8 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State {
     settings: None,
+    raw: None,
+    confirmed: None,
     forced: None,
     listening: None,
     error: None,
@@ -134,8 +143,30 @@ fn pools() -> Pools {
 /// changed something, for the window to show.
 pub fn settings_changed(s: &Settings) -> Option<String> {
     let mut st = STATE.lock().unwrap();
-    st.settings = Some(Arc::new(s.clone()));
+    st.raw = Some(s.clone());
     reconcile(&mut st)
+}
+
+/// The settings calls use: `raw`'s, access held to what's confirmed. A
+/// raise is asked about while the server is on.
+fn apply_confirmed(st: &mut State) {
+    let Some(raw) = st.raw.clone() else {
+        return;
+    };
+    let on = st.listening.is_some();
+    let c = st.confirmed.get_or_insert_with(Default::default);
+    let mut s = raw;
+    s.mcp.access = c.effective(&s.mcp.access, on);
+    st.settings = Some(Arc::new(s));
+}
+
+/// You answered a raise (`approvals::answer`).
+fn raise_answered(conn: &str, to: crate::settings::mcp::Access, allowed: bool) {
+    let mut st = STATE.lock().unwrap();
+    st.confirmed
+        .get_or_insert_with(Default::default)
+        .answered(conn, to, allowed);
+    apply_confirmed(&mut st);
 }
 
 /// `:Squeal mcp on|off`, for this session.
@@ -196,10 +227,12 @@ fn reconcile(st: &mut State) -> Option<String> {
             }
             let _ = std::fs::remove_file(socket_path());
             st.error = None;
+            approvals::reset();
             Some("mcp: off".into())
         }
         _ => None,
     };
+    apply_confirmed(st);
     // Exposed connections may have changed even when nothing started.
     activity::changed();
     msg
@@ -270,11 +303,18 @@ async fn handle(line: &str) -> Result<Value, String> {
     let tool = req["tool"].as_str().ok_or("bad request: no tool")?;
     let client = req["client"].as_str().unwrap_or("unknown").to_string();
     let empty = json!({});
-    let args = req.get("arguments").filter(|a| a.is_object()).unwrap_or(&empty);
+    let args = req
+        .get("arguments")
+        .filter(|a| a.is_object())
+        .unwrap_or(&empty);
     let start = std::time::Instant::now();
     let result = call(tool, &client, args).await;
     activity::record(Activity {
-        when: crate::log::now().split(' ').nth(1).unwrap_or("").to_string(),
+        when: crate::log::now()
+            .split(' ')
+            .nth(1)
+            .unwrap_or("")
+            .to_string(),
         client,
         tool: tool.to_string(),
         conn: args["connection"].as_str().unwrap_or("").to_string(),
@@ -297,6 +337,7 @@ async fn call(tool: &str, client: &str, args: &Value) -> Result<Value, String> {
         pools: pools(),
         scripts: crate::commands::Scripts::from_env(),
         client: client.to_string(),
+        answer: None,
     };
     tools::call(&ctx, tool, args).await
 }

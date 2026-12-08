@@ -106,7 +106,12 @@ pub async fn prepare(
     let saved = saved_for(ctx, conn)
         .into_iter()
         .find(|s| s.name == want)
-        .ok_or_else(|| format!("no saved query '{name}' for '{}' (see list_saved)", conn.name))?;
+        .ok_or_else(|| {
+            format!(
+                "no saved query '{name}' for '{}' (see list_saved)",
+                conn.name
+            )
+        })?;
     let text = std::fs::read_to_string(&saved.path).map_err(|e| e.to_string())?;
     let stmts: Vec<String> = crate::sql::statements(&text)
         .into_iter()

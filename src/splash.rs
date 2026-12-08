@@ -39,6 +39,8 @@ pub enum Tone {
     Fg,
     Muted,
     Accent,
+    /// SQL strings in the approval dialog.
+    Ok,
     Error,
     /// A connection's badge in its color (`'error'`, `'#rrggbb'`…), or red
     /// for production.
@@ -180,7 +182,10 @@ impl Splash {
         // Off: nothing, unless it failed to start.
         if !s.on {
             if let Some(e) = &s.error {
-                out.push(vec![("couldn't start: ".into(), Tone::Error), (e.clone(), Tone::Error)]);
+                out.push(vec![
+                    ("couldn't start: ".into(), Tone::Error),
+                    (e.clone(), Tone::Error),
+                ]);
             }
             return out;
         }

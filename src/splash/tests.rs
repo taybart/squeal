@@ -67,9 +67,19 @@ fn clicks_hit_the_buttons_where_theyre_drawn() {
     let y = rr + g.buttons_y + 1;
     assert_eq!(s.click(rc + g.mcp.0 + 1, y), SplashOutcome::ToggleMcp);
     assert_eq!(s.selected, Button::Mcp);
-    assert_eq!(s.click(rc + g.connect.0, rr + g.buttons_y), SplashOutcome::Connect);
-    assert_eq!(s.click(rc + g.connect.0 + g.connect.1, y), SplashOutcome::None, "the gap");
-    assert_eq!(s.click(rc + g.connect.0, rr + g.buttons_y + 3), SplashOutcome::None);
+    assert_eq!(
+        s.click(rc + g.connect.0, rr + g.buttons_y),
+        SplashOutcome::Connect
+    );
+    assert_eq!(
+        s.click(rc + g.connect.0 + g.connect.1, y),
+        SplashOutcome::None,
+        "the gap"
+    );
+    assert_eq!(
+        s.click(rc + g.connect.0, rr + g.buttons_y + 3),
+        SplashOutcome::None
+    );
     assert_eq!(s.click(0, 0), SplashOutcome::None, "left of the editor");
     // Side by side, centered, inside the rect.
     assert!(g.connect.0 + g.connect.1 < g.mcp.0);
@@ -82,7 +92,10 @@ fn off_is_empty_and_on_shows_status() {
     assert!(off.body(76).is_empty());
     assert_eq!(off.mcp_label(), "mcp  off   m");
 
-    let failed = splash(Snapshot { error: Some("another squeal is already serving mcp".into()), ..Default::default() });
+    let failed = splash(Snapshot {
+        error: Some("another squeal is already serving mcp".into()),
+        ..Default::default()
+    });
     assert!(text(&failed.body(76)[0]).contains("couldn't start: another squeal"));
 
     let s = splash(on());
@@ -91,11 +104,20 @@ fn off_is_empty_and_on_shows_status() {
     assert_eq!(body[1], "exposed     pg dev (write)  pg prod PROD (read)");
     assert!(body[2].starts_with("clients     claude-code 2.1  last call 14:02:11"));
     assert_eq!(body[3], "");
-    assert!(body[4].starts_with("14:03:00  query      pg dev         select count(*) from orde…"), "{}", body[4]);
+    assert!(
+        body[4].starts_with("14:03:00  query      pg dev         select count(*) from orde…"),
+        "{}",
+        body[4]
+    );
     assert!(body[4].ends_with("1 row · 2 ms"));
     assert!(body[4].chars().count() <= 76, "{}", body[4]);
     // Production's badge is red whatever its color.
-    let badge = s.body(76)[1].iter().find(|(t, _)| t == " PROD").unwrap().1.clone();
+    let badge = s.body(76)[1]
+        .iter()
+        .find(|(t, _)| t == " PROD")
+        .unwrap()
+        .1
+        .clone();
     assert_eq!(badge, Tone::Badge(Some("error".into()), true));
 }
 
@@ -113,11 +135,14 @@ fn exposed_wraps_under_its_label() {
         .collect();
     let s = splash(snap);
     let body: Vec<String> = s.body(60).iter().map(text).collect();
-    let exposed: Vec<&String> = body.iter().skip(1).take_while(|l| !l.starts_with("clients")).collect();
+    let exposed: Vec<&String> = body
+        .iter()
+        .skip(1)
+        .take_while(|l| !l.starts_with("clients"))
+        .collect();
     assert!(exposed.len() > 1, "{body:?}");
     for l in &exposed {
         assert!(l.chars().count() <= 60, "{l}");
     }
     assert!(exposed[1].starts_with(&" ".repeat(12)));
 }
-

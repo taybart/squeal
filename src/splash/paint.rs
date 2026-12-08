@@ -34,7 +34,10 @@ impl Splash {
         ] {
             let selected = self.selected == button;
             let b = Bounds::new(
-                point(p.origin.x + cw * x as f32, p.origin.y + ch * (g.buttons_y as f32 + 0.25)),
+                point(
+                    p.origin.x + cw * x as f32,
+                    p.origin.y + ch * (g.buttons_y as f32 + 0.25),
+                ),
                 size(cw * w as f32, ch * 2.5),
             );
             if selected {
@@ -42,7 +45,11 @@ impl Splash {
                     gpui::fill(b, hsla(blend(t.title, t.bg, 0.16))).corner_radii(px(6.0)),
                 );
             }
-            let edge = if selected { t.title } else { blend(t.fg, t.bg, 0.3) };
+            let edge = if selected {
+                t.title
+            } else {
+                blend(t.fg, t.bg, 0.3)
+            };
             window.paint_quad(
                 gpui::outline(b, hsla(edge), gpui::BorderStyle::Solid).corner_radii(px(6.0)),
             );
@@ -57,11 +64,25 @@ impl Splash {
                     let state = state.trim();
                     p.text(window, cx, y, x + 2, mcp, TextStyle::bold(t.fg));
                     let color = if self.mcp.on { ok } else { t.comment };
-                    p.text(window, cx, y, x + 2 + mcp.len() + 2, state, TextStyle::bold(color));
+                    p.text(
+                        window,
+                        cx,
+                        y,
+                        x + 2 + mcp.len() + 2,
+                        state,
+                        TextStyle::bold(color),
+                    );
                 }
                 Button::Connect => p.text(window, cx, y, x + 2, name, TextStyle::bold(t.fg)),
             }
-            p.text(window, cx, y, x + w - 2 - key.len(), key, TextStyle::fg(t.comment));
+            p.text(
+                window,
+                cx,
+                y,
+                x + w - 2 - key.len(),
+                key,
+                TextStyle::fg(t.comment),
+            );
         }
 
         let body = self.body(g.body_w);
@@ -78,6 +99,7 @@ impl Splash {
                     Tone::Fg => TextStyle::fg(t.fg),
                     Tone::Muted => TextStyle::fg(t.comment),
                     Tone::Accent => TextStyle::fg(t.title),
+                    Tone::Ok => TextStyle::fg(ok),
                     Tone::Error => TextStyle::fg(t.error),
                     Tone::Badge(color, production) => {
                         let c = match production {
@@ -94,12 +116,22 @@ impl Splash {
 
         // "c connect   m mcp on   e editor   : command", centered.
         let hints = self.hints();
-        let len: usize = hints.iter().map(|(k, w)| k.len() + 1 + w.len()).sum::<usize>()
+        let len: usize = hints
+            .iter()
+            .map(|(k, w)| k.len() + 1 + w.len())
+            .sum::<usize>()
             + 3 * (hints.len() - 1);
         let mut x = cols.saturating_sub(len) / 2;
         for (k, what) in hints {
             p.text(window, cx, g.hint_y, x, k, TextStyle::bold(t.title));
-            p.text(window, cx, g.hint_y, x + k.len() + 1, what, TextStyle::fg(t.comment));
+            p.text(
+                window,
+                cx,
+                g.hint_y,
+                x + k.len() + 1,
+                what,
+                TextStyle::fg(t.comment),
+            );
             x += k.len() + 1 + what.len() + 3;
         }
     }

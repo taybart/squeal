@@ -280,6 +280,77 @@ pub fn first_keyword(sql: &str) -> Option<String> {
     }
 }
 
+/// A statement in a few words for an approval: its kind and the table it
+/// changes, `update · orders`, `drop table · public.t`, `insert · logs`;
+/// just the kind when there's no table to name (`begin`, `vacuum`).
+pub fn summary(sql: &str) -> String {
+    let Some(toks) = tokens(sql) else {
+        return "unreadable statement".into();
+    };
+    let word = |i: usize| match toks.get(i) {
+        Some(Tok::Ident(id)) if !id.quoted => Some(id.text.to_ascii_lowercase()),
+        _ => None,
+    };
+    // `name` or `schema.name` starting at `i`.
+    let name_at = |i: usize| -> Option<String> {
+        let Some(Tok::Ident(a)) = toks.get(i) else {
+            return None;
+        };
+        match (toks.get(i + 1), toks.get(i + 2)) {
+            (Some(Tok::Sym('.')), Some(Tok::Ident(b))) => Some(format!("{}.{}", a.text, b.text)),
+            _ => Some(a.text.clone()),
+        }
+    };
+    let after = |kw: &str, from: usize| -> Option<String> {
+        let at = (from..toks.len()).find(|&i| word(i).as_deref() == Some(kw))?;
+        name_at(at + 1)
+    };
+    let Some(first) = word(0) else {
+        return "statement".into();
+    };
+    let skip = |mut i: usize, words: &[&str]| {
+        while word(i).is_some_and(|w| words.contains(&w.as_str())) {
+            i += 1;
+        }
+        i
+    };
+    let (kind, table) = match first.as_str() {
+        "update" => (first.clone(), name_at(skip(1, &["only"]))),
+        "delete" => (first.clone(), after("from", 1)),
+        "insert" | "replace" | "merge" => (first.clone(), after("into", 1)),
+        "truncate" => (first.clone(), name_at(skip(1, &["table", "only"]))),
+        "create" | "alter" | "drop" => {
+            let at = skip(
+                1,
+                &[
+                    "or",
+                    "replace",
+                    "temp",
+                    "temporary",
+                    "unique",
+                    "materialized",
+                    "unlogged",
+                ],
+            );
+            let object = word(at).unwrap_or_default();
+            let name = skip(at + 1, &["if", "not", "exists", "concurrently"]);
+            (format!("{first} {object}"), name_at(name))
+        }
+        "with" => {
+            let kind = ["insert", "update", "delete", "merge"]
+                .into_iter()
+                .find(|k| (1..toks.len()).any(|i| word(i).as_deref() == Some(*k)))
+                .unwrap_or("with");
+            (format!("with … {kind}"), None)
+        }
+        _ => (first.clone(), None),
+    };
+    match table {
+        Some(t) => format!("{} · {t}", kind.trim_end()),
+        None => kind.trim_end().to_string(),
+    }
+}
+
 /// Whether a statement changes what tables or columns exist (create, alter,
 /// drop, rename…), so completion and the explorer should list them again.
 pub fn changes_schema(sql: &str) -> bool {
@@ -554,6 +625,34 @@ mod tests {
             "",
         ] {
             assert!(!opens_transaction(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn summaries_for_approvals() {
+        for (sql, want) in [
+            ("update orders set a = 1", "update · orders"),
+            (
+                "UPDATE ONLY public.orders SET a = 1",
+                "update · public.orders",
+            ),
+            ("delete from logs where id = 2", "delete · logs"),
+            ("insert into t (a) values (1)", "insert · t"),
+            ("truncate table audit", "truncate · audit"),
+            ("drop table if exists s.t", "drop table · s.t"),
+            (
+                "create unique index concurrently ix on t (a)",
+                "create index · ix",
+            ),
+            ("alter table users add column x int", "alter table · users"),
+            (
+                "with gone as (delete from t returning *) select * from gone",
+                "with … delete",
+            ),
+            ("begin", "begin"),
+            ("'oops", "unreadable statement"),
+        ] {
+            assert_eq!(summary(sql), want, "{sql}");
         }
     }
 

@@ -179,8 +179,13 @@ The write preview:
 2. **Done.** Splash screen (connect / mcp toggle, status + activity),
    statusbar `mcp ●`, `:Squeal home`. Not yet: the splash coming back
    when the last connected tab closes, and a menu item for the toggle.
-3. Approval window + connect approvals.
-4. `execute` and saved writes through approvals, with dry run.
+3. **Done.** Approvals as a dialog over the window (not a separate
+   window; squeal comes forward and posts a notification): connect
+   (per client and connection, for the session; `mcp.approve_connect`),
+   every write (`execute`, saved writes: `y` run, `n` deny, `e` open in a
+   tab), and access raises checked against `<state dir>/mcp/access.json`.
+   Production stays locked at read even with approvals.
+4. Dry run (postgres: run in a transaction, report rows, roll back).
 
 ## Open questions
 

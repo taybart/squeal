@@ -140,6 +140,14 @@ impl App {
         Ok(())
     }
 
+    /// A new tab on `conn` holding `sql` (an MCP write opened to look at).
+    pub fn open_sql_tab(&self, conn: &str, label: &str, sql: &str) {
+        self.nvim.exec_lua(
+            "require('squeal.tabs').open_text(...)",
+            vec![conn.into(), label.into(), sql.into()],
+        );
+    }
+
     /// No connection: the explorer empties, and the splash shows.
     pub(super) fn disconnect(&mut self) {
         self.active = None;

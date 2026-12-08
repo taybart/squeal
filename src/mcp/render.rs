@@ -74,8 +74,14 @@ mod tests {
     fn rows_and_counts() {
         let r = QueryResult {
             columns: vec![
-                ColumnMeta { name: "id".into(), type_name: "int".into() },
-                ColumnMeta { name: "note".into(), type_name: "text".into() },
+                ColumnMeta {
+                    name: "id".into(),
+                    type_name: "int".into(),
+                },
+                ColumnMeta {
+                    name: "note".into(),
+                    type_name: "text".into(),
+                },
             ],
             rows: vec![
                 vec![Cell::Int(1), Cell::Text("x".repeat(MAX_CELL + 5))],
@@ -87,10 +93,19 @@ mod tests {
         let v = result(&r);
         assert_eq!(v["columns"], json!(["id", "note"]));
         assert_eq!(v["rows"][1], json!([2, null]));
-        assert!(v["rows"][0][1].as_str().unwrap().ends_with(&format!("({} chars)", MAX_CELL + 5)));
-        assert_eq!((v["row_count"].clone(), v["truncated"].clone()), (json!(2), json!(true)));
+        assert!(v["rows"][0][1]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("({} chars)", MAX_CELL + 5)));
+        assert_eq!(
+            (v["row_count"].clone(), v["truncated"].clone()),
+            (json!(2), json!(true))
+        );
 
-        let w = result(&QueryResult { rows_affected: Some(3), ..Default::default() });
+        let w = result(&QueryResult {
+            rows_affected: Some(3),
+            ..Default::default()
+        });
         assert_eq!(w["rows_affected"], json!(3));
     }
 }

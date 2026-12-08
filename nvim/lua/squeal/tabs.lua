@@ -212,6 +212,23 @@ local function table_buf(conn, label, lines)
   return b
 end
 
+--- A new tab on `conn` holding `text` under its `-- squeal:` header: an
+--- MCP write you chose to look at instead of running (src/mcp/approvals.rs).
+--- Unwritten, and not a table tab, so nothing runs until you run it; it
+--- goes when closed, like a temp pad.
+function M.open_text(conn, label, text)
+  local b = vim.api.nvim_create_buf(true, false)
+  pcall(vim.api.nvim_buf_set_name, b, 'squeal://' .. conn .. '/' .. label)
+  vim.bo[b].buftype = 'nofile'
+  vim.bo[b].bufhidden = 'hide'
+  vim.bo[b].swapfile = false
+  local lines = { '-- squeal: ' .. conn }
+  vim.list_extend(lines, vim.split(text, '\n', { plain = true }))
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
+  vim.bo[b].filetype = 'sql'
+  M.switch(b)
+end
+
 -- Run a table tab's select, from its second line (under the header).
 local function run_table(b)
   if vim.api.nvim_get_current_buf() ~= b then return end

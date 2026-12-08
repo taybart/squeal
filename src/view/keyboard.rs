@@ -53,6 +53,12 @@ impl NvimView {
         };
         cx.stop_propagation();
         self.raised = false;
+        // An MCP request waiting on you has every key until it's answered.
+        if self.ws.approval.is_some() {
+            let action = self.ws.approval_key(&input, &mut self.app);
+            self.run_action(action, cx);
+            return;
+        }
         // <C-w><Space>'s labels are up: this key picks one (or cancels).
         if self.ws.picker.is_some() {
             let action = self.ws.picker_key(&input, &mut self.app);

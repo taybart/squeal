@@ -16,6 +16,7 @@
 //! `squeal --mcp`: the MCP server for an LLM client, over stdio (`mcp.rs`).
 
 mod app;
+mod approval;
 mod bundle;
 mod commands;
 mod context_menu;

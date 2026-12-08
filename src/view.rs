@@ -159,6 +159,10 @@ impl NvimView {
                             view.app.on_db(r);
                         }
                         view.ws.sync(&mut view.app);
+                        // An MCP request is waiting on you: squeal comes forward.
+                        if std::mem::take(&mut view.ws.approval_arrived) {
+                            cx.activate(true);
+                        }
                         if let Some(text) = view.ws.take_yank() {
                             view.yank(text, cx);
                         }

@@ -41,9 +41,7 @@ impl Workspace {
 
     /// It takes the editor's keys (not ⌘ ones: those are the app's).
     pub fn splash_takes_keys(&self) -> bool {
-        self.splash.is_some()
-            && self.focus == Focus::Editor
-            && self.layout.zoomed.is_none()
+        self.splash.is_some() && self.focus == Focus::Editor && self.layout.zoomed.is_none()
     }
 
     pub fn splash_key(&mut self, key: &str, app: &mut App) -> Action {
@@ -59,7 +57,8 @@ impl Workspace {
     pub fn splash_click(&mut self, col: usize, row: usize, app: &mut App) -> Option<Action> {
         self.place_splash();
         let r = self.layout.editor;
-        let inside = (r.col..r.col + r.cols).contains(&col) && (r.row..r.row + r.rows).contains(&row);
+        let inside =
+            (r.col..r.col + r.cols).contains(&col) && (r.row..r.row + r.rows).contains(&row);
         if !inside || self.layout.zoomed.is_some() {
             return None;
         }
@@ -111,9 +110,12 @@ impl Workspace {
             div()
                 .size_full()
                 .bg(gpui::rgb(t.bg))
-                .child(painter_canvas(font, m, point(px(pad), px(pad)), move |p, _, window, cx| {
-                    s.paint(p, window, cx, &t)
-                }))
+                .child(painter_canvas(
+                    font,
+                    m,
+                    point(px(pad), px(pad)),
+                    move |p, _, window, cx| s.paint(p, window, cx, &t),
+                ))
                 .into_any_element(),
         )
     }

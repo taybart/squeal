@@ -299,7 +299,10 @@ impl Driver for SqliteDriver {
             }
         }
         let _ = execute_raw(&mut c, "rollback").await;
-        if execute_raw(&mut c, "pragma query_only = off").await.is_err() {
+        if execute_raw(&mut c, "pragma query_only = off")
+            .await
+            .is_err()
+        {
             // Stuck read-only: never hand this connection out again.
             drop(c.detach());
         }

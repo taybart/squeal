@@ -4,6 +4,7 @@
 //! ```lua
 //! return {
 //!   mcp = { enabled = true, row_limit = 200, timeout = 30 },  -- start it with squeal
+//!         -- approve_connect = false: don't ask the first time a client uses a connection
 //!   connections = {
 //!     ['pg dev']  = { …, mcp = 'write' },  -- saved queries, reads, and writes
 //!     ['pg prod'] = { …, production = true, mcp = 'saved' },  -- only your saved reads
@@ -49,6 +50,8 @@ pub struct McpSettings {
     pub row_limit: usize,
     /// Seconds a tool call may run.
     pub timeout_secs: u64,
+    /// Ask before a client first uses a connection (each session).
+    pub approve_connect: bool,
     /// Each exposed connection's access, by full name. A connection that
     /// isn't here isn't listed.
     pub access: HashMap<String, Access>,
@@ -60,6 +63,7 @@ impl Default for McpSettings {
             enabled: false,
             row_limit: 200,
             timeout_secs: 30,
+            approve_connect: true,
             access: HashMap::new(),
         }
     }
@@ -76,6 +80,13 @@ pub(super) fn parse_top(v: &Value, s: &mut McpSettings, warnings: &mut Vec<Strin
         None | Some(Value::Nil) => {}
         Some(Value::Boolean(b)) => s.enabled = *b,
         Some(other) => warnings.push(format!("mcp.enabled: expected true or false, got {other}")),
+    }
+    match get(m, "approve_connect") {
+        None | Some(Value::Nil) => {}
+        Some(Value::Boolean(b)) => s.approve_connect = *b,
+        Some(other) => warnings.push(format!(
+            "mcp.approve_connect: expected true or false, got {other}"
+        )),
     }
     match get(m, "row_limit") {
         None | Some(Value::Nil) => {}
@@ -132,9 +143,7 @@ pub(super) fn parse_access(
 
 /// The access map for `names` given their raw values, for tests.
 #[cfg(test)]
-pub fn access_of(
-    entries: &[(&str, Value, bool)],
-) -> (HashMap<String, Access>, Vec<String>) {
+pub fn access_of(entries: &[(&str, Value, bool)]) -> (HashMap<String, Access>, Vec<String>) {
     let mut warnings = Vec::new();
     let mut out = HashMap::new();
     for (name, v, production) in entries {
@@ -160,7 +169,11 @@ mod tests {
             ("yes", Value::Boolean(true), false),
         ]);
         assert_eq!(got.get("dev"), Some(&Access::Write));
-        assert_eq!(got.get("prod"), Some(&Access::Read), "production never writes");
+        assert_eq!(
+            got.get("prod"),
+            Some(&Access::Read),
+            "production never writes"
+        );
         assert_eq!(got.get("saved"), Some(&Access::Saved));
         for hidden in ["off", "typo", "yes"] {
             assert!(!got.contains_key(hidden), "{hidden} isn't exposed");

@@ -24,6 +24,7 @@ impl Workspace {
             self.open_splash(app);
         }
         self.sync_splash(app);
+        self.sync_approval(app);
         if std::mem::take(&mut app.launcher_request) && !self.modal() {
             self.open_launcher(app);
         } else {
