@@ -114,11 +114,11 @@ impl Splash {
             }
         }
 
-        // "c connect   m mcp on   e editor   : command", centered.
+        // "c connect   m mcp on   e editor   : command   ⌘, settings", centered.
         let hints = self.hints();
         let len: usize = hints
             .iter()
-            .map(|(k, w)| k.len() + 1 + w.len())
+            .map(|(k, w)| k.chars().count() + 1 + w.chars().count())
             .sum::<usize>()
             + 3 * (hints.len() - 1);
         let mut x = cols.saturating_sub(len) / 2;
@@ -128,11 +128,11 @@ impl Splash {
                 window,
                 cx,
                 g.hint_y,
-                x + k.len() + 1,
+                x + k.chars().count() + 1,
                 what,
                 TextStyle::fg(t.comment),
             );
-            x += k.len() + 1 + what.len() + 3;
+            x += k.chars().count() + 1 + what.chars().count() + 3;
         }
     }
 }

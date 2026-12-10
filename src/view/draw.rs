@@ -281,12 +281,16 @@ impl Render for NvimView {
         );
         self.attach_or_resize(cols, rows, window, cx);
         self.update_title(window);
-        // Tick the running query's time.
-        self._run_timer = self.app.running_since().map(|_| {
+        // Tick the running query's time (and a saved query's spinner, faster).
+        let spinning = self.app.saved_running().is_some();
+        let tick = match spinning {
+            true => crate::panes::saved::SPIN_EVERY,
+            false => Duration::from_millis(200),
+        };
+        let ticking = spinning || self.app.running_since().is_some();
+        self._run_timer = ticking.then(|| {
             cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(200))
-                    .await;
+                cx.background_executor().timer(tick).await;
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
         });

@@ -4,7 +4,8 @@
 //! field to fill; `<CR>` on the last one runs, as does `⌘↵`. A variable
 //! the connection gives a list for (`vars`, settings/vars.rs) is a choice:
 //! `<CR>`, `<Space>` or a click opens nvim's `vim.ui.select` on it (the
-//! form steps aside meanwhile), and `i`/`c` still type any value.
+//! form steps aside meanwhile), and `i`/`c` still type any value. `<Esc>`
+//! out of a field (normal mode, so the second from insert) cancels it.
 
 use super::{literals, Var};
 use crate::panes::{clip, Painter, TextStyle};
@@ -365,6 +366,8 @@ impl VarsForm {
         let last = i + 1 == self.vars.len();
         match action {
             "save" => return self.run(),
+            // Out of the field with <Esc>: out of the form too.
+            "esc" => return VarsOutcome::Cancel,
             "down" if last => return self.run(),
             "down" | "right" => {
                 self.step(1);
@@ -901,5 +904,10 @@ mod tests {
             VarsOutcome::Run(_)
         ));
         assert_eq!(f.key("<Esc>"), VarsOutcome::Cancel);
+        // <Esc> out of a field closes the form; a click elsewhere ("stay") doesn't.
+        f.open_field("a");
+        assert_eq!(f.field_done("vars:0", "stay", Some("x".into())), VarsOutcome::None);
+        f.open_field("a");
+        assert_eq!(f.field_done("vars:0", "esc", Some("x".into())), VarsOutcome::Cancel);
     }
 }

@@ -86,13 +86,6 @@ fn save_list_run_replace_and_delete() {
         assert_eq!(c.sub, want);
         return;
     };
-    let executed = |drx: &mpsc::Receiver<JobResult>| loop {
-        match drx.recv_timeout(Duration::from_secs(10)) {
-            Ok(JobResult::Executed { sql, result, .. }) => return (sql, result.is_ok()),
-            Ok(_) => continue,
-            Err(_) => panic!("nothing ran"),
-        }
-    };
     let file = dir.join("scripts/work/counts.sql");
 
     // Saved for the connection's folder; the pane shows it, listing it.
@@ -125,8 +118,20 @@ fn save_list_run_replace_and_delete() {
     assert!(ws.help.is_some());
     ws.pane_key("r", &mut app);
     assert!(ws.help.is_none());
-    let (sql, ok) = executed(&drx);
-    assert!(ok && sql.starts_with("select count(*) as n"), "{sql}");
+    // Its ▶ spins until the result is back.
+    ws.sync(&mut app);
+    assert_eq!(ws.saved.running.as_ref().map(|(p, _)| p), Some(&file));
+    let r = loop {
+        match drx.recv_timeout(Duration::from_secs(10)).expect("nothing ran") {
+            r @ JobResult::Executed { .. } => break r,
+            _ => continue,
+        }
+    };
+    let JobResult::Executed { sql, result, .. } = &r else { unreachable!() };
+    assert!(result.is_ok() && sql.starts_with("select count(*) as n"), "{sql}");
+    app.on_db(r);
+    ws.sync(&mut app);
+    assert!(ws.saved.running.is_none());
 
     // The same name again asks; yes replaces it.
     nv.set_lines(0, -1, &["select 2;"], 1);

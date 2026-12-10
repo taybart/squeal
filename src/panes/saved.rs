@@ -3,11 +3,16 @@
 //! (`commands::Scripts::saved_for`), each with a ▶ that runs it on the
 //! active connection. `<CR>` (or a second click) opens one to edit, `r` /
 //! the ▶ runs it, `a` saves the editor's statement, `R` renames, `d` deletes.
+//! While one runs its ▶ spins, with how long it's been after its name.
+//! Under the mouse the ▶ lights up (a click runs) or the name is
+//! underlined (a click selects, a second opens).
 
 use super::{clip, window_key, Badge, Focus, Outcome, Painter, TextStyle};
 use crate::commands::Saved;
 use crate::theme::Theme;
 use gpui::{App, Window};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Default)]
 pub struct SavedView {
@@ -21,6 +26,10 @@ pub struct SavedView {
     top: usize,
     body_rows: usize,
     pending: String,
+    /// The query running from here, and since when (`App::saved_running`).
+    pub running: Option<(PathBuf, Instant)>,
+    /// The query under the mouse, and whether it's on its ▶.
+    hover: Option<(usize, bool)>,
 }
 
 /// One line of the list.
@@ -33,6 +42,26 @@ enum Row {
 
 /// The ▶ and the space after it: clicks there run.
 const PLAY_COLS: usize = 3;
+
+const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/// How often the spinner turns (the window repaints this often while it does).
+pub const SPIN_EVERY: Duration = Duration::from_millis(100);
+
+/// The spinner's frame `d` in.
+fn spin_frame(d: Duration) -> &'static str {
+    SPIN[(d.as_millis() / SPIN_EVERY.as_millis()) as usize % SPIN.len()]
+}
+
+/// "0.4s", "12s", "3m05s": short, for after a name.
+fn elapsed(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..10 => format!("{:.1}s", d.as_secs_f32()),
+        10..60 => format!("{s}s"),
+        _ => format!("{}m{:02}s", s / 60, s % 60),
+    }
+}
 
 fn folder_label(folder: &[String]) -> String {
     if folder.is_empty() {
@@ -166,6 +195,21 @@ impl SavedView {
         again.then(|| self.on_selected(Outcome::OpenSaved))
     }
 
+    /// The mouse is over pane cell (row, col), or off the pane (None).
+    /// True when what's lit changed.
+    pub fn hover(&mut self, at: Option<(usize, usize)>) -> bool {
+        let new = at.and_then(|(row, col)| {
+            if row >= self.body_rows {
+                return None;
+            }
+            match self.rows().get(self.top + row) {
+                Some(Row::Query(i)) => Some((*i, col < PLAY_COLS)),
+                _ => None,
+            }
+        });
+        std::mem::replace(&mut self.hover, new) != new
+    }
+
     /// A right-click on pane row `row`: the cursor goes there.
     pub fn point(&mut self, row: usize) {
         if let Some(Row::Query(i)) = self.rows().get(self.top + row).copied() {
@@ -230,21 +274,38 @@ impl SavedView {
                     if on {
                         p.fill(window, i, 0, cols, t.cursor_line);
                     }
-                    p.text(
-                        window,
-                        cx,
-                        i,
-                        1,
-                        "▶",
-                        TextStyle::fg(t.badge_color(Some("ok"))),
-                    );
-                    let name = clip(&self.entries[e].name, cols.saturating_sub(PLAY_COLS + 1));
+                    let since = self
+                        .running
+                        .as_ref()
+                        .filter(|(path, _)| *path == self.entries[e].path)
+                        .map(|(_, since)| since.elapsed());
+                    let play = since.map_or("▶", spin_frame);
+                    let on_play = self.hover == Some((e, true));
+                    if on_play {
+                        p.glyph_box(window, i, 1, t.visual.1);
+                    }
+                    let play_style = TextStyle {
+                        fg: t.badge_color(Some("ok")),
+                        bold: on_play,
+                        ..Default::default()
+                    };
+                    p.text(window, cx, i, 1, play, play_style);
+                    let took = since.map(elapsed).unwrap_or_default();
+                    let room = cols.saturating_sub(PLAY_COLS + 1);
+                    // The time keeps its place; the name gives way.
+                    let took_w = if took.is_empty() { 0 } else { took.len() + 1 };
+                    let name = clip(&self.entries[e].name, room.saturating_sub(took_w));
                     let style = TextStyle {
                         fg: t.fg,
                         bold: on && focused,
+                        underline: self.hover == Some((e, false)),
                         ..Default::default()
                     };
                     p.text(window, cx, i, PLAY_COLS, &name, style);
+                    if !took.is_empty() && room >= took_w {
+                        let at = PLAY_COLS + name.chars().count() + 1;
+                        p.text(window, cx, i, at, &took, TextStyle::fg(t.dim));
+                    }
                 }
             }
         }
@@ -335,6 +396,35 @@ mod tests {
         // Empty: nothing to act on.
         let mut v = view(vec![], 10);
         assert_eq!(v.key("r"), Outcome::Handled);
+    }
+
+    #[test]
+    fn hover_tells_the_play_from_the_name() {
+        let mut v = view(vec![q(&["acme"], "a"), q(&[], "b")], 10);
+        // Row 0 is acme's name: nothing lit.
+        assert!(!v.hover(Some((0, 1))));
+        assert!(v.hover(Some((1, 1))));
+        assert_eq!(v.hover, Some((0, true)));
+        assert!(!v.hover(Some((1, 0))), "still the ▶");
+        assert!(v.hover(Some((1, 5))));
+        assert_eq!(v.hover, Some((0, false)));
+        assert!(v.hover(Some((3, 5))));
+        assert_eq!(v.hover, Some((1, false)));
+        // The status line and off the pane: nothing.
+        assert!(v.hover(Some((9, 1))));
+        assert_eq!(v.hover, None);
+        v.hover(Some((1, 1)));
+        assert!(v.hover(None));
+    }
+
+    #[test]
+    fn spinner_and_elapsed() {
+        assert_eq!(spin_frame(Duration::ZERO), "⠋");
+        assert_eq!(spin_frame(SPIN_EVERY * 3), "⠸");
+        assert_eq!(spin_frame(SPIN_EVERY * 10), "⠋");
+        assert_eq!(elapsed(Duration::from_millis(420)), "0.4s");
+        assert_eq!(elapsed(Duration::from_secs(12)), "12s");
+        assert_eq!(elapsed(Duration::from_secs(185)), "3m05s");
     }
 
     #[test]

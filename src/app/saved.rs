@@ -9,7 +9,8 @@
 use super::App;
 use crate::commands::{statements, AppCommand, Saved};
 use rmpv::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// A save waiting on nvim: for its name, or for "replace it?".
 pub(super) struct PendingSave {
@@ -18,7 +19,42 @@ pub(super) struct PendingSave {
     text: String,
 }
 
+/// A saved query the pane ran: from the click until its result is back,
+/// waiting on its secrets included (1Password can take a while).
+pub(super) struct SavedRun {
+    path: PathBuf,
+    since: Instant,
+    /// It went to the worker (before that it may be waiting on secrets, a
+    /// form or the production dialog).
+    sent: bool,
+}
+
 impl App {
+    /// The saved query running from the pane, and since when: while it's
+    /// at the worker or its secrets are being read. Not while a form or
+    /// dialog asks about it (those show already).
+    pub fn saved_running(&self) -> Option<(PathBuf, Instant)> {
+        let run = self.saved_run.borrow();
+        let r = run.as_ref()?;
+        (r.sent || self.waiting_secrets.is_some()).then(|| (r.path.clone(), r.since))
+    }
+
+    /// A query went to the worker: a saved run that was waiting is off.
+    pub(super) fn saved_run_sent(&self) {
+        if let Some(r) = self.saved_run.borrow_mut().as_mut() {
+            r.sent = true;
+        }
+    }
+
+    /// Everything came back (`done`), or a run that hadn't gone yet was
+    /// cancelled or failed: the ▶ stops.
+    pub(super) fn saved_run_over(&self, done: bool) {
+        let mut run = self.saved_run.borrow_mut();
+        if run.as_ref().is_some_and(|r| r.sent == done) {
+            *run = None;
+        }
+    }
+
     /// The active connection, its folder and the saved queries it sees.
     /// Quiet when there's none (or settings haven't loaded it yet): it's
     /// asked at startup, not by anything the user did.
@@ -213,7 +249,19 @@ impl App {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         let key = path.to_string_lossy().into_owned();
+        *self.saved_run.borrow_mut() = Some(SavedRun {
+            path: path.to_path_buf(),
+            since: Instant::now(),
+            sent: false,
+        });
         self.run_checked(conn, stmts, tab, key, format!("Run {name}"));
+        // Nothing went and nothing's waiting: it stopped on an error.
+        let waiting = self.pending_vars.is_some()
+            || self.pending_run.is_some()
+            || self.waiting_secrets.is_some();
+        if !waiting {
+            self.saved_run_over(false);
+        }
     }
 
     /// Open a saved query in the editor to change it (`:w` updates the list).

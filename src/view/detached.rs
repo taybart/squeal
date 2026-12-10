@@ -546,6 +546,8 @@ impl PaneWindow {
                     pressed = true;
                 }
             }
+            // What the click asked the app for shows now, not on nvim's next message.
+            v.ws.sync(&mut v.app);
             v.report_focus();
             cx.notify();
         });

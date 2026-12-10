@@ -39,6 +39,16 @@ impl Workspace {
         }
     }
 
+    /// Close it, into the editor (⌘, and the ⌘ keys of `Splash::opens_editor`);
+    /// whether it was open.
+    pub fn close_splash(&mut self) -> bool {
+        let was = self.splash.take().is_some();
+        if was {
+            self.set_focus(Focus::Editor);
+        }
+        was
+    }
+
     /// It takes the editor's keys (not ⌘ ones: those are the app's).
     pub fn splash_takes_keys(&self) -> bool {
         self.splash.is_some() && self.focus == Focus::Editor && self.layout.zoomed.is_none()
@@ -79,8 +89,7 @@ impl Workspace {
                 }
             }
             SplashOutcome::Dismiss => {
-                self.splash = None;
-                self.set_focus(Focus::Editor);
+                self.close_splash();
             }
             SplashOutcome::Cmdline => {
                 self.splash = None;

@@ -78,12 +78,49 @@ impl App {
         settings::connections_path_for(&self.settings_path)
     }
 
-    /// Open config.lua in nvim, creating it from the template first.
-    pub fn open_settings(&self) {
+    /// Open config.lua in nvim, creating it from the template first;
+    /// whether it opened.
+    pub fn open_settings(&self) -> bool {
         let p = self.settings_path.clone();
-        if self.ensure(&p, settings::TEMPLATE) {
+        let ok = self.ensure(&p, settings::TEMPLATE);
+        if ok {
             self.nvim.edit(&p);
         }
+        ok
+    }
+
+    /// Open config.lua over the splash (⌘,): `:bd` on it brings the splash
+    /// back, unless the window has connected since (`:Squeal home
+    /// unconnected`). Leaving the buffer any other way disarms that. (By
+    /// BufDelete nvim has already switched buffers, so "is it showing"
+    /// can't be asked there; BufLeave comes first, and its scheduled check
+    /// sees whether the buffer survived.)
+    pub fn open_settings_from_splash(&self) {
+        if !self.open_settings() {
+            return;
+        }
+        self.nvim.exec_lua(
+            "local buf = vim.api.nvim_get_current_buf()
+            local home = vim.api.nvim_create_autocmd('BufDelete', {
+              buffer = buf,
+              once = true,
+              callback = function()
+                vim.schedule(function() vim.cmd('Squeal home unconnected') end)
+              end,
+            })
+            vim.api.nvim_create_autocmd('BufLeave', {
+              buffer = buf,
+              once = true,
+              callback = function()
+                vim.schedule(function()
+                  if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted then
+                    pcall(vim.api.nvim_del_autocmd, home)
+                  end
+                end)
+              end,
+            })",
+            vec![],
+        );
     }
 
     /// Open the file a connection is defined in, on its entry.

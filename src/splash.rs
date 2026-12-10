@@ -6,8 +6,10 @@
 //! modal: the panes and ⌘ keys still work.
 //!
 //! Keys: `c` connect, `m` mcp, ←/→/Tab pick a button and ↵ presses it, `e`
-//! (or `i`, `<Esc>`) the editor, `:` the cmdline. `:Squeal home` brings it
-//! back.
+//! (or `i`, `<Esc>`) the editor, `:` the cmdline. ⌘ keys stay the app's,
+//! and the ones that show something in the editor (⌘, settings, ⌘E
+//! scratch, ⌘I ask, ⌘K / ⇧⌘K) close it first (`opens_editor`).
+//! `:Squeal home` brings it back.
 
 mod paint;
 #[cfg(test)]
@@ -150,6 +152,13 @@ impl Splash {
         }
     }
 
+    /// ⌘ keys nvim answers by showing something in the editor, which
+    /// would be under the splash: it closes for them. (⌘, is a gpui
+    /// binding; the menu action closes it.)
+    pub fn opens_editor(key: &str) -> bool {
+        matches!(key, "<D-e>" | "<D-i>" | "<D-k>" | "<D-S-k>")
+    }
+
     /// A click at window cell (col, row).
     pub fn click(&mut self, col: usize, row: usize) -> SplashOutcome {
         let (rc, rr, _, _) = self.rect;
@@ -242,12 +251,13 @@ impl Splash {
     }
 
     /// The hint row's (key, what) pairs.
-    pub fn hints(&self) -> [(&'static str, &'static str); 4] {
+    pub fn hints(&self) -> [(&'static str, &'static str); 5] {
         [
             ("c", "connect"),
             ("m", if self.mcp.on { "mcp off" } else { "mcp on" }),
             ("e", "editor"),
             (":", "command"),
+            ("⌘,", "settings"),
         ]
     }
 }

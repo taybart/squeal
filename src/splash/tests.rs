@@ -60,6 +60,16 @@ fn keys_press_and_move_between_buttons() {
 }
 
 #[test]
+fn editor_cmd_keys_close_it_others_dont() {
+    for k in ["<D-e>", "<D-i>", "<D-k>", "<D-S-k>"] {
+        assert!(Splash::opens_editor(k), "{k}");
+    }
+    for k in ["<D-o>", "<D-n>", "<D-CR>", "e"] {
+        assert!(!Splash::opens_editor(k), "{k}");
+    }
+}
+
+#[test]
 fn clicks_hit_the_buttons_where_theyre_drawn() {
     let mut s = splash(Snapshot::default());
     let g = s.geometry();

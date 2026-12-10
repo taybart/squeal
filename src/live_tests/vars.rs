@@ -123,10 +123,10 @@ fn asks_for_variables_then_runs() {
     nv.nvim.input(":Squeal run<CR>");
     until(&mut app, &mut ws, "run");
     field_up("2");
-    // Insert mode, then normal mode: the second <Esc> closes the field.
+    // Insert mode, then normal mode: the second <Esc> closes the field
+    // and the form with it.
     nv.nvim.input("<Esc><Esc>");
     until(&mut app, &mut ws, "field");
-    ws.vars_key("q", &mut app);
     assert!(ws.vars_form.is_none());
     assert_eq!(
         executed(&drx, Duration::from_millis(300)),
@@ -276,6 +276,17 @@ fn save_form_turns_values_into_variables() {
         text,
         "select name from things where id = {id:int} limit 5;\n"
     );
+
+    // Insert mode, then normal mode: the second <Esc> closes the field and
+    // the form with it.
+    nv.nvim.input("<D-S-s>");
+    until(&mut app, &mut ws, "savequery");
+    nv.wait("the name field", |f| {
+        f.field.as_ref().is_some_and(|g| g.cursor.is_some())
+    });
+    nv.nvim.input("<Esc><Esc>");
+    until(&mut app, &mut ws, "field");
+    assert!(ws.save_form.is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

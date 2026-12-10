@@ -175,10 +175,13 @@ impl App {
                 self.var_secrets.extend(values);
                 self.run_checked(w.conn, w.stmts, w.tab, w.key, w.title);
             }
-            Err(e) => self.nvim.echo(
-                &format!("squeal: {e} ({}'s vars; not run)", w.conn.name),
-                "ErrorMsg",
-            ),
+            Err(e) => {
+                self.saved_run_over(false);
+                self.nvim.echo(
+                    &format!("squeal: {e} ({}'s vars; not run)", w.conn.name),
+                    "ErrorMsg",
+                )
+            }
         }
     }
 
@@ -217,7 +220,10 @@ impl App {
         });
         let lits = match checked {
             Ok(l) => l,
-            Err(e) => return self.nvim.echo(&format!("squeal: {e}"), "ErrorMsg"),
+            Err(e) => {
+                self.saved_run_over(false);
+                return self.nvim.echo(&format!("squeal: {e}"), "ErrorMsg");
+            }
         };
         // Only what was typed: a default stays a default.
         let typed: HashMap<String, String> =
@@ -275,6 +281,7 @@ impl App {
     /// The form's Cancel.
     pub fn vars_cancel(&mut self) {
         if self.pending_vars.take().is_some() {
+            self.saved_run_over(false);
             self.nvim.echo("squeal: not run", "WarningMsg");
         }
     }

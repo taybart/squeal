@@ -59,6 +59,18 @@ impl Workspace {
         }
     }
 
+    /// The mouse moved to window cell (col, row): the saved pane and the
+    /// explorer light what a click there would do. True when that changed.
+    pub fn hover(&mut self, col: usize, row: usize) -> bool {
+        let hit = self.hit(col, row).filter(|_| !self.modal());
+        let at = |pane| match hit {
+            Some((p, c, r)) if p == pane => Some((r, c)),
+            _ => None,
+        };
+        let saved = self.saved.hover(at(Focus::Saved));
+        self.explorer.hover(at(Focus::Explorer)) | saved
+    }
+
     /// The inspector's row under grid cell (col, row), if it's there.
     pub fn inspector_row(&self, col: usize, row: usize) -> Option<usize> {
         let r = self.layout.inspector.filter(|r| r.contains(col, row))?;

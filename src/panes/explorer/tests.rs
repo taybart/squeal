@@ -162,3 +162,23 @@ fn switching_connections_keeps_each_ones_place() {
     v.set_tables(Some("other".into()), other);
     assert_eq!(v.selected(), Some(&t(None, "b")));
 }
+
+#[test]
+fn hover_tells_the_arrow_from_the_name() {
+    let mut v = view();
+    assert!(v.hover(Some((0, 1))));
+    assert_eq!(v.hover, Some((0, true)));
+    assert!(!v.hover(Some((0, 0))), "still the arrow");
+    assert!(v.hover(Some((0, 5))));
+    assert_eq!(v.hover, Some((0, false)));
+    // Under a table's columns: not a table row, nothing lit.
+    v.key("l");
+    v.set_info(t(Some("public"), "users"), Ok(info()));
+    assert!(v.hover(Some((1, 5))));
+    assert_eq!(v.hover, None);
+    // Past the last row, and off the pane.
+    v.hover(Some((0, 5)));
+    assert!(v.hover(Some((7, 5))));
+    v.hover(Some((0, 5)));
+    assert!(v.hover(None));
+}

@@ -43,6 +43,7 @@ impl App {
             }
             "run_cancelled" => {
                 if self.pending_run.take().is_some() {
+                    self.saved_run_over(false);
                     nvim.echo("squeal: not run", "WarningMsg");
                 }
             }
@@ -154,7 +155,11 @@ impl App {
             }
             "connect" => self.connect(&cmd.args.join(" ")),
             "folder" => self.set_scope(&cmd.args.join(" ")),
-            "home" => self.splash_request = true,
+            // `unconnected`: only if the window isn't (`App::open_settings_from_splash`).
+            "home" => {
+                self.splash_request = cmd.args.first().map(String::as_str) != Some("unconnected")
+                    || self.active.is_none()
+            }
             "mcp" => {
                 let msg = match cmd.args.first().map(String::as_str) {
                     Some("on") => crate::mcp::force(true),
@@ -258,7 +263,9 @@ impl App {
                 }
                 _ => nvim.echo("squeal: nothing logged yet", "WarningMsg"),
             },
-            "settings" => self.open_settings(),
+            "settings" => {
+                self.open_settings();
+            }
             "reload" => settings::reload(nvim),
             "" => nvim.echo(
                 &SUBS

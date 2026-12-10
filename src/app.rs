@@ -154,6 +154,8 @@ pub struct App {
     schema_stale: bool,
     /// Queries sent and not back yet, and when the first of them went.
     in_flight: std::cell::Cell<(usize, Option<std::time::Instant>)>,
+    /// The saved query the pane ran, for its ▶ to spin until it's back.
+    saved_run: std::cell::RefCell<Option<saved::SavedRun>>,
 }
 
 /// A grid's query, to run again into its tab once its edits are saved.
@@ -242,6 +244,7 @@ impl App {
             conn_state: ConnState::Idle,
             table_cache: HashMap::new(),
             in_flight: std::cell::Cell::new((0, None)),
+            saved_run: Default::default(),
             // Tests never touch your real config dir, even if one forgets to set this.
             settings_path: if cfg!(test) {
                 std::env::temp_dir()
@@ -515,6 +518,7 @@ impl App {
         let (n, since) = self.in_flight.get();
         self.in_flight
             .set((n + 1, since.or_else(|| Some(std::time::Instant::now()))));
+        self.saved_run_sent();
     }
 
     /// A query came back (or failed).
@@ -522,6 +526,9 @@ impl App {
         let (n, since) = self.in_flight.get();
         let n = n.saturating_sub(1);
         self.in_flight.set((n, if n == 0 { None } else { since }));
+        if n == 0 {
+            self.saved_run_over(true);
+        }
     }
 
     /// Show a table's rows in the current tab's grid (editable: it's the

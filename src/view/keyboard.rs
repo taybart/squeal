@@ -111,7 +111,13 @@ impl NvimView {
             return;
         }
         // The splash over the editor takes the editor's keys, but not ⌘ ones
-        // (⌘O, ⌘N… are the app's) or a cmdline nvim has up.
+        // (⌘O, ⌘N… are the app's) or a cmdline nvim has up. The ⌘ keys that
+        // show something in the editor (⌘E, ⌘K…) close it and go on to nvim.
+        if self.ws.splash.is_some() && crate::splash::Splash::opens_editor(&input) {
+            self.ws.close_splash();
+            self.report_focus();
+            cx.notify();
+        }
         if self.ws.splash_takes_keys() && !input.starts_with("<D-") && !self.nvim_waiting() {
             if let Action::Feed(keys) = self.ws.splash_key(&input, &mut self.app) {
                 self.nvim.input(&keys);

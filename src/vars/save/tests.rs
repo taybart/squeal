@@ -99,6 +99,17 @@ fn keys_pick_and_toggle_then_save() {
 }
 
 #[test]
+fn esc_out_of_a_field_cancels() {
+    let mut f = SaveForm::new("select 1".into(), vec![]);
+    f.rect = (0, 0, 80, f.height());
+    f.start();
+    // A click elsewhere keeps the form; <Esc> out of the field closes it.
+    assert_eq!(f.field_done("save:name", "stay", Some("x".into())), SaveOutcome::None);
+    f.start();
+    assert_eq!(f.field_done("save:name", "esc", Some("x".into())), SaveOutcome::Cancel);
+}
+
+#[test]
 fn long_lines_wrap_so_every_value_shows() {
     let stmt = "update t\n  set v = json_set(v, '$.gold', coalesce(json_extract(v, '$.gold'), 0) + 500)\n where id = 7";
     let mut f = SaveForm::new(stmt.into(), vec![]);
