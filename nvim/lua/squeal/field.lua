@@ -5,13 +5,16 @@
 -- grows and shrinks with what's in it.
 --
 -- Leaving it hands the value to squeal as `{ sub = 'field', args = { id, action } }`:
---   <Esc> (normal mode)  done, stay       <CR>         done, next row
+--   <Esc> (normal mode)  done, 'esc'      <CR>         done, next row
 --   <Tab> / <S-Tab>      done, next/prev  <Up>/<Down>  done, move
 --   <D-s>                done, then save  <C-c>, :q    cancel
 -- In the inspector <CR> in insert mode is a new line, and in normal mode
 -- goes to the next field; <Up>/<Down> move through the lines, then to the
 -- field above or below.
 -- (squeal also commits with 'test' / 'save' for ⌘t / ⌘↵ in a form.)
+-- 'esc' stays on the row like 'stay' (a click elsewhere, leaving the window)
+-- except in the variables and save forms, where it closes the form: Esc
+-- twice is out.
 -- While it's open each edit is sent too, as `{ sub = 'field_change', args = { id } }`.
 
 local M = {}
@@ -104,7 +107,7 @@ function M.open(id, text, width, start, max_height)
     vim.keymap.set(modes, lhs, fn, { buffer = buf, nowait = true, desc = 'squeal field' })
   end
   local function commit(action) return function() M.commit(action) end end
-  map('n', '<Esc>', commit('stay'))
+  map('n', '<Esc>', commit('esc'))
   map({ 'n', 'i' }, '<Tab>', commit('right'))
   map({ 'n', 'i' }, '<S-Tab>', commit('left'))
   map({ 'n', 'i' }, '<D-s>', commit('save'))

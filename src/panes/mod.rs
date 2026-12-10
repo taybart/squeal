@@ -234,6 +234,17 @@ impl Painter<'_> {
         window.paint_quad(fill(b, hsla(color)));
     }
 
+    /// A small rounded box behind the glyph in cell `col`, half a cell
+    /// wider on each side, so the glyph sits in its middle.
+    pub fn glyph_box(&self, window: &mut Window, row: usize, col: usize, color: u32) {
+        let p = self.at(row, col);
+        let b = Bounds::new(
+            point(p.x - self.m.cell_w * 0.5, p.y),
+            size(self.m.cell_w * 2.0, self.m.cell_h),
+        );
+        window.paint_quad(fill(b, hsla(color)).corner_radii(px(3.0)));
+    }
+
     /// One line of text, snapped to cells.
     pub fn text(
         &self,

@@ -46,8 +46,11 @@ pub struct App {
     pub tabs_seq: u64,
     /// A pane the last command asked to focus (`:Squeal explorer`).
     pub focus_request: Option<Focus>,
-    /// Open the connection launcher (startup, `:Squeal connect` with no name).
+    /// Open the connection launcher (`:Squeal connect` with no name, the
+    /// splash's connect).
     pub launcher_request: bool,
+    /// Show the splash screen (startup, `:Squeal home`).
+    pub splash_request: bool,
     /// A pane to show/hide without focusing it (`:Squeal explorer toggle`).
     pub toggle_request: Option<Focus>,
     /// `:Squeal inspector`: show/hide the row inspector.
@@ -111,6 +114,10 @@ pub struct App {
     /// (read from the state dir on first use).
     pending_vars: Option<ask::PendingVars>,
     remembered: Option<ask::Remembered>,
+    /// A run waiting on secrets in its connection's `vars`, and the ones
+    /// read so far (by `SecretRef::key`; never written or logged).
+    waiting_secrets: Option<ask::WaitingSecrets>,
+    var_secrets: HashMap<String, String>,
     /// The form to ask for them (the workspace takes it).
     pub vars_request: Option<crate::vars::form::VarsForm>,
     /// ⌘⇧S's form, for the workspace to show.
@@ -147,6 +154,8 @@ pub struct App {
     schema_stale: bool,
     /// Queries sent and not back yet, and when the first of them went.
     in_flight: std::cell::Cell<(usize, Option<std::time::Instant>)>,
+    /// The saved query the pane ran, for its ▶ to spin until it's back.
+    saved_run: std::cell::RefCell<Option<saved::SavedRun>>,
 }
 
 /// A grid's query, to run again into its tab once its edits are saved.
@@ -182,17 +191,20 @@ impl App {
             tabs_seq: 0,
             focus_request: None,
             launcher_request: false,
+            splash_request: false,
             session: None,
             toggle_request: None,
             inspector_toggle: false,
             saved_seq: 0,
             saved_show: None,
             focus_right: false,
+            zoom_request: false,
             pending_save: None,
             pending_vars: None,
             remembered: None,
+            waiting_secrets: None,
+            var_secrets: HashMap::new(),
             vars_request: None,
-            zoom_request: false,
             save_form_request: None,
             window_request: None,
             hide_request: None,
@@ -232,6 +244,7 @@ impl App {
             conn_state: ConnState::Idle,
             table_cache: HashMap::new(),
             in_flight: std::cell::Cell::new((0, None)),
+            saved_run: Default::default(),
             // Tests never touch your real config dir, even if one forgets to set this.
             settings_path: if cfg!(test) {
                 std::env::temp_dir()
@@ -260,6 +273,11 @@ impl App {
             ],
         );
         set_completion(&self.nvim, "inspector_subs", &["window".to_string()]);
+        set_completion(
+            &self.nvim,
+            "mcp_subs",
+            &["on".to_string(), "off".to_string(), "status".to_string()],
+        );
         set_completion(
             &self.nvim,
             "saved_subs",
@@ -303,8 +321,8 @@ impl App {
                     );
                 }
                 // Keep the active connection if it still exists. squeal never
-                // connects on its own: at startup the launcher shows the
-                // connections with `default_connection` under the cursor.
+                // connects on its own: at startup the splash's connect opens
+                // the launcher with `default_connection` under the cursor.
                 let keep = self
                     .active
                     .as_ref()
@@ -316,12 +334,17 @@ impl App {
                 self.settings = s;
                 self.settings_loaded = true;
                 self.settings_seq += 1;
+                self.mcp_settings_changed();
                 self.send_connection_names();
                 self.setup_scratch();
                 self.apply_look();
-                // A window opened for a connection connects to it instead.
-                if first && !self.restore_session() && self.pending_connect.is_none() {
-                    self.launcher_request = true;
+                // The splash, unless the window comes back connected (a
+                // restored session) or was opened for a connection.
+                if first {
+                    self.restore_session();
+                    if self.active.is_none() && self.pending_connect.is_none() {
+                        self.splash_request = true;
+                    }
                 }
                 if !keep && self.active.is_some() {
                     self.active = None;
@@ -345,11 +368,25 @@ impl App {
                 self.settings = s;
                 self.settings_loaded = true;
                 self.settings_seq += 1;
-                if first && !self.restore_session() {
-                    self.launcher_request = true;
+                self.mcp_settings_changed();
+                if first {
+                    self.restore_session();
+                    if self.active.is_none() && self.pending_connect.is_none() {
+                        self.splash_request = true;
+                    }
                 }
             }
             Loaded::Error(e) => self.nvim.echo(&format!("config.lua: {e}"), "ErrorMsg"),
+        }
+    }
+
+    /// Hand the MCP server the settings (it may start or stop with them).
+    fn mcp_settings_changed(&self) {
+        if cfg!(test) {
+            return;
+        }
+        if let Some(msg) = crate::mcp::settings_changed(&self.settings) {
+            self.nvim.echo(&msg, "Normal");
         }
     }
 
@@ -481,6 +518,7 @@ impl App {
         let (n, since) = self.in_flight.get();
         self.in_flight
             .set((n + 1, since.or_else(|| Some(std::time::Instant::now()))));
+        self.saved_run_sent();
     }
 
     /// A query came back (or failed).
@@ -488,6 +526,9 @@ impl App {
         let (n, since) = self.in_flight.get();
         let n = n.saturating_sub(1);
         self.in_flight.set((n, if n == 0 { None } else { since }));
+        if n == 0 {
+            self.saved_run_over(true);
+        }
     }
 
     /// Show a table's rows in the current tab's grid (editable: it's the

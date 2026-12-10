@@ -4,7 +4,8 @@
 //! or a click picks one and `<Space>` makes it a variable, its name
 //! guessed from the column it's compared with and its type from the value.
 //! Each variable's row edits its name, cycles its type (`t`) and keeps the
-//! value as its default (`d`).
+//! value as its default (`d`). `<Esc>` out of a field (normal mode, so the
+//! second from insert) cancels the form.
 
 mod literals;
 mod paint;
@@ -307,6 +308,8 @@ impl SaveForm {
         };
         match action {
             "save" => return self.save(),
+            // Out of the field with <Esc>: out of the form too.
+            "esc" => return SaveOutcome::Cancel,
             "down" | "right" => self.step(1),
             "up" | "left" => self.step(-1),
             _ => {}

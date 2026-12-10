@@ -35,6 +35,17 @@ pub struct Tabs {
 }
 
 impl Tabs {
+    /// Some tab is on a connection (its `-- squeal:` header, or a table's).
+    pub fn any_connected(&self) -> bool {
+        self.list.iter().any(|t| t.conn.is_some())
+    }
+
+    /// `self` had a tab on a connection and `next` has none: the last one
+    /// closed.
+    pub fn last_connected_closed(&self, next: &Tabs) -> bool {
+        self.any_connected() && !next.any_connected()
+    }
+
     /// tabs.lua's payload: `{ "current": 3, "tabs": [{ "buf": 3, "name": …, … }] }`.
     pub fn parse(json: &str) -> Result<Tabs, String> {
         let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
@@ -327,6 +338,21 @@ mod tests {
             list,
             current: Some(current),
         }
+    }
+
+    #[test]
+    fn the_last_connected_tab_closing() {
+        let mut both = tabs(&["pad.sql", "notes.md"], 1);
+        both.list[0].conn = Some("lite".into());
+        let mut notes = tabs(&["notes.md"], 1);
+        assert!(both.last_connected_closed(&notes));
+        assert!(
+            !notes.last_connected_closed(&tabs(&[], 1)),
+            "none were connected"
+        );
+        // Another tab on a connection is still there.
+        notes.list[0].conn = Some("pg".into());
+        assert!(!both.last_connected_closed(&notes));
     }
 
     #[test]

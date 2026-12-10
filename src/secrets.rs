@@ -245,7 +245,22 @@ pub async fn resolve(
         return Ok(conn.clone());
     }
     let mut values = cache.lock().await;
-    for s in &conn.secrets {
+    read_missing(&conn.secrets, &mut values).await?;
+    // `apply` can't fail, so a port that isn't one is reported here.
+    for s in conn.secrets.iter().filter(|s| s.field == "port") {
+        if values[&s.key()].trim().parse::<u16>().is_err() {
+            return Err(format!("{}: the port isn't a number", s.reference));
+        }
+    }
+    Ok(apply(conn, &values))
+}
+
+/// Read each of `refs` not in `values` yet into it (by `SecretRef::key`).
+async fn read_missing(
+    refs: &[SecretRef],
+    values: &mut HashMap<String, String>,
+) -> Result<(), String> {
+    for s in refs {
         if values.contains_key(&s.key()) {
             continue;
         }
@@ -255,13 +270,21 @@ pub async fn resolve(
             .map_err(|e| e.to_string())??;
         values.insert(s.key(), v);
     }
-    // `apply` can't fail, so a port that isn't one is reported here.
-    for s in conn.secrets.iter().filter(|s| s.field == "port") {
-        if values[&s.key()].trim().parse::<u16>().is_err() {
-            return Err(format!("{}: the port isn't a number", s.reference));
-        }
-    }
-    Ok(apply(conn, &values))
+    Ok(())
+}
+
+/// `refs`' values by `SecretRef::key`, each read once per session (a
+/// connection's `vars` secrets).
+pub async fn read_all(
+    refs: &[SecretRef],
+    cache: &Mutex<HashMap<String, String>>,
+) -> Result<HashMap<String, String>, String> {
+    let mut values = cache.lock().await;
+    read_missing(refs, &mut values).await?;
+    Ok(refs
+        .iter()
+        .map(|s| (s.key(), values[&s.key()].clone()))
+        .collect())
 }
 
 #[cfg(test)]

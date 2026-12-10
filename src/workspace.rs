@@ -6,6 +6,7 @@
 //! window), clicks, and `:Squeal explorer` / `:Squeal results`. `:` in a pane jumps to
 //! nvim's cmdline.
 
+mod approval;
 mod field;
 mod form;
 mod keys;
@@ -17,6 +18,7 @@ mod paint;
 mod panes;
 mod picker;
 mod saved;
+mod splash;
 mod sync;
 mod tabs;
 mod vars;
@@ -96,6 +98,14 @@ pub struct Workspace {
     pub save_form: Option<crate::vars::save::SaveForm>,
     /// The connection launcher, when open (modal too).
     pub launcher: Option<crate::launcher::Launcher>,
+    /// The splash screen over the editor, until connected (`splash.rs`).
+    pub splash: Option<crate::splash::Splash>,
+    /// An MCP request waiting on you (`approval.rs`): modal, over everything.
+    pub approval: Option<crate::approval::ApprovalView>,
+    /// The newest request id seen, and whether one newer came in since the
+    /// view last looked (it brings squeal forward).
+    approval_seen: u64,
+    pub approval_arrived: bool,
     /// The right-click menu, when open (modal: keys and clicks go to it).
     pub menu: Option<crate::context_menu::ContextMenu>,
     /// `?` in a pane: its keys, until the next key or click.
@@ -166,6 +176,10 @@ impl Workspace {
             vars_form: None,
             save_form: None,
             launcher: None,
+            splash: None,
+            approval: None,
+            approval_seen: 0,
+            approval_arrived: false,
             menu: None,
             help: None,
             detached: HashMap::new(),

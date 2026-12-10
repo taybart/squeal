@@ -33,11 +33,14 @@ fn grid_edit_save_and_nvim_cell_round_trip() {
         default_connection: Some("lite".into()),
         ..Default::default()
     }));
-    // squeal doesn't connect on its own: the launcher opens on the
-    // connections with the default selected, and <CR> connects.
+    // squeal doesn't connect on its own: the splash's connect opens the
+    // launcher on the connections with the default selected, and <CR>
+    // connects (which closes the splash).
     assert_eq!(app.active, None);
     let mut ws = Workspace::new();
     ws.sync(&mut app);
+    assert!(ws.splash.is_some());
+    ws.splash_key("c", &mut app);
     assert!(ws.launcher.is_some());
     assert!(matches!(ws.launcher_key("<CR>", &mut app), Action::None));
     assert!(ws.launcher.is_none());

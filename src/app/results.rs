@@ -110,6 +110,7 @@ impl App {
             JobResult::OpItems(result) => self.on_op_items(result),
             JobResult::OpFields { title, result } => self.on_op_fields(title, result),
             JobResult::Stored(result) => self.secret_stored = Some(result.map(Some)),
+            JobResult::SecretsRead(result) => self.on_secrets_read(result),
             JobResult::Page { id, result } => self.pages.push((id, result)),
             JobResult::Executed { conn, sql, result: Ok(result), source, tab, script } => {
                 let table = source.as_ref().map(|(t, _)| t.clone());

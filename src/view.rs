@@ -36,6 +36,8 @@ pub enum UiMsg {
     Command(commands::AppCommand),
     Settings(settings::Loaded),
     Db(db::worker::JobResult),
+    /// The MCP server's status changed (the splash shows it).
+    Mcp,
     Exit,
 }
 
@@ -137,6 +139,8 @@ impl NvimView {
                             UiMsg::Command(c) => cmds.push(c),
                             UiMsg::Settings(s) => loaded.push(s),
                             UiMsg::Db(r) => db_results.push(r),
+                            // Nothing to hand over: `sync` reads it fresh.
+                            UiMsg::Mcp => {}
                             UiMsg::Exit => exit = true,
                         }
                         next = rx.try_recv().ok();
@@ -155,6 +159,10 @@ impl NvimView {
                             view.app.on_db(r);
                         }
                         view.ws.sync(&mut view.app);
+                        // An MCP request is waiting on you: squeal comes forward.
+                        if std::mem::take(&mut view.ws.approval_arrived) {
+                            cx.activate(true);
+                        }
                         if let Some(text) = view.ws.take_yank() {
                             view.yank(text, cx);
                         }

@@ -21,9 +21,13 @@ fn right_click_menu_on_the_grid_and_editor() {
     app.on_settings(Loaded::Ok(Settings::default()));
     let mut ws = Workspace::new();
     ws.sync(&mut app);
-    // No connection: the launcher opened. A menu never opens over it.
+    // No connection: the splash, then its connect opens the launcher. A
+    // menu never opens over that.
+    assert!(ws.splash.is_some() && ws.launcher.is_none());
+    ws.splash_key("c", &mut app);
     assert!(ws.launcher.is_some() && !ws.open_menu(30, 5, false));
     ws.launcher = None;
+    ws.splash = None;
 
     let result = QueryResult {
         columns: vec![

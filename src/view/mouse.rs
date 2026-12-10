@@ -26,6 +26,10 @@ impl NvimView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // An MCP request waiting on you: answered with keys, clicks do nothing.
+        if self.ws.approval.is_some() {
+            return;
+        }
         // A click takes <C-w><Space>'s labels and the key help down (and
         // does what it does).
         self.ws.picker = None;
@@ -56,6 +60,18 @@ impl NvimView {
             }
             cx.notify();
             return;
+        }
+        if self.ws.splash.is_some() && !self.ws.modal() {
+            if let Some((col, row)) = self.cell_at(ev.position) {
+                if let Some(action) = self.ws.splash_click(col, row, &mut self.app) {
+                    if let crate::workspace::Action::Feed(keys) = action {
+                        self.nvim.input(&keys);
+                    }
+                    self.report_focus();
+                    cx.notify();
+                    return;
+                }
+            }
         }
         if self.ws.form.is_some() {
             // Modal: clicks go to the form (or its open field).
@@ -149,6 +165,9 @@ impl NvimView {
             return;
         };
         self.ws.click(pane, c, r, ev.click_count, &mut self.app);
+        // What the click asked the app for (a saved query's variables form,
+        // say) shows now, not whenever nvim next sends something.
+        self.ws.sync(&mut self.app);
         if pane == Focus::Editor {
             self.nvim
                 .input_mouse("left", "press", "", r as u64, c as u64);
@@ -254,6 +273,11 @@ impl NvimView {
             return;
         }
         if ev.pressed_button != Some(MouseButton::Left) {
+            // Just moving: the saved pane and explorer show what a click would do.
+            let (col, row) = self.cell_at(ev.position).unwrap_or((usize::MAX, usize::MAX));
+            if self.ws.hover(col, row) {
+                cx.notify();
+            }
             return;
         }
         let Some(m) = self.metrics else { return };

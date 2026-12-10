@@ -43,6 +43,7 @@ impl App {
             }
             "run_cancelled" => {
                 if self.pending_run.take().is_some() {
+                    self.saved_run_over(false);
                     nvim.echo("squeal: not run", "WarningMsg");
                 }
             }
@@ -154,6 +155,19 @@ impl App {
             }
             "connect" => self.connect(&cmd.args.join(" ")),
             "folder" => self.set_scope(&cmd.args.join(" ")),
+            // `unconnected`: only if the window isn't (`App::open_settings_from_splash`).
+            "home" => {
+                self.splash_request = cmd.args.first().map(String::as_str) != Some("unconnected")
+                    || self.active.is_none()
+            }
+            "mcp" => {
+                let msg = match cmd.args.first().map(String::as_str) {
+                    Some("on") => crate::mcp::force(true),
+                    Some("off") => crate::mcp::force(false),
+                    _ => crate::mcp::status(),
+                };
+                nvim.echo(&msg, "Normal");
+            }
             "reconnect" => {
                 self.reconnect(Some(cmd.args.join(" ")).filter(|n| !n.trim().is_empty()))
             }
@@ -189,6 +203,12 @@ impl App {
             "tabs" => match cmd.args.first().map(|a| crate::tabs::Tabs::parse(a)) {
                 Some(Ok(t)) => {
                     if t != self.tabs {
+                        // Closing the last tab on a connection disconnects
+                        // (so the session comes back unconnected), and the
+                        // splash shows again.
+                        if self.tabs.last_connected_closed(&t) && self.active.is_some() {
+                            self.disconnect();
+                        }
                         self.tabs = t;
                         self.tabs_seq += 1;
                     }
@@ -243,7 +263,9 @@ impl App {
                 }
                 _ => nvim.echo("squeal: nothing logged yet", "WarningMsg"),
             },
-            "settings" => self.open_settings(),
+            "settings" => {
+                self.open_settings();
+            }
             "reload" => settings::reload(nvim),
             "" => nvim.echo(
                 &SUBS

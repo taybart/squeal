@@ -1,4 +1,4 @@
-//! Things drawn over the panes: the connection form or the launcher (with
+//! Things drawn over the panes: an MCP approval, the connection form or the launcher (with
 //! the window dimmed behind it), the right-click menu, a pane's key help
 //! (`?`), and an open nvim
 //! field's window.
@@ -49,7 +49,13 @@ impl NvimView {
         // One at a time: the connection form, the variables form, saving a
         // query or the launcher (the window dimmed, it over the editor), else
         // the right-click menu or a pane's key help.
-        let form = if let Some(f) = ws.form.as_ref().filter(|f| !f.picking) {
+        let form = if let Some(a) = &ws.approval {
+            // An MCP request waiting on you goes over everything.
+            let a = a.clone();
+            Some(float(font, m, a.rect, true, move |p, w, cx| {
+                a.paint(p, w, cx, &t)
+            }))
+        } else if let Some(f) = ws.form.as_ref().filter(|f| !f.picking) {
             // Out of the way of the 1Password picker in nvim.
             let f = f.clone();
             Some(float(font, m, f.rect, true, move |p, w, cx| {

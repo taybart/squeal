@@ -23,6 +23,7 @@ impl Workspace {
             let (conn, folder, list) = app.saved_list();
             self.saved.set(conn, folder, list);
         }
+        self.saved.running = app.saved_running();
         match app.saved_show.take() {
             Some(true) => self.saved_open = true,
             Some(false) => {

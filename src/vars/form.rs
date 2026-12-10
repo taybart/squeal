@@ -4,7 +4,8 @@
 //! field to fill; `<CR>` on the last one runs, as does `⌘↵`. A variable
 //! the connection gives a list for (`vars`, settings/vars.rs) is a choice:
 //! `<CR>`, `<Space>` or a click opens nvim's `vim.ui.select` on it (the
-//! form steps aside meanwhile), and `i`/`c` still type any value.
+//! form steps aside meanwhile), and `i`/`c` still type any value. `<Esc>`
+//! out of a field (normal mode, so the second from insert) cancels it.
 
 use super::{literals, Var};
 use crate::panes::{clip, Painter, TextStyle};
@@ -35,6 +36,9 @@ pub struct VarsForm {
     fixed: Vec<Var>,
     /// The connection's values (its `vars`), each with where it's set.
     from_conn: HashMap<String, ConnVar>,
+    /// Secret ones' values, by name: checked against, never shown (the
+    /// preview has their reference).
+    secrets: HashMap<String, String>,
     /// What's typed in each row (empty: its default, if it has one).
     pub values: Vec<String>,
     /// The statements as written, for the preview.
@@ -93,6 +97,7 @@ impl VarsForm {
             vars,
             fixed,
             from_conn,
+            secrets: HashMap::new(),
             text,
             row: 0,
             field: None,
@@ -100,6 +105,13 @@ impl VarsForm {
             picking: false,
             rect: (0, 0, 0, 0),
         }
+    }
+
+    /// The values of the connection's secret vars (`from_conn`'s are their
+    /// references), by name.
+    pub fn with_secrets(mut self, secrets: HashMap<String, String>) -> Self {
+        self.secrets = secrets;
+        self
     }
 
     fn preview_lines(&self) -> Vec<String> {
@@ -208,8 +220,19 @@ impl VarsForm {
     fn conn_values(&self) -> HashMap<String, String> {
         self.from_conn
             .iter()
-            .map(|(k, v)| (k.clone(), v.value.clone()))
+            .map(|(k, v)| (k.clone(), self.secrets.get(k).unwrap_or(&v.value).clone()))
             .collect()
+    }
+
+    /// A secret var that nothing typed covers: the preview shows its reference.
+    fn secret_ref(&self, name: &str) -> Option<&str> {
+        let typed = self
+            .vars
+            .iter()
+            .zip(&self.values)
+            .any(|(v, x)| v.name == name && !x.trim().is_empty());
+        let c = self.from_conn.get(name).filter(|_| !typed)?;
+        c.secret.as_ref().map(|_| c.value.as_str())
     }
 
     /// The literal for each variable that has a good value (typed, the
@@ -221,10 +244,11 @@ impl VarsForm {
             .chain(&self.fixed)
             .filter_map(|v| {
                 let one = std::slice::from_ref(v);
-                literals(one, &typed, &conn)
+                let lit = literals(one, &typed, &conn)
                     .ok()
-                    .and_then(|mut m| m.remove(&v.name))
-                    .map(|l| (v.name.clone(), l))
+                    .and_then(|mut m| m.remove(&v.name))?;
+                let lit = self.secret_ref(&v.name).map_or(lit, |r| format!("‹{r}›"));
+                Some((v.name.clone(), lit))
             })
             .collect()
     }
@@ -342,6 +366,8 @@ impl VarsForm {
         let last = i + 1 == self.vars.len();
         match action {
             "save" => return self.run(),
+            // Out of the field with <Esc>: out of the form too.
+            "esc" => return VarsOutcome::Cancel,
             "down" if last => return self.run(),
             "down" | "right" => {
                 self.step(1);
@@ -658,6 +684,7 @@ mod tests {
             value: v.into(),
             from: "harmony".into(),
             choices: vec![],
+            secret: None,
         };
         let mut f = VarsForm::new(
             "Run statement".into(),
@@ -683,6 +710,56 @@ mod tests {
     }
 
     #[test]
+    fn secrets_check_their_value_and_preview_their_reference() {
+        let sql = "select * from m where p = {@puuid} and n = {n:int}";
+        let secret = ConnVar {
+            value: "op://Private/gary/puuid".into(),
+            from: "dirty_inter".into(),
+            choices: vec![],
+            secret: Some(crate::secrets::SecretRef {
+                field: "vars",
+                reference: "op://Private/gary/puuid".into(),
+                account: None,
+            }),
+        };
+        let n = ConnVar {
+            value: "op://v/i/n".into(),
+            secret: Some(crate::secrets::SecretRef {
+                field: "vars",
+                reference: "op://v/i/n".into(),
+                account: None,
+            }),
+            ..secret.clone()
+        };
+        let mut f = VarsForm::new(
+            "Run statement".into(),
+            "dirty_inter".into(),
+            false,
+            sql.into(),
+            find(sql).unwrap(),
+            vec![],
+            HashMap::from([("puuid".to_string(), secret), ("n".to_string(), n)]),
+        )
+        .with_secrets(HashMap::from([
+            ("puuid".to_string(), "abc-123".to_string()),
+            ("n".to_string(), "7".to_string()),
+        ]));
+        f.rect = (0, 0, 80, f.height());
+        // `n`'s reference isn't a number, but its value is: no problem.
+        assert_eq!(f.problem(0), None);
+        assert_eq!(
+            f.preview_lines(),
+            ["select * from m where p = ‹op://Private/gary/puuid› and n = ‹op://v/i/n›"]
+        );
+        // Typed over, it's the typed value.
+        f.values[0] = "9".into();
+        assert_eq!(
+            f.preview_lines(),
+            ["select * from m where p = ‹op://Private/gary/puuid› and n = 9"]
+        );
+    }
+
+    #[test]
     fn a_list_is_a_choice() {
         let sql = "select * from c where s = {server_id}";
         let choice = |v: &str, d: Option<&str>| Choice {
@@ -693,6 +770,7 @@ mod tests {
             value: "VGdn".into(),
             from: "harmony".into(),
             choices: vec![choice("VGdn", Some("main")), choice("xyz", None)],
+            secret: None,
         };
         let mut f = VarsForm::new(
             "Run statement".into(),
@@ -826,5 +904,10 @@ mod tests {
             VarsOutcome::Run(_)
         ));
         assert_eq!(f.key("<Esc>"), VarsOutcome::Cancel);
+        // <Esc> out of a field closes the form; a click elsewhere ("stay") doesn't.
+        f.open_field("a");
+        assert_eq!(f.field_done("vars:0", "stay", Some("x".into())), VarsOutcome::None);
+        f.open_field("a");
+        assert_eq!(f.field_done("vars:0", "esc", Some("x".into())), VarsOutcome::Cancel);
     }
 }

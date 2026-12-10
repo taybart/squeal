@@ -1,9 +1,13 @@
 //! Running statements that have `{variables}` (`crate::vars`): ask for
 //! their values in a form first, then fill them in and run. The last
 //! values are remembered per connection and query (a saved query's file,
-//! or the buffer it ran from), in `vars.json` in the state dir.
+//! or the buffer it ran from), in `vars.json` in the state dir. A var
+//! that's a secret (`squeal.op(…)` in `vars`) is read first, off the main
+//! thread, and the run carries on when it's in.
 
 use super::App;
+use crate::db::worker::Job;
+use crate::secrets::SecretRef;
 use crate::settings::Connection;
 use crate::vars::{self, form::VarsForm, Var};
 use std::collections::HashMap;
@@ -19,6 +23,15 @@ pub(super) struct PendingVars {
     vars: Vec<Var>,
     /// The connection's values (its `vars` in config.lua) by name.
     conn_values: HashMap<String, String>,
+}
+
+/// A run waiting on secrets in its connection's `vars` (`Job::ReadSecrets`).
+pub(super) struct WaitingSecrets {
+    conn: Connection,
+    stmts: Vec<String>,
+    tab: Option<i64>,
+    key: String,
+    title: String,
 }
 
 /// Remembered values: "<connection>\u{1f}<query>" → name → value.
@@ -57,6 +70,33 @@ impl App {
             return self.run_now(conn, stmts, tab);
         }
         let from_conn = self.settings.vars_for(&conn);
+        // Secrets the statement uses that haven't been read: read them, then run.
+        let mut unread: Vec<SecretRef> = found
+            .iter()
+            .filter_map(|v| from_conn.get(&v.name)?.secret.clone())
+            .filter(|s| !self.var_secrets.contains_key(&s.key()))
+            .collect();
+        unread.dedup_by_key(|s| s.key());
+        if !unread.is_empty() {
+            let what: Vec<&str> = unread.iter().map(|s| s.reference.as_str()).collect();
+            self.nvim
+                .echo(&format!("squeal: reading {}…", what.join(", ")), "Normal");
+            self.waiting_secrets = Some(WaitingSecrets {
+                conn,
+                stmts,
+                tab,
+                key,
+                title,
+            });
+            return self.worker.submit(Job::ReadSecrets { refs: unread });
+        }
+        let secret_values: HashMap<String, String> = from_conn
+            .iter()
+            .filter_map(|(k, v)| {
+                let s = v.secret.as_ref()?;
+                Some((k.clone(), self.var_secrets.get(&s.key())?.clone()))
+            })
+            .collect();
         // `{@name}` with a list: the connection doesn't settle it, so it's asked.
         let found: Vec<Var> = found
             .into_iter()
@@ -67,7 +107,10 @@ impl App {
             .collect();
         let conn_values: HashMap<String, String> = from_conn
             .iter()
-            .map(|(k, v)| (k.clone(), v.value.clone()))
+            .map(|(k, v)| {
+                let value = secret_values.get(k).unwrap_or(&v.value);
+                (k.clone(), value.clone())
+            })
             .collect();
         // `{@name}` ones come from the connection: missing there, don't ask the rest.
         let fixed: Vec<Var> = found.iter().filter(|v| v.fixed).cloned().collect();
@@ -109,7 +152,8 @@ impl App {
             found.clone(),
             values,
             from_conn,
-        ));
+        )
+        .with_secrets(secret_values));
         self.pending_vars = Some(PendingVars {
             conn,
             stmts,
@@ -118,6 +162,41 @@ impl App {
             vars: found,
             conn_values,
         });
+    }
+
+    /// `Job::ReadSecrets` answered: keep the values for the session and
+    /// carry on with the run that waited on them.
+    pub(super) fn on_secrets_read(&mut self, result: Result<HashMap<String, String>, String>) {
+        let Some(w) = self.waiting_secrets.take() else {
+            return;
+        };
+        match result {
+            Ok(values) => {
+                self.var_secrets.extend(values);
+                self.run_checked(w.conn, w.stmts, w.tab, w.key, w.title);
+            }
+            Err(e) => {
+                self.saved_run_over(false);
+                self.nvim.echo(
+                    &format!("squeal: {e} ({}'s vars; not run)", w.conn.name),
+                    "ErrorMsg",
+                )
+            }
+        }
+    }
+
+    /// `conn`'s `vars` secrets, read again next time (`:Squeal reconnect`).
+    pub(super) fn forget_var_secrets(&mut self, conn: &Connection) -> Vec<SecretRef> {
+        let refs: Vec<SecretRef> = self
+            .settings
+            .vars_for(conn)
+            .into_values()
+            .filter_map(|v| v.secret)
+            .collect();
+        for s in &refs {
+            self.var_secrets.remove(&s.key());
+        }
+        refs
     }
 
     /// Run as is: production asks before anything that changes data.
@@ -141,7 +220,10 @@ impl App {
         });
         let lits = match checked {
             Ok(l) => l,
-            Err(e) => return self.nvim.echo(&format!("squeal: {e}"), "ErrorMsg"),
+            Err(e) => {
+                self.saved_run_over(false);
+                return self.nvim.echo(&format!("squeal: {e}"), "ErrorMsg");
+            }
         };
         // Only what was typed: a default stays a default.
         let typed: HashMap<String, String> =
@@ -199,6 +281,7 @@ impl App {
     /// The form's Cancel.
     pub fn vars_cancel(&mut self) {
         if self.pending_vars.take().is_some() {
+            self.saved_run_over(false);
             self.nvim.echo("squeal: not run", "WarningMsg");
         }
     }

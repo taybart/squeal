@@ -63,6 +63,8 @@ pub const SUBS: &[Sub] = &[
     Sub { name: "scratch", desc: "open a connection's scratch pad (⌘E: the active one's)", arg: Some("connections"), buffer: false },
     Sub { name: "settings", desc: "edit config.lua (saving reloads it)", arg: None, buffer: false },
     Sub { name: "reload", desc: "reload config.lua", arg: None, buffer: false },
+    Sub { name: "home", desc: "the splash screen: connect, and the mcp server's status", arg: None, buffer: false },
+    Sub { name: "mcp", desc: "mcp on|off: serve connections with mcp = … in config.lua to LLM clients (squeal --mcp) for this session; no arg: status", arg: Some("mcp_subs"), buffer: false },
 ];
 
 /// Load squeal's nvim plugin, which defines `:Squeal`. Safe to call again.

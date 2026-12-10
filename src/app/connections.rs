@@ -58,7 +58,10 @@ impl App {
                 .nvim
                 .echo(&format!("squeal: no connection '{name}'"), "ErrorMsg");
         };
-        self.worker.submit(Job::Forget { conn: conn.clone() });
+        // Its `vars` secrets too (`apply` passes over them).
+        let mut forget = conn.clone();
+        forget.secrets.extend(self.forget_var_secrets(&conn));
+        self.worker.submit(Job::Forget { conn: forget });
         if self.active.as_deref() == Some(conn.name.as_str()) {
             self.table_cache.remove(&conn.name);
             self.nvim.echo(
@@ -75,12 +78,49 @@ impl App {
         settings::connections_path_for(&self.settings_path)
     }
 
-    /// Open config.lua in nvim, creating it from the template first.
-    pub fn open_settings(&self) {
+    /// Open config.lua in nvim, creating it from the template first;
+    /// whether it opened.
+    pub fn open_settings(&self) -> bool {
         let p = self.settings_path.clone();
-        if self.ensure(&p, settings::TEMPLATE) {
+        let ok = self.ensure(&p, settings::TEMPLATE);
+        if ok {
             self.nvim.edit(&p);
         }
+        ok
+    }
+
+    /// Open config.lua over the splash (⌘,): `:bd` on it brings the splash
+    /// back, unless the window has connected since (`:Squeal home
+    /// unconnected`). Leaving the buffer any other way disarms that. (By
+    /// BufDelete nvim has already switched buffers, so "is it showing"
+    /// can't be asked there; BufLeave comes first, and its scheduled check
+    /// sees whether the buffer survived.)
+    pub fn open_settings_from_splash(&self) {
+        if !self.open_settings() {
+            return;
+        }
+        self.nvim.exec_lua(
+            "local buf = vim.api.nvim_get_current_buf()
+            local home = vim.api.nvim_create_autocmd('BufDelete', {
+              buffer = buf,
+              once = true,
+              callback = function()
+                vim.schedule(function() vim.cmd('Squeal home unconnected') end)
+              end,
+            })
+            vim.api.nvim_create_autocmd('BufLeave', {
+              buffer = buf,
+              once = true,
+              callback = function()
+                vim.schedule(function()
+                  if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted then
+                    pcall(vim.api.nvim_del_autocmd, home)
+                  end
+                end)
+              end,
+            })",
+            vec![],
+        );
     }
 
     /// Open the file a connection is defined in, on its entry.
@@ -135,6 +175,22 @@ impl App {
         }
         self.pending_connect = Some(name);
         Ok(())
+    }
+
+    /// A new tab on `conn` holding `sql` (an MCP write opened to look at).
+    pub fn open_sql_tab(&self, conn: &str, label: &str, sql: &str) {
+        self.nvim.exec_lua(
+            "require('squeal.tabs').open_text(...)",
+            vec![conn.into(), label.into(), sql.into()],
+        );
+    }
+
+    /// No connection: the explorer empties, and the splash shows.
+    pub(super) fn disconnect(&mut self) {
+        self.active = None;
+        self.conn_state = super::ConnState::Idle;
+        self.set_tables(Vec::new());
+        self.splash_request = true;
     }
 
     /// Remove a connection from connections.lua (config.lua is yours).

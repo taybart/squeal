@@ -399,6 +399,31 @@ impl Driver for RemoteSqliteDriver {
     /// each statement to split the output, then a `begin` that fails if a
     /// transaction is still open. sqlite3 exiting rolls that back. Times
     /// are for the whole run.
+    /// Each run is a fresh `sqlite3`, so `query_only` can't outlive it.
+    async fn read_only(
+        &self,
+        statements: &[String],
+        max_rows: Option<usize>,
+        _timeout: std::time::Duration,
+    ) -> DbResult<Vec<QueryResult>> {
+        let mut all = vec!["pragma query_only = on".to_string(), "begin".to_string()];
+        all.extend(statements.iter().cloned());
+        all.push("rollback".into());
+        let got = std::sync::Mutex::new(Vec::new());
+        self.script(&all, max_rows, &|_, r| got.lock().unwrap().push(r))
+            .await?;
+        let got = got.into_inner().unwrap();
+        // Drop the pragma's and begin's results, and rollback's.
+        let mut out = Vec::new();
+        for r in got.into_iter().skip(2).take(statements.len()) {
+            out.push(r?);
+        }
+        if out.len() < statements.len() {
+            return Err("sqlite3 stopped before the end".into());
+        }
+        Ok(out)
+    }
+
     async fn script(
         &self,
         statements: &[String],

@@ -53,6 +53,12 @@ impl NvimView {
         };
         cx.stop_propagation();
         self.raised = false;
+        // An MCP request waiting on you has every key until it's answered.
+        if self.ws.approval.is_some() {
+            let action = self.ws.approval_key(&input, &mut self.app);
+            self.run_action(action, cx);
+            return;
+        }
         // <C-w><Space>'s labels are up: this key picks one (or cancels).
         if self.ws.picker.is_some() {
             let action = self.ws.picker_key(&input, &mut self.app);
@@ -98,6 +104,22 @@ impl NvimView {
         // The launcher is modal too: typing filters, `:` goes on to nvim.
         if self.ws.launcher.is_some() {
             if let Action::Feed(keys) = self.ws.launcher_key(&input, &mut self.app) {
+                self.nvim.input(&keys);
+            }
+            self.report_focus();
+            cx.notify();
+            return;
+        }
+        // The splash over the editor takes the editor's keys, but not ⌘ ones
+        // (⌘O, ⌘N… are the app's) or a cmdline nvim has up. The ⌘ keys that
+        // show something in the editor (⌘E, ⌘K…) close it and go on to nvim.
+        if self.ws.splash.is_some() && crate::splash::Splash::opens_editor(&input) {
+            self.ws.close_splash();
+            self.report_focus();
+            cx.notify();
+        }
+        if self.ws.splash_takes_keys() && !input.starts_with("<D-") && !self.nvim_waiting() {
+            if let Action::Feed(keys) = self.ws.splash_key(&input, &mut self.app) {
                 self.nvim.input(&keys);
             }
             self.report_focus();

@@ -106,7 +106,19 @@ impl NvimView {
     pub(super) fn menu_action(&mut self, a: &dyn gpui::Action, cx: &mut Context<Self>) {
         let any = a.as_any();
         if any.is::<menu::OpenSettings>() {
-            self.menu_then(cx, |v| v.app.open_settings(), Some(Focus::Editor));
+            // settings.lua opens in the editor: the splash would hide it,
+            // so it closes, and comes back when the buffer's deleted.
+            self.menu_then(
+                cx,
+                |v| {
+                    if v.ws.close_splash() {
+                        v.app.open_settings_from_splash()
+                    } else {
+                        v.app.open_settings();
+                    }
+                },
+                Some(Focus::Editor),
+            );
         } else if any.is::<menu::NewConnection>() {
             self.menu_then(cx, |v| v.ws.new_connection(&v.app), None);
         } else if any.is::<menu::EditConnection>() {

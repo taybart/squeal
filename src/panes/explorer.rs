@@ -2,7 +2,8 @@
 //! columns and indexes, with vim motions and a `/` filter. `<CR>` selects
 //! from a table, `l`/`h` expand/collapse, `K` describes it in the grid.
 //! Connections are picked in the launcher (`crate::launcher`): `-`, or `h`
-//! on a collapsed table, opens it.
+//! on a collapsed table, opens it. Under the mouse a table's arrow lights
+//! up (a click expands it) or its name is underlined (a click selects it).
 
 use super::{clip, window_key, Badge, Focus, Outcome, Painter, TextStyle};
 use crate::db::{ColumnInfo, IndexInfo, TableInfo, TableRef};
@@ -27,6 +28,9 @@ pub struct ExplorerView {
     body_rows: usize,
     /// Other connections' expanded tables, cursor and filter, for switching back.
     saved: HashMap<String, Saved>,
+    /// The table row under the mouse (into `visible()`), and whether it's
+    /// on its arrow.
+    hover: Option<(usize, bool)>,
 }
 
 #[derive(Clone, Default)]
@@ -34,6 +38,11 @@ struct Saved {
     expanded: HashSet<TableRef>,
     cursor: Option<TableRef>,
     filter: String,
+}
+
+/// A click at pane column `col` of a table row is on its arrow.
+fn on_arrow(col: usize) -> bool {
+    col <= 1
 }
 
 /// One line of the tree.
@@ -311,7 +320,7 @@ impl ExplorerView {
         }
         let again = self.cursor == self.top + row;
         self.go((self.top + row) as isize);
-        if col <= 1 && self.on_table_row() {
+        if on_arrow(col) && self.on_table_row() {
             return Some(self.toggle());
         }
         again.then(|| {
@@ -319,6 +328,17 @@ impl ExplorerView {
                 .cloned()
                 .map_or(Outcome::Handled, Outcome::Select)
         })
+    }
+
+    /// The mouse is over pane cell (row, col), or off the pane (None).
+    /// True when what's lit changed.
+    pub fn hover(&mut self, at: Option<(usize, usize)>) -> bool {
+        let new = at.and_then(|(row, col)| {
+            let i = self.top + row;
+            let table = row < self.body_rows && matches!(self.visible().get(i), Some(Row::Table(_)));
+            table.then_some((i, on_arrow(col)))
+        });
+        std::mem::replace(&mut self.hover, new) != new
     }
 
     pub fn scroll(&mut self, lines: isize) {
@@ -370,12 +390,18 @@ impl ExplorerView {
             let room = |x: usize| cols.saturating_sub(x + 1);
             match *row {
                 Row::Table(tbl) => {
+                    // Full-size, like the saved pane's ▶: ▸/▾ are hard to see.
                     let arrow = if self.expanded.contains(tbl) {
-                        "▾"
+                        "▼"
                     } else {
-                        "▸"
+                        "▶"
                     };
-                    p.text(window, cx, i, 1, arrow, TextStyle::fg(t.dim));
+                    let on_arrow = self.hover == Some((self.top + i, true));
+                    if on_arrow {
+                        p.glyph_box(window, i, 1, t.visual.1);
+                    }
+                    let fg = if on_arrow { t.fg } else { t.comment };
+                    p.text(window, cx, i, 1, arrow, TextStyle::fg(fg));
                     let mut x = 3;
                     let label = tbl.label();
                     if let Some((schema, _)) = label.split_once('.').filter(|_| label != tbl.name) {
@@ -393,6 +419,7 @@ impl ExplorerView {
                         TextStyle {
                             fg: t.fg,
                             bold: on && focused,
+                            underline: self.hover == Some((self.top + i, false)),
                             ..Default::default()
                         },
                     );

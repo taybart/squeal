@@ -105,7 +105,8 @@ fn form_tests_saves_edits_and_deletes() {
         assert!(!ws.field_open());
     };
 
-    // ⇧⌘N with the launcher open (at startup) opens a new form in place of it.
+    // ⇧⌘N with the launcher open (the splash's connect) opens a new form in place of it.
+    ws.splash_key("c", &mut app);
     assert!(ws.launcher.is_some());
     ws.new_connection(&app);
     assert!(ws.launcher.is_none() && ws.form.is_some());

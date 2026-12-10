@@ -4,6 +4,7 @@
 use super::{as_map, expand, get, get_port, get_str, vars};
 use crate::secrets::{self, SecretRef};
 use rmpv::Value;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DbKind {
@@ -346,6 +347,7 @@ pub(super) fn walk(
     folder: &mut Vec<String>,
     out: &mut Vec<Connection>,
     cvars: &mut vars::ConnVars,
+    access: &mut HashMap<String, super::mcp::Access>,
     warnings: &mut Vec<String>,
     file: &str,
 ) {
@@ -365,7 +367,7 @@ pub(super) fn walk(
         }
         if matches!(v, Value::Map(_) | Value::Array(_)) && is_folder(entry) {
             folder.push(name.to_string());
-            walk(entry, folder, out, cvars, warnings, file);
+            walk(entry, folder, out, cvars, access, warnings, file);
             folder.pop();
             continue;
         }
@@ -384,10 +386,21 @@ pub(super) fn walk(
             // in a name can repeat one: `['a:b']` next to `a = { b = … }`.
             Ok(c) => match out.iter().any(|o| o.name == *name) {
                 true => warnings.push(format!("{file}'{name}' is there twice; using the first")),
-                false => out.push(Connection {
-                    folder: folder.clone(),
-                    ..c
-                }),
+                false => {
+                    let warned = warnings.len();
+                    if let Some(a) =
+                        super::mcp::parse_access(name, get(entry, "mcp"), c.production, warnings)
+                    {
+                        access.insert(name.clone(), a);
+                    }
+                    for w in &mut warnings[warned..] {
+                        w.insert_str(0, file);
+                    }
+                    out.push(Connection {
+                        folder: folder.clone(),
+                        ..c
+                    })
+                }
             },
             Err(e) => warnings.push(format!("{file}{e}")),
         }
